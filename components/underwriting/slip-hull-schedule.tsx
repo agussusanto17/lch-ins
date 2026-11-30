@@ -207,8 +207,8 @@ export function SlipHullSchedule({
                 <TableCell colSpan={sections.length + 3} className="py-6">
                   <div className="flex flex-col items-center gap-3 text-center">
                     <p className="max-w-md text-sm whitespace-normal text-muted-foreground">
-                      Belum ada kapal. Isi kapal satu per satu, atau upload jadwal dari Excel (template
-                      Patria/MHL, atau file jadwal dari LCH Singapore).
+                      Belum ada kapal. Isi kapal satu per satu, atau upload jadwal dari Excel: template
+                      sistem, atau file jadwal format Patria, Fleet Schedule, maupun MHL.
                     </p>
                     {locked ? null : (
                       <div className="flex flex-wrap justify-center gap-2">
