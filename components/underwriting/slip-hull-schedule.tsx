@@ -272,8 +272,9 @@ export function SlipHullSchedule({
           </Button>
           {locked ? null : (
             <span className="text-xs text-muted-foreground">
-              Klik nama kapal untuk mengubah atau menghapusnya. Premi per section = nilai × rate; TSI =
-              jumlah nilai H&amp;M, IV{format === "mhl" ? " (+AOI)" : ""}, dan War.
+              Klik nama kapal untuk mengubah atau menghapusnya. Premi per section = nilai × rate. TSI per
+              kapal = H&amp;M + IV{format === "mhl" ? " (+AOI)" : ""}, atau nilai War bila lebih besar; War
+              tidak dijumlahkan lagi karena menjamin nilai kapal yang sama.
             </span>
           )}
         </div>

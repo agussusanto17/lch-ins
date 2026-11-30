@@ -68,6 +68,7 @@ import { hullSchedulePatch } from "@/lib/hull-installments"
 import {
   HULL_COB,
   activeHullSections,
+  type HullSchedule,
   hullSectionTotals,
   usesHullSchedule,
 } from "@/lib/marine-hull"
@@ -514,6 +515,8 @@ function SlipEditor({
   const [vehicleUploadOpen, setVehicleUploadOpen] = React.useState(false)
   const [objectUploadOpen, setObjectUploadOpen] = React.useState(false)
   const [vehicleListKey, setVehicleListKey] = React.useState(0)
+  // Jadwal kapal terakhir sebelum saklar dimatikan, supaya kembali utuh saat dinyalakan lagi.
+  const lastHullSchedule = React.useRef<HullSchedule | null>(null)
   const [masterClauses, setMasterClauses] = React.useState<ClausePickerItem[]>([])
 
   React.useEffect(() => {
@@ -1843,17 +1846,19 @@ function SlipEditor({
                       id="hull-schedule"
                       checked={hull}
                       disabled={locked}
-                      onCheckedChange={(on) =>
+                      onCheckedChange={(on) => {
+                        if (!on) lastHullSchedule.current = slip.hullSchedule ?? null
                         set(
                           on
                             ? {
-                                hullSchedule: hullScheduleFromItems(slip),
+                                hullSchedule:
+                                  lastHullSchedule.current ?? hullScheduleFromItems(slip),
                                 openCover: false,
                                 usesSections: false,
                               }
                             : { hullSchedule: null }
                         )
-                      }
+                      }}
                     />
                     <FieldLabel htmlFor="hull-schedule">
                       Pakai jadwal kapal: nilai dan rate per kapal per section (H&amp;M, IV, War)
