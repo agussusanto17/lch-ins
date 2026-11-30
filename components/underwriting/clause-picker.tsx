@@ -102,6 +102,15 @@ function GroupTitleInput({
   )
 }
 
+/** Pilihan kelompok tetap: nilai di `groups`, label pilihan, dan judul kelompok di daftar. */
+export interface FixedClauseGroups {
+  options: { value: string; label: string; title: string }[]
+  /** Urutan klausula setelah pilihan atau kelompok berubah, misalnya urutan section cetak. */
+  order: (ids: string[], groups: ClauseGroups) => string[]
+  /** Petunjuk di atas daftar klausula terpilih. */
+  hint: string
+}
+
 /**
  * Dua picker slip Property (Section 1 dan 2) berbagi satu permintaan daftar klausula (ratusan KB).
  * Picker yang mount sesudah permintaan selesai mengambil ulang.
@@ -126,6 +135,7 @@ export function ClausePicker({
   onOverridesChange,
   groups,
   onGroupsChange,
+  fixedGroups,
   taken,
   masterClauses: propMasterClauses,
 }: {
@@ -148,6 +158,11 @@ export function ClausePicker({
    */
   groups?: ClauseGroups
   onGroupsChange?: (groups: ClauseGroups) => void
+  /**
+   * Kelompok tetap menggantikan judul bebas, misalnya section slip Marine Hull jadwal kapal
+   * (Harry, 30 November 2026). Butuh `onGroupsChange`.
+   */
+  fixedGroups?: FixedClauseGroups
   /** Klausula yang sudah dipilih di kelompok section lain slip ini. */
   taken?: string[]
   masterClauses?: ClausePickerItem[]
@@ -232,6 +247,11 @@ export function ClausePicker({
   }, [selected, overrides, copies, pool])
 
   const grouping = Boolean(onGroupsChange)
+  const fixed = grouping ? fixedGroups : undefined
+  /** Urutan klausula: kelompok tetap selalu urut seperti cetak. */
+  const ordered = (ids: string[], next: ClauseGroups | undefined) =>
+    fixed ? fixed.order(ids, next ?? {}) : ids
+  const emit = (ids: string[]) => onChange(ordered(ids, groups))
 
   function toggle(id: string) {
     if (selected.includes(id)) {
@@ -251,26 +271,38 @@ export function ClausePicker({
       return
     }
     // Klausula baru masuk kelompok klausula terakhir, jadi daftar bisa diisi
-    // kelompok demi kelompok.
+    // kelompok demi kelompok. Kelompok tetap: klausula pertama masuk pilihan pertama.
     const last = selected[selected.length - 1]
-    const title = grouping && last ? clauseGroupOf(groups, last) : ""
+    const title =
+      grouping && last ? clauseGroupOf(groups, last) : (fixed?.options[0]?.value ?? "")
     if (title && onGroupsChange) {
-      onGroupsChange({ ...(groups ?? {}), [id]: title })
-      onChange(groupedClauseOrder([...selected, id], { ...(groups ?? {}), [id]: title }))
+      const next = { ...(groups ?? {}), [id]: title }
+      onGroupsChange(next)
+      onChange(ordered(groupedClauseOrder([...selected, id], next), next))
       return
     }
     onChange([...selected, id])
   }
 
   const blocks = grouping
-    ? clauseGroupBlocks(selected, groups)
+    ? clauseGroupBlocks(ordered(selected, groups), groups)
     : [{ title: "", ids: selected }]
   const groupTitles = blocks.map((b) => b.title).filter(Boolean)
-  const groupItems = [
-    { label: "Tanpa judul", value: NO_GROUP },
-    ...groupTitles.map((t) => ({ label: t, value: t })),
-    { label: "Kelompok baru", value: NEW_GROUP },
-  ]
+  const groupItems = fixed
+    ? [
+        ...fixed.options.map((o) => ({ label: o.label, value: o.value || NO_GROUP })),
+        // Kelompok di luar pilihan (tanpa section atau judul lama) tetap bisa dipilih kembali.
+        ...blocks
+          .filter((b) => !fixed.options.some((o) => o.value === b.title))
+          .map((b) => ({ label: b.title || "Tanpa section", value: b.title || NO_GROUP })),
+      ]
+    : [
+        { label: "Tanpa judul", value: NO_GROUP },
+        ...groupTitles.map((t) => ({ label: t, value: t })),
+        { label: "Kelompok baru", value: NEW_GROUP },
+      ]
+  const fixedTitle = (title: string) =>
+    fixed?.options.find((o) => o.value === title)?.title ?? (title || "Tanpa section")
   const suggestionsId = `${pickerId}-group-titles`
 
   function setGroup(id: string, value: string) {
@@ -282,7 +314,7 @@ export function ClausePicker({
     }
     const next = moveClauseToGroup(selected, groups, id, title)
     onGroupsChange(next.groups)
-    onChange(next.ids)
+    onChange(ordered(next.ids, next.groups))
   }
 
   function renameGroup(from: string, to: string) {
@@ -333,6 +365,16 @@ export function ClausePicker({
             variant="outline"
             size="sm"
             onClick={() => {
+              if (fixed && onGroupsChange) {
+                // Kelompok tetap: judul kelompok paket tidak dipakai, klausula masuk pilihan pertama.
+                const added = packageItems.map((c) => c.id).filter((id) => !selected.includes(id))
+                const first = fixed.options[0]?.value ?? ""
+                const next = { ...(groups ?? {}) }
+                if (first) for (const id of added) next[id] = first
+                onGroupsChange(next)
+                onChange(ordered([...selected, ...added], next))
+                return
+              }
               const next = installPackage(selected, groups, packageItems, grouping)
               if (grouping && next.groups && onGroupsChange) onGroupsChange(next.groups)
               onChange(next.ids)
@@ -410,14 +452,16 @@ export function ClausePicker({
               berubah.
             </p>
           </div>
-          {grouping ? (
+          {fixed ? (
+            <p className="text-[11px] text-muted-foreground">{fixed.hint}</p>
+          ) : grouping ? (
             <p className="text-[11px] text-muted-foreground">
               Beri judul kelompok, misalnya Extensions atau General Conditions,
               lalu pindahkan klausula lewat pilihan kelompoknya. Nomor klausula
               mulai dari 1 di tiap kelompok.
             </p>
           ) : null}
-          {grouping ? (
+          {grouping && !fixed ? (
             <datalist id={suggestionsId}>
               {[...new Set([...CLAUSE_GROUP_SUGGESTIONS, ...groupTitles])].map((t) => (
                 <option key={t} value={t} />
@@ -428,7 +472,9 @@ export function ClausePicker({
           <div className="flex flex-col gap-3">
             {blocks.map((block, bi) => (
               <div key={block.title || "tanpa-judul"} className="flex flex-col gap-1.5">
-                {grouping ? (
+                {fixed ? (
+                  <p className="pt-1 text-xs font-semibold">{fixedTitle(block.title)}</p>
+                ) : grouping ? (
                   <div className="flex items-center gap-1">
                     <GroupTitleInput
                       title={block.title}
@@ -514,7 +560,7 @@ export function ClausePicker({
                           aria-label={`Naikkan ${c.title}`}
                           disabled={i === 0}
                           className="text-muted-foreground"
-                          onClick={() => onChange(moveClause(selected, groups, c.id, -1))}
+                          onClick={() => emit(moveClause(selected, groups, c.id, -1))}
                         >
                           <ArrowUp />
                         </Button>
@@ -524,7 +570,7 @@ export function ClausePicker({
                           aria-label={`Turunkan ${c.title}`}
                           disabled={i === block.ids.length - 1}
                           className="text-muted-foreground"
-                          onClick={() => onChange(moveClause(selected, groups, c.id, 1))}
+                          onClick={() => emit(moveClause(selected, groups, c.id, 1))}
                         >
                           <ArrowDown />
                         </Button>

@@ -1,7 +1,7 @@
 import { Fragment } from "react"
 
 import { SignatureSlot } from "@/components/documents/signature"
-import { isVesselDetailLabel, usesHullSchedule } from "@/lib/marine-hull"
+import { hullClauseBlocks, isVesselDetailLabel, usesHullSchedule } from "@/lib/marine-hull"
 import {
   coverLabel,
   exclusionItems,
@@ -787,10 +787,16 @@ export function clauseGroups(slip: PlacingSlip): ClauseGroup[] {
           ),
         },
       ]
-    : clauseGroupBlocks(slip.clauseIds, slip.clauseGroups).map((b) => ({
-        heading: b.title || null,
-        clauses: resolveClauses(b.ids, slip.clauseOverrides, slip.clauseCopies),
-      }))
+    : usesHullSchedule(slip)
+      ? // Marine Hull jadwal kapal: per section seperti CONDITIONS slip contoh (Harry, 30 November 2026).
+        hullClauseBlocks(slip.clauseIds, slip.clauseGroups, slip.hullSchedule).map((b) => ({
+          heading: b.heading,
+          clauses: resolveClauses(b.ids, slip.clauseOverrides, slip.clauseCopies),
+        }))
+      : clauseGroupBlocks(slip.clauseIds, slip.clauseGroups).map((b) => ({
+          heading: b.title || null,
+          clauses: resolveClauses(b.ids, slip.clauseOverrides, slip.clauseCopies),
+        }))
 
   return groups.filter((g) => g.clauses.length > 0)
 }
@@ -2230,7 +2236,7 @@ export function SignatureGrid({
   company = "PT. LCH Insurance Brokers",
   preparedBy = "Disiapkan oleh / Prepared by,",
 }: {
-  place: string
+  place: React.ReactNode
   confirmationTitle?: string
   confirmationParty?: string
   /** Nama broker penanda tangan, mengikuti kop dokumen. */
@@ -2282,7 +2288,7 @@ export function CoverNoteSignature({
   place,
 }: {
   slip: PlacingSlip
-  place: string
+  place: React.ReactNode
 }) {
   const panel = (slip.securityPanel ?? []).filter((p) => p.insurer)
   const shared = panel.length > 1

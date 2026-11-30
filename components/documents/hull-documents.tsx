@@ -1,6 +1,17 @@
-import { InfoTable, PayableTable, SectionHeading } from "@/components/documents/doc-blocks"
+import { Fragment } from "react"
+
+import {
+  HangingIndentText,
+  InfoTable,
+  PayableTable,
+  SectionHeading,
+  clauseGroups,
+} from "@/components/documents/doc-blocks"
+import { SignatureSlot } from "@/components/documents/signature"
 import { totalPremium, totalSumInsured } from "@/lib/calc"
+import { wordingText, type ResolvedClause } from "@/lib/data"
 import type { PlacingSlip } from "@/lib/data/types"
+import { hangNumberedWording } from "@/lib/document-format"
 import { moneyCents, num } from "@/lib/format"
 import {
   HULL_COLUMNS,
@@ -11,16 +22,29 @@ import {
   hullPolicyYear,
   hullSectionTotals,
   isVesselDetailLabel,
+  vesselNoteText,
   vesselSummaryText,
   type HullColumn,
   type HullSchedule,
   type Vessel,
 } from "@/lib/marine-hull"
-import { printedDetailRows } from "@/lib/slip-details"
-import { slipPeriodRow } from "@/components/underwriting/slip-model"
+import { sanitizeHtml } from "@/lib/sanitize"
+import { deductibleGroups } from "@/lib/slip-deductibles"
+import { isExistingPolicyLabel, printedDetailRows } from "@/lib/slip-details"
+import {
+  DEFAULT_PERIOD_LABEL,
+  isSingleDayPeriod,
+  slipPeriodRow,
+} from "@/components/underwriting/slip-model"
 import { cn } from "@/lib/utils"
 
 const countText = (n: number) => `${n.toLocaleString("en-US")} ${n === 1 ? "vessel" : "vessels"}`
+
+/** Isi baris Detail Tambahan "Vessel(s)" yang dicetak di bawah teks VESSEL. */
+function hullVesselNote(slip: PlacingSlip, schedule: HullSchedule) {
+  const note = printedDetailRows(slip.detailRows).find((r) => isVesselDetailLabel(r.label))?.value
+  return vesselNoteText(note, schedule)
+}
 
 /**
  * INTEREST, VESSEL, dan INSURED VALUE slip Marine Hull dengan jadwal kapal. Kata-katanya mengikuti
@@ -30,9 +54,8 @@ const countText = (n: number) => `${n.toLocaleString("en-US")} ${n === 1 ? "vess
 export function HullInterestBlock({ slip, schedule }: { slip: PlacingSlip; schedule: HullSchedule }) {
   const text = HULL_PRINT_TEXT[schedule.format]
   // Baris Detail Tambahan "Vessels" (misalnya "INCLUDING NEW AND/OR ACQUIRED VESSELS ...") ikut di
-  // bawah teks kapal, seperti contoh CI.
-  const vesselNote = printedDetailRows(slip.detailRows).find((r) => isVesselDetailLabel(r.label))?.value
-  const vesselText = [vesselSummaryText(schedule.vessels, schedule.format) || "—", vesselNote]
+  // bawah teks kapal, seperti contoh CI, tanpa baris yang mengulang teks kapal.
+  const vesselText = [vesselSummaryText(schedule.vessels, schedule.format) || "—", hullVesselNote(slip, schedule)]
     .filter(Boolean)
     .join("\n")
   return (
@@ -204,11 +227,379 @@ export function VesselScheduleDocument({ slip, schedule }: { slip: PlacingSlip; 
           </tr>
         </tbody>
       </table>
-      <p className="text-[10px] text-muted-foreground">
-        Premium = insured value × rate.{mhl ? " IV/AOI premium = (IV + AOI insured value) × IV/AOI rate." : ""}{" "}
-        Total Sum Insured {moneyCents(totalSumInsured(slip), currency)} · Total Premium{" "}
-        {moneyCents(totalPremium(slip), currency)}.
+    </div>
+  )
+}
+
+const MONTHS_UPPER = [
+  "JANUARY",
+  "FEBRUARY",
+  "MARCH",
+  "APRIL",
+  "MAY",
+  "JUNE",
+  "JULY",
+  "AUGUST",
+  "SEPTEMBER",
+  "OCTOBER",
+  "NOVEMBER",
+  "DECEMBER",
+]
+
+/** Akhiran tanggal Inggris: 1ST, 2ND, 3RD, 4TH, 11TH, 21ST, 22ND. */
+function ordinalSuffix(day: number) {
+  const lastTwo = day % 100
+  if (lastTwo >= 11 && lastTwo <= 13) return "TH"
+  return ["TH", "ST", "ND", "RD"][day % 10] ?? "TH"
+}
+
+/**
+ * Tanggal seperti CI Marine Hull LCH: 22ND DECEMBER 2025, akhiran hari ditulis kecil di atas
+ * (superscript). Tanggal "YYYY-MM-DD"; selain itu tanda hubung.
+ */
+export function OrdinalDate({ value }: { value: string | null | undefined }) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value ?? "")
+  if (!match) return <>—</>
+  const day = Number(match[3])
+  return (
+    <>
+      {day}
+      <sup className="text-[0.6em]">{ordinalSuffix(day)}</sup> {MONTHS_UPPER[Number(match[2]) - 1]}{" "}
+      {match[1]}
+    </>
+  )
+}
+
+/** Baris "LABEL : isi" CI Marine Hull; satu baris bisa panjang dan terpotong halaman. */
+interface CiRow {
+  label: string
+  value: React.ReactNode
+}
+
+function CiTable({ rows }: { rows: CiRow[] }) {
+  return (
+    <div className="flex flex-col gap-4 text-[12.5px] leading-snug">
+      {rows.map((row) => (
+        <div key={row.label} className="flex">
+          <div className="w-[150px] shrink-0 uppercase">{row.label}</div>
+          <div className="w-4 shrink-0">:</div>
+          <div className="min-w-0 flex-1 text-justify">{row.value}</div>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+/**
+ * Isi baris Detail Tambahan seperti CI: baris "APPLICABLE TO SECTION …" (Trading Limits) dicetak
+ * tebal bergaris bawah, baris lain apa adanya.
+ */
+function CiText({ text }: { text: string }) {
+  const lines = text.split("\n")
+  return (
+    <div className="flex flex-col">
+      {lines.map((line, i) => {
+        const t = line.trim()
+        if (!t) return <div key={i} className="h-2" />
+        if (/^APPLICABLE TO\b/i.test(t))
+          return (
+            <p key={i} className={cn("break-after-avoid font-bold underline", i > 0 && "mt-3")}>
+              {t}
+            </p>
+          )
+        return <HangingIndentText key={i} text={line} />
+      })}
+    </div>
+  )
+}
+
+/** Paragraf terpisah per baris, seperti syarat di akhir CONDITIONS CI. */
+function CiParagraphs({ text }: { text: string }) {
+  return (
+    <>
+      {text
+        .split("\n")
+        .map((line) => line.trim())
+        .filter(Boolean)
+        .map((line, i) => (
+          <HangingIndentText key={i} text={line} />
+        ))}
+    </>
+  )
+}
+
+/** Klausula di CONDITIONS: judul tebal bergaris bawah lalu wording; tanpa wording cukup judulnya. */
+function CiClause({ clause }: { clause: ResolvedClause }) {
+  if (!wordingText(clause.wording)) return <p className="text-justify">{clause.title}</p>
+  return (
+    <div>
+      <p className="break-after-avoid font-bold underline">{clause.title}</p>
+      {/* Spasi baris dan rata kiri-kanan sama dengan teks CI lainnya. */}
+      <div
+        className="rte-prose text-[12.5px] leading-snug [&_li]:text-justify [&_p]:text-justify"
+        dangerouslySetInnerHTML={{ __html: hangNumberedWording(sanitizeHtml(clause.wording)) }}
+      />
+    </div>
+  )
+}
+
+/**
+ * CONDITIONS CI: deductible, klausula per section (Section (A) tanpa judul, lalu SECTION (B),
+ * SECTION (C), GENERAL CONDITIONS), dan special conditions di akhir.
+ */
+function HullConditions({ slip }: { slip: PlacingSlip }) {
+  const intro = slip.deductibleIntro?.trim()
+  const deductibles = deductibleGroups(slip)
+  const groups = clauseGroups(slip)
+  const special = slip.specialConditions?.trim()
+  return (
+    <div className="flex flex-col gap-3">
+      {intro ? <p className="whitespace-pre-line">{intro}</p> : null}
+      {deductibles.map((g, i) => {
+        const heading = [g.unit, g.heading].filter(Boolean).join(" – ")
+        return (
+          <div key={i} className="flex flex-col gap-1">
+            {heading ? <p className="break-after-avoid font-bold">{heading}</p> : null}
+            {g.texts.map((text) => (
+              <p key={text} className="whitespace-pre-line">
+                {text}
+              </p>
+            ))}
+          </div>
+        )
+      })}
+      {groups.map((g, gi) => (
+        <Fragment key={gi}>
+          {g.heading ? (
+            <p className={cn("break-after-avoid font-bold underline", gi > 0 && "mt-2")}>
+              {g.heading}
+            </p>
+          ) : null}
+          {g.clauses.map((c) => (
+            <CiClause key={c.id} clause={c} />
+          ))}
+        </Fragment>
+      ))}
+      {special ? <CiParagraphs text={special} /> : null}
+    </div>
+  )
+}
+
+function hasHullConditions(slip: PlacingSlip) {
+  return Boolean(
+    slip.deductibleIntro?.trim() ||
+      deductibleGroups(slip).length ||
+      clauseGroups(slip).length ||
+      slip.specialConditions?.trim()
+  )
+}
+
+/** PERIOD seperti CI: 22ND DECEMBER 2025 TO 21ST DECEMBER 2026 BOTH DAYS INCLUSIVE, …. */
+function hullPeriodRow(slip: PlacingSlip): CiRow {
+  const custom = slip.periodLabel?.trim()
+  const label = custom && custom !== DEFAULT_PERIOD_LABEL ? custom : "Period"
+  // Periode teks bebas, TBA, atau berakhir dengan kalimat: sama dengan cetak slip lain.
+  if (slip.periodText?.trim() || slip.periodTba || slip.periodEndText?.trim() || !slip.inceptionDate)
+    return { label, value: <p className="whitespace-pre-line">{slipPeriodRow(slip)[1]}</p> }
+  const note = slip.periodNote?.trim()
+  return {
+    label,
+    value: (
+      <p>
+        <OrdinalDate value={slip.inceptionDate} />
+        {isSingleDayPeriod(slip) ? null : (
+          <>
+            {" TO "}
+            <OrdinalDate value={slip.expiryDate} />
+          </>
+        )}
+        {note ? ` ${note}` : null}
       </p>
+    ),
+  }
+}
+
+/** Panel asuransi seperti CI: PT ASURANSI ASTRA BUANA – 100% SHARE. */
+function hullSecurityLines(slip: PlacingSlip) {
+  const panel = (slip.securityPanel ?? []).filter((p) => p.insurer)
+  const shared = panel.length > 1
+  return panel.map(
+    (p) =>
+      `${p.insurer.toUpperCase()} – ${num(p.share, 0, 2)}% SHARE${shared && p.role ? ` (${p.role.toUpperCase()})` : ""}`
+  )
+}
+
+/** Premi per section dan total bayar, untuk Quotation Slip dan Cover Note ke tertanggung. */
+function HullPremiumLines({ slip, schedule, internal }: { slip: PlacingSlip; schedule: HullSchedule; internal: boolean }) {
+  const { premium } = hullSectionTotals(schedule.vessels)
+  const currency = slip.currency || "IDR"
+  return (
+    <div className="max-w-[460px]">
+      <table className="w-full">
+        <tbody>
+          {activeHullSections(schedule).map((s) => (
+            <tr key={s.key}>
+              <td className="py-0.5 pr-3">SECTION {s.code}</td>
+              <td className="tabular py-0.5 text-right whitespace-nowrap">{moneyCents(premium[s.key], currency)}</td>
+            </tr>
+          ))}
+          <tr className="font-bold">
+            <td className="py-0.5 pr-3">TOTAL PREMIUM</td>
+            <td className="tabular py-0.5 text-right whitespace-nowrap">{moneyCents(totalPremium(slip), currency)}</td>
+          </tr>
+        </tbody>
+      </table>
+      <PayableTable slip={slip} internal={internal} />
+    </div>
+  )
+}
+
+export type HullCiDocument = "placing" | "quotation" | "coverNote" | "closing"
+
+/**
+ * Badan dokumen slip Marine Hull jadwal kapal format Patria, seperti CI PT Patria Maritime Lines
+ * (Harry, 30 November 2026). Placing Slip dan CI ke asuransi persis contoh (tanpa tabel premi,
+ * RATE "AS PER SCHEDULE ATTACHED", BROKERAGE); Quotation Slip dan Cover Note ke tertanggung
+ * mencetak premi per section dan total bayar. Type of Cover dan alamat tidak dicetak, seperti
+ * contoh. Rincian kapal dan premi per kapal di dokumen Jadwal Kapal.
+ */
+export function HullCiBody({
+  slip,
+  doc,
+  internal = false,
+}: {
+  slip: PlacingSlip
+  doc: HullCiDocument
+  /** Quotation Slip Internal LCH: premi dengan additional discount (MoM poin 7). */
+  internal?: boolean
+}) {
+  const schedule = slip.hullSchedule
+  if (!schedule) return null
+  const text = HULL_PRINT_TEXT[schedule.format]
+  const details = printedDetailRows(slip.detailRows)
+  const existing = details.find((r) => isExistingPolicyLabel(r.label))
+  // Teks kapal Patria: "(AS PER SCHEDULE ATTACHED)" di baris sendiri seperti CI.
+  const vessel = (vesselSummaryText(schedule.vessels, schedule.format) || "—").replace(
+    " (AS PER SCHEDULE ATTACHED)",
+    "\n(AS PER SCHEDULE ATTACHED)"
+  )
+  const note = hullVesselNote(slip, schedule)
+  const toInsurer = doc === "placing" || doc === "closing"
+  const security = doc === "placing" ? [] : hullSecurityLines(slip)
+  const wordingForms = slip.wordingForms.filter(Boolean)
+
+  const rows: CiRow[] = [
+    {
+      label: "Assured",
+      value: (
+        <p className="whitespace-pre-line">
+          {[slip.insuredName.trim() || "—", slip.insuredDescription?.trim()].filter(Boolean).join("\n")}
+        </p>
+      ),
+    },
+    hullPeriodRow(slip),
+    {
+      label: text.interest,
+      value: (
+        <div className="grid grid-cols-[auto_auto_minmax(0,1fr)] gap-x-3 gap-y-1">
+          {activeHullSections(schedule).map((s) => (
+            <Fragment key={s.key}>
+              <span className="font-bold whitespace-nowrap">SECTION {s.code}</span>
+              <span>:</span>
+              <span className="whitespace-pre-line">{s.wording}</span>
+            </Fragment>
+          ))}
+        </div>
+      ),
+    },
+    {
+      label: text.vessel,
+      value: (
+        <div className="flex flex-col gap-3">
+          <p className="font-bold whitespace-pre-line">{vessel}</p>
+          {note ? <HangingIndentText text={note} /> : null}
+        </div>
+      ),
+    },
+    { label: "Insured Value", value: <p className="font-bold">{text.insuredValue}</p> },
+    ...(wordingForms.length
+      ? [{ label: "Wording", value: <CiText text={wordingForms.join("\n")} /> }]
+      : []),
+    // Detail Tambahan selain Vessel(s), misalnya TRADING LIMITS, sesuai urutan di form.
+    ...details
+      .filter((r) => r !== existing && !isVesselDetailLabel(r.label))
+      .map((r): CiRow => ({ label: r.label || "—", value: <CiText text={r.value} /> })),
+  ]
+  if (hasHullConditions(slip)) rows.push({ label: "Conditions", value: <HullConditions slip={slip} /> })
+  if (slip.exclusions?.trim())
+    rows.push({ label: "Exclusions", value: <CiText text={slip.exclusions} /> })
+  rows.push({ label: "Rate", value: <p className="font-bold whitespace-pre-line">{text.rate}</p> })
+  if (!toInsurer)
+    rows.push({
+      label: "Premium",
+      value: <HullPremiumLines slip={slip} schedule={schedule} internal={internal} />,
+    })
+  if (toInsurer)
+    rows.push({
+      label: "Brokerage",
+      value: (
+        <p className="font-bold">
+          {num(slip.brokeragePct, 0, 2)}% ({slip.includeVat ? "INCL. VAT" : "EXCL. VAT"})
+        </p>
+      ),
+    })
+  if (doc !== "placing" && slip.subjectivity?.trim())
+    rows.push({ label: "Subjectivity", value: <CiText text={slip.subjectivity} /> })
+  if (security.length)
+    rows.push({
+      label: "Security",
+      value: (
+        <div className="flex flex-col gap-1 font-bold">
+          {security.map((line) => (
+            <p key={line}>{line}</p>
+          ))}
+        </div>
+      ),
+    })
+  if (doc === "closing" && slip.closingInstruction?.trim())
+    rows.push({ label: "Instruction", value: <CiText text={slip.closingInstruction} /> })
+  if (doc === "coverNote" && slip.coverNoteRemarks?.trim())
+    rows.push({ label: "Remarks", value: <CiText text={slip.coverNoteRemarks} /> })
+
+  return (
+    <>
+      {existing ? (
+        <p className="-mt-2 mb-5 text-right text-[12.5px] font-bold whitespace-pre-line">
+          {existing.label.toUpperCase()}: {existing.value}
+        </p>
+      ) : null}
+      <CiTable rows={rows} />
+    </>
+  )
+}
+
+/**
+ * Tanda tangan CI Marine Hull seperti contoh: nama broker di atas tanda tangan, dan CONFIRM &
+ * ACCEPTANCE untuk asuransi.
+ */
+export function HullCiSignature({ date, company }: { date: string; company: string }) {
+  return (
+    <div className="avoid-break mt-10 text-[12.5px]">
+      <p className="mb-5">
+        JAKARTA, <OrdinalDate value={date} />
+      </p>
+      <div className="grid grid-cols-2 gap-8">
+        <div>
+          <p className="font-bold">{company}</p>
+          <SignatureSlot />
+          <p>( …………………………………… )</p>
+        </div>
+        <div>
+          <p className="font-bold">CONFIRM &amp; ACCEPTANCE:</p>
+          <div className="h-14" />
+          <p>( …………………………………… )</p>
+        </div>
+      </div>
     </div>
   )
 }
