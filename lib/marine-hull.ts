@@ -347,6 +347,17 @@ export function usesHullSchedule(
   return slip.cob === HULL_COB && slip.hullSchedule != null
 }
 
+/**
+ * Slip jadwal kapal yang dicetak seperti CI Marine Hull LCH Indonesia (contoh PT Patria Maritime
+ * Lines): ASSURED, PERIOD, INTEREST per section, VESSEL, … CONDITIONS dengan wording klausula, RATE
+ * "AS PER SCHEDULE ATTACHED" (Harry, 30 November 2026). Format MHL tetap memakai cetak bawaan.
+ */
+export function usesHullCiLayout(
+  slip: Pick<PlacingSlip, "cob" | "hullSchedule">
+): slip is Pick<PlacingSlip, "cob"> & { hullSchedule: HullSchedule } {
+  return usesHullSchedule(slip) && slip.hullSchedule.format === "patria"
+}
+
 /** Tahun polis untuk judul kolom bertahun (MHL): tahun inception slip, atau tahun ini. */
 export function hullPolicyYear(inceptionDate: string | null | undefined) {
   const year = Number(inceptionDate?.slice(0, 4))
@@ -365,6 +376,12 @@ export interface HullSlipSection {
   title: string
   /** Kata-kata INTEREST di slip cetak, persis contoh format. */
   wording: string
+  /**
+   * Judul kelompok klausula section ini di CONDITIONS, persis contoh: CI Patria "SECTION (B) –
+   * INCREASED VALUE …" dan "SECTION (C) – WAR" (Section (A) tanpa judul, langsung setelah
+   * CONDITIONS), signed slip MHL "SECTION 1" dst.
+   */
+  clauseHeading: string | null
 }
 
 /** Urutan section per format: Patria (A) H&M, (B) IV, (C) War; MHL 1 H&M, 2 War, 3 IV/AOI. */
@@ -375,14 +392,22 @@ export const HULL_SLIP_SECTIONS: Record<HullScheduleFormat, readonly HullSlipSec
       code: "(A)",
       title: "Hull, Materials & Machinery",
       wording: "HULL, MATERIALS & MACHINERY OUTFITS ETC AND EVERYTHING CONNECTED HEREWITH.",
+      clauseHeading: null,
     },
     {
       key: "iv",
       code: "(B)",
       title: "Increased Value and/or Disbursements",
       wording: "INCREASED VALUE AND/OR DISBURSEMENTS INCLUDING EXCESS LIABILITIES",
+      clauseHeading: "SECTION (B) – INCREASED VALUE AND/OR DISBURSEMENTS INCLUDING EXCESS LIABILITIES",
     },
-    { key: "war", code: "(C)", title: "War Risks", wording: "WAR RISKS INSURANCE" },
+    {
+      key: "war",
+      code: "(C)",
+      title: "War Risks",
+      wording: "WAR RISKS INSURANCE",
+      clauseHeading: "SECTION (C) – WAR",
+    },
   ],
   mhl: [
     {
@@ -390,14 +415,22 @@ export const HULL_SLIP_SECTIONS: Record<HullScheduleFormat, readonly HullSlipSec
       code: "1",
       title: "Hull, Materials & Machinery",
       wording: "HULL, MATERIALS & MACHINERY OUTFITS ETC AND EVERYTHING CONNECTED THEREWITH.",
+      clauseHeading: "SECTION 1",
     },
-    { key: "war", code: "2", title: "War Risks", wording: "WAR RISKS INSURANCE." },
+    {
+      key: "war",
+      code: "2",
+      title: "War Risks",
+      wording: "WAR RISKS INSURANCE.",
+      clauseHeading: "SECTION 2",
+    },
     {
       key: "iv",
       code: "3",
       title: "Increased Value / Anticipated Owner's Interest",
       wording:
         "1) INCREASED VALUE AND/OR DISBURSEMENT INCLUDING EXCESS LIABILITIES. (WHERE APPLICABLE)\n2) ANTICIPATED OWNER’S INTEREST. (WHERE APPLICABLE)",
+      clauseHeading: "SECTION 3",
     },
   ],
 }
@@ -426,6 +459,54 @@ export function isVesselDetailLabel(label: string) {
   return /^vessels?$/i.test(label.trim())
 }
 
+/** Teks pembanding: huruf besar, tanda kutip disamakan, spasi dirapatkan. */
+function compareText(text: string) {
+  return text
+    .toUpperCase()
+    .replace(/[“”„‟″"]/g, '"')
+    .replace(/\s+/g, " ")
+    .trim()
+}
+
+/** Ekor kalimat kapal di baris berikutnya, misalnya "(AS PER SCHEDULE ATTACHED)". */
+const SCHEDULE_TAIL = /^\(?(?:DETAILS )?AS PER SCHEDULE ATTACHED\.?\)?\.?$/
+
+/**
+ * Isi baris Detail Tambahan "Vessel(s)" yang dicetak di bawah teks VESSEL, tanpa baris yang
+ * mengulang teks kapal dari jadwal. Harry mengetik ulang BULK CARRIER “PATRIA NAWASENA 1” & 3
+ * OTHERS di baris itu sehingga VESSEL tercetak dobel (30 November 2026). Kalimat lain, misalnya
+ * "INCLUDING, IF REQUIRED, NEW AND/OR ACQUIRED …", tetap dicetak.
+ */
+export function vesselNoteText(note: string | null | undefined, schedule: HullSchedule) {
+  if (!note?.trim()) return ""
+  const lead = schedule.vessels.find((v) => v.name.trim())
+  const leadLabel = lead ? compareText(vesselLabel(lead)) : null
+  const leadName = lead ? compareText(`"${lead.name}"`) : null
+  const generated = [
+    compareText(vesselSummaryText(schedule.vessels, schedule.format)),
+    compareText(HULL_INTEREST_FALLBACK),
+  ]
+  let dropping = false
+  const kept = note.split("\n").filter((line) => {
+    const text = compareText(line)
+    if (!text) {
+      dropping = false
+      return true
+    }
+    const repeats =
+      generated.includes(text) ||
+      (leadLabel != null && text.startsWith(leadLabel)) ||
+      (leadName != null && text.includes(leadName))
+    if (repeats || (dropping && SCHEDULE_TAIL.test(text))) {
+      dropping = true
+      return false
+    }
+    dropping = false
+    return true
+  })
+  return kept.join("\n").trim()
+}
+
 /**
  * Section yang dipakai jadwal: punya nilai atau rate di salah satu kapal, urut sesuai format.
  * Jadwal yang belum berisi angka memakai ketiganya.
@@ -436,6 +517,147 @@ export function activeHullSections(schedule: HullSchedule): readonly HullSlipSec
     schedule.vessels.some((v) => hullSectionValue(v, s.key) > 0 || hullSectionRate(v, s.key) > 0)
   )
   return used.length ? used : all
+}
+
+/**
+ * Kelompok klausula slip jadwal kapal: per section seperti CONDITIONS di slip contoh, atau General
+ * Conditions untuk semua section (Harry, 30 November 2026: "pakai section A / B / C sesuai slip").
+ * Disimpan di `clauseGroups` slip sebagai token "hull:iv" dst., jadi judul cetaknya ikut format dan
+ * section yang dipakai saat dicetak.
+ */
+export type HullClauseGroup = HullSection | "general"
+
+const HULL_CLAUSE_TOKEN = "hull:"
+
+export function hullClauseToken(group: HullClauseGroup) {
+  return `${HULL_CLAUSE_TOKEN}${group}`
+}
+
+/**
+ * Kelompok dari judul kelompok tersimpan. Kosong: Patria dianggap Section (A), karena di CI klausula
+ * H&M ada langsung setelah CONDITIONS tanpa judul; MHL "tanpa section". Judul bebas (dari sebelum
+ * jadwal kapal) menghasilkan null.
+ */
+export function hullClauseGroupOf(
+  title: string | null | undefined,
+  format: HullScheduleFormat
+): HullClauseGroup | "" | null {
+  const t = title?.trim() ?? ""
+  if (!t) return format === "patria" ? "hm" : ""
+  if (!t.startsWith(HULL_CLAUSE_TOKEN)) return null
+  const key = t.slice(HULL_CLAUSE_TOKEN.length)
+  return key === "hm" || key === "iv" || key === "war" || key === "general" ? key : null
+}
+
+/** Urutan kelompok di cetak: CI Patria (A), (B), (C), lalu General; signed slip MHL General dulu. */
+const HULL_CLAUSE_ORDER: Record<HullScheduleFormat, readonly (HullClauseGroup | "")[]> = {
+  patria: ["hm", "iv", "war", "general"],
+  mhl: ["", "general", "hm", "war", "iv"],
+}
+
+const listText = (items: readonly string[]) =>
+  items.length > 1 ? `${items.slice(0, -1).join(", ")} & ${items[items.length - 1]}` : (items[0] ?? "")
+
+/** Judul cetak kelompok klausula; null berarti tanpa judul (Patria Section (A)). */
+export function hullClauseHeading(group: HullClauseGroup | "", schedule: HullSchedule) {
+  if (group === "") return null
+  if (group === "general") {
+    const codes = activeHullSections(schedule).map((s) => s.code)
+    return schedule.format === "patria" && codes.length > 1
+      ? `GENERAL CONDITIONS WHICH ARE APPLICABLE TO ALL SECTIONS ${listText(codes)}`
+      : "GENERAL CONDITIONS"
+  }
+  return HULL_SLIP_SECTIONS[schedule.format].find((s) => s.key === group)?.clauseHeading ?? null
+}
+
+export interface HullClauseOption {
+  /** Nilai di `clauseGroups`: token kelompok, atau kosong untuk tanpa section. */
+  value: string
+  /** Label pilihan kelompok di form. */
+  label: string
+  /** Judul kelompok di form. */
+  title: string
+}
+
+/** Pilihan kelompok klausula di form: section yang dipakai jadwal, lalu General Conditions. */
+export function hullClauseOptions(schedule: HullSchedule): HullClauseOption[] {
+  const sections = activeHullSections(schedule).map(
+    (s): HullClauseOption => ({
+      value: hullClauseToken(s.key),
+      label: `Section ${s.code} ${HULL_SECTION_LABELS[s.key]}`,
+      title: `Section ${s.code} – ${s.title}`,
+    })
+  )
+  const general: HullClauseOption = {
+    value: hullClauseToken("general"),
+    label: "General Conditions",
+    title: "General Conditions (semua section)",
+  }
+  return schedule.format === "mhl" ? [general, ...sections] : [...sections, general]
+}
+
+/**
+ * Peta kelompok untuk form: Patria menampilkan klausula tanpa kelompok sebagai Section (A), sama
+ * seperti cetaknya. Format lain tidak diubah.
+ */
+export function hullClauseGroupsForForm(
+  ids: readonly string[],
+  groups: Record<string, string> | undefined,
+  schedule: HullSchedule
+): Record<string, string> {
+  const next = { ...(groups ?? {}) }
+  if (schedule.format !== "patria" || !activeHullSections(schedule).some((s) => s.key === "hm"))
+    return next
+  for (const id of ids) if (!next[id]?.trim()) next[id] = hullClauseToken("hm")
+  return next
+}
+
+export interface HullClauseBlock {
+  /** Judul cetak; null untuk kelompok tanpa judul. */
+  heading: string | null
+  ids: string[]
+}
+
+/**
+ * Klausula slip jadwal kapal per kelompok, urut seperti contoh format. Kosong dan Section (A) Patria
+ * satu kelompok; judul bebas dari sebelum jadwal kapal dicetak apa adanya setelah kelompok section.
+ */
+export function hullClauseBlocks(
+  ids: readonly string[],
+  groups: Record<string, string> | undefined,
+  schedule: HullSchedule
+): HullClauseBlock[] {
+  const order = HULL_CLAUSE_ORDER[schedule.format]
+  const blocks: (HullClauseBlock & { key: string; rank: number })[] = []
+  for (const id of ids) {
+    const title = groups?.[id]?.trim() ?? ""
+    const group = hullClauseGroupOf(title, schedule.format)
+    const key = group ?? `free:${title}`
+    let block = blocks.find((b) => b.key === key)
+    if (!block) {
+      const rank = group != null && order.includes(group) ? order.indexOf(group) : order.length + blocks.length
+      block = {
+        key,
+        rank,
+        heading: group != null ? hullClauseHeading(group, schedule) : title,
+        ids: [],
+      }
+      blocks.push(block)
+    }
+    block.ids.push(id)
+  }
+  return blocks
+    .sort((a, b) => a.rank - b.rank)
+    .map(({ heading, ids: blockIds }) => ({ heading, ids: blockIds }))
+}
+
+/** Urutan klausula slip jadwal kapal: sekelompok berdampingan, kelompok urut seperti cetak. */
+export function hullClauseOrder(
+  ids: readonly string[],
+  groups: Record<string, string> | undefined,
+  schedule: HullSchedule
+) {
+  return hullClauseBlocks(ids, groups, schedule).flatMap((b) => b.ids)
 }
 
 /** Nama cover baris rate per section. Sama di kedua format supaya baris lama tetap dikenali. */

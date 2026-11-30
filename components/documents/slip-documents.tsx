@@ -9,7 +9,13 @@ import { toast } from "sonner"
 import { recordPoliciesFromClosingAction } from "@/app/(app)/placement/actions"
 import { AttachmentContents } from "@/components/documents/attachment-contents"
 import { DocumentShell } from "@/components/documents/document-shell"
-import { HullInterestBlock, HullPremiumAttached } from "@/components/documents/hull-documents"
+import {
+  HullCiBody,
+  HullCiSignature,
+  HullInterestBlock,
+  HullPremiumAttached,
+  OrdinalDate,
+} from "@/components/documents/hull-documents"
 import {
   BrokerageBlock,
   ClauseWordingAppendix,
@@ -48,7 +54,7 @@ import { Button } from "@/components/ui/button"
 import { rateUnitFor } from "@/lib/calc"
 import type { AttachmentPrints } from "@/lib/attachment-print"
 import type { PlacingSlip } from "@/lib/data"
-import { usesHullSchedule } from "@/lib/marine-hull"
+import { usesHullCiLayout, usesHullSchedule } from "@/lib/marine-hull"
 import type { DocumentSignatory } from "@/lib/document-signatories"
 import {
   LETTERHEAD_COMPANY,
@@ -278,6 +284,17 @@ function SlipPremiumCalculation({
   )
 }
 
+/** Tempat dan tanggal tanda tangan; slip Marine Hull gaya CI: "JAKARTA, 22ND DECEMBER 2025". */
+function signaturePlace(slip: PlacingSlip, date: string) {
+  return usesHullCiLayout(slip) ? (
+    <>
+      JAKARTA, <OrdinalDate value={date} />
+    </>
+  ) : (
+    `Jakarta, ${dateEn(date)}`
+  )
+}
+
 /** Interest slip; Marine Hull dengan jadwal kapal memakai kata-kata format Patria atau MHL. */
 function SlipInterest({ slip }: { slip: PlacingSlip }) {
   if (usesHullSchedule(slip)) return <HullInterestBlock slip={slip} schedule={slip.hullSchedule} />
@@ -306,6 +323,8 @@ export function PlacingSlipDocument(props: DocProps) {
   // Tanggal release; dokumen sebelum 1 September 2025 memakai kop Lestari.
   const date = slipDocumentDate(slip, "placing")
   const kop = letterheadFor(date)
+  // Marine Hull jadwal kapal format Patria: badan dokumen seperti CI contoh, wording di CONDITIONS.
+  const hullCi = usesHullCiLayout(slip)
   return (
     <DocumentShell
       slip
@@ -326,19 +345,25 @@ export function PlacingSlipDocument(props: DocProps) {
         }
         muted={!slip.slipNo || slip.status === "Cancelled"}
       />
-      <DetailTable slip={slip} />
-      <CoverageBlock slip={slip} />
-      <SlipInterest slip={slip} />
-      <DeductibleBlock slip={slip} />
-      <ClausesBlock slip={slip} />
-      <ExclusionsBlock slip={slip} />
+      {hullCi ? (
+        <HullCiBody slip={slip} doc="placing" />
+      ) : (
+        <>
+          <DetailTable slip={slip} />
+          <CoverageBlock slip={slip} />
+          <SlipInterest slip={slip} />
+          <DeductibleBlock slip={slip} />
+          <ClausesBlock slip={slip} />
+          <ExclusionsBlock slip={slip} />
 
-      <SlipRateAndPremium slip={slip} />
+          <SlipRateAndPremium slip={slip} />
 
-      <BrokerageBlock slip={slip} />
+          <BrokerageBlock slip={slip} />
+        </>
+      )}
 
       <SignatureGrid
-        place={`Jakarta, ${dateEn(date)}`}
+        place={signaturePlace(slip, date)}
         company={LETTERHEAD_COMPANY[kop]}
         confirmationTitle="KONFIRMASI PENANGGUNG / INSURER CONFIRMATION"
         confirmationParty="Nama Perusahaan Asuransi & Authorized Signatory"
@@ -355,7 +380,7 @@ export function PlacingSlipDocument(props: DocProps) {
 
       <MultiYearPremiumAppendix slip={slip} />
 
-      <ClauseWordingAppendix slip={slip} />
+      {hullCi ? null : <ClauseWordingAppendix slip={slip} />}
 
       <AttachmentContents slip={slip} prints={props.prints} />
     </DocumentShell>
@@ -376,6 +401,7 @@ export function QuotationSlipDocument({
   const number = derivedDocNumber(slip.slipNo, "QS")
   const date = slipDocumentDate(slip, "quotation")
   const kop = letterheadFor(date)
+  const hullCi = usesHullCiLayout(slip)
 
   return (
     <DocumentShell
@@ -391,23 +417,29 @@ export function QuotationSlipDocument({
         number={number ? `No. ${number}` : "DRAFT"}
         muted={!number}
       />
-      <DetailTable slip={slip} />
-      <CoverageBlock slip={slip} />
-      <SlipInterest slip={slip} />
-      <DeductibleBlock slip={slip} />
+      {hullCi ? (
+        <HullCiBody slip={slip} doc="quotation" internal={internal} />
+      ) : (
+        <>
+          <DetailTable slip={slip} />
+          <CoverageBlock slip={slip} />
+          <SlipInterest slip={slip} />
+          <DeductibleBlock slip={slip} />
 
-      {/* Same layout as Placing Slip: titles here, full wording in the appendix. */}
-      <ClausesBlock slip={slip} />
-      <ExclusionsBlock slip={slip} />
+          {/* Same layout as Placing Slip: titles here, full wording in the appendix. */}
+          <ClausesBlock slip={slip} />
+          <ExclusionsBlock slip={slip} />
 
-      <SlipRateAndPremium slip={slip} internal={internal} />
+          <SlipRateAndPremium slip={slip} internal={internal} />
 
-      <SubjectivityBlock slip={slip} />
+          <SubjectivityBlock slip={slip} />
 
-      <SecurityPanelBlock slip={slip} />
+          <SecurityPanelBlock slip={slip} />
+        </>
+      )}
 
       <SignatureGrid
-        place={`Jakarta, ${dateEn(date)}`}
+        place={signaturePlace(slip, date)}
         company={LETTERHEAD_COMPANY[kop]}
         confirmationTitle="KONFIRMASI TERTANGGUNG / INSURED CONFIRMATION"
       />
@@ -423,7 +455,7 @@ export function QuotationSlipDocument({
 
       <MultiYearPremiumAppendix slip={slip} />
 
-      <ClauseWordingAppendix slip={slip} />
+      {hullCi ? null : <ClauseWordingAppendix slip={slip} />}
 
       <AttachmentContents slip={slip} prints={props.prints} />
     </DocumentShell>
@@ -470,6 +502,7 @@ export function CoverNoteDocument(props: DocProps) {
   // Terbit setelah Closing Instruction, jadi memakai tanggal closing; footer ikut
   // kop pada tanggal itu.
   const date = slipDocumentDate(slip, "coverNote")
+  const hullCi = usesHullCiLayout(slip)
   return (
     // Draft cover note prints without the LCH letterhead and number (sample of 6 Nov 2026).
     // Isinya Closing Instruction tanpa brokerage dan instruksi ke asuransi (LCH, 10 November 2026).
@@ -486,31 +519,37 @@ export function CoverNoteDocument(props: DocProps) {
       }
     >
       <DocTitle title="COVER NOTE" />
-      <DetailTable slip={slip} />
-      <CoverageBlock slip={slip} />
-      <SlipInterest slip={slip} />
-      <DeductibleBlock slip={slip} />
-
-      <ClausesBlock slip={slip} />
-      <ExclusionsBlock slip={slip} />
-
-      <SlipRateAndPremium slip={slip} />
-
-      <SubjectivityBlock slip={slip} />
-
-      <SecurityPanelBlock slip={slip} />
-
-      {slip.coverNoteRemarks ? (
+      {hullCi ? (
+        <HullCiBody slip={slip} doc="coverNote" />
+      ) : (
         <>
-          <SectionHeading>REMARKS</SectionHeading>
-          <HangingIndentText
-            text={slip.coverNoteRemarks}
-            className="text-[12.5px] leading-relaxed"
-          />
-        </>
-      ) : null}
+          <DetailTable slip={slip} />
+          <CoverageBlock slip={slip} />
+          <SlipInterest slip={slip} />
+          <DeductibleBlock slip={slip} />
 
-      <CoverNoteSignature slip={slip} place={`Jakarta, ${dateEn(date)}`} />
+          <ClausesBlock slip={slip} />
+          <ExclusionsBlock slip={slip} />
+
+          <SlipRateAndPremium slip={slip} />
+
+          <SubjectivityBlock slip={slip} />
+
+          <SecurityPanelBlock slip={slip} />
+
+          {slip.coverNoteRemarks ? (
+            <>
+              <SectionHeading>REMARKS</SectionHeading>
+              <HangingIndentText
+                text={slip.coverNoteRemarks}
+                className="text-[12.5px] leading-relaxed"
+              />
+            </>
+          ) : null}
+        </>
+      )}
+
+      <CoverNoteSignature slip={slip} place={signaturePlace(slip, date)} />
 
       <AttachmentList slip={slip} />
 
@@ -523,7 +562,7 @@ export function CoverNoteDocument(props: DocProps) {
 
       <MultiYearPremiumAppendix slip={slip} />
 
-      <ClauseWordingAppendix slip={slip} />
+      {hullCi ? null : <ClauseWordingAppendix slip={slip} />}
 
       <AttachmentContents slip={slip} prints={props.prints} />
     </DocumentShell>
@@ -536,6 +575,7 @@ export function ClosingInstructionDocument(props: DocProps) {
   const number = derivedDocNumber(slip.slipNo, "CI")
   const date = slipDocumentDate(slip, "closing")
   const kop = letterheadFor(date)
+  const hullCi = usesHullCiLayout(slip)
 
   return (
     <DocumentShell
@@ -561,57 +601,66 @@ export function ClosingInstructionDocument(props: DocProps) {
         number={number ? `No. ${number}` : "DRAFT"}
         muted={!number}
       />
-      <DetailTable slip={slip} />
-      <CoverageBlock slip={slip} />
-      <SlipInterest slip={slip} />
-      <DeductibleBlock slip={slip} />
-
-      <ClausesBlock slip={slip} />
-      <ExclusionsBlock slip={slip} />
-
-      <SlipRateAndPremium slip={slip} />
-
-      <BrokerageBlock slip={slip} />
-
-      <SubjectivityBlock slip={slip} />
-
-      <SecurityPanelBlock slip={slip} />
-
-      {slip.closingInstruction ? (
+      {hullCi ? (
         <>
-          <SectionHeading>INSTRUCTION</SectionHeading>
-          <HangingIndentText
-            text={slip.closingInstruction}
-            className="text-[12.5px] leading-relaxed"
-          />
+          <HullCiBody slip={slip} doc="closing" />
+          <HullCiSignature date={date} company={LETTERHEAD_COMPANY[kop]} />
         </>
-      ) : null}
+      ) : (
+        <>
+          <DetailTable slip={slip} />
+          <CoverageBlock slip={slip} />
+          <SlipInterest slip={slip} />
+          <DeductibleBlock slip={slip} />
 
-      <p className="mt-8 mb-1 break-after-avoid text-[13px]">
-        Jakarta, {dateEn(date)}
-      </p>
-      {/*
-       * CI dikirim per asuransi, jadi tanda tangan asuransi cukup satu kolom (Agus, 9 November 2026).
-       * Nama asuransi dicetak bila hanya satu; co-insurance dikosongkan untuk cap dan tanggal penerima.
-       */}
-      <div className="avoid-break mt-4 grid grid-cols-1 gap-x-8 gap-y-10 text-[13px] sm:grid-cols-2">
-        <div>
-          <p className="text-muted-foreground">Disiapkan oleh / Prepared by,</p>
-          <SignatureSlot />
-          <p className="border-t pt-1 font-bold">{LETTERHEAD_COMPANY[kop]}</p>
-          <p className="text-xs text-muted-foreground">Authorized Signatory</p>
-        </div>
-        <div>
-          <p className="mb-14 text-muted-foreground">
-            Diterima &amp; Ditandatangani / Accepted &amp; Signed by,
+          <ClausesBlock slip={slip} />
+          <ExclusionsBlock slip={slip} />
+
+          <SlipRateAndPremium slip={slip} />
+
+          <BrokerageBlock slip={slip} />
+
+          <SubjectivityBlock slip={slip} />
+
+          <SecurityPanelBlock slip={slip} />
+
+          {slip.closingInstruction ? (
+            <>
+              <SectionHeading>INSTRUCTION</SectionHeading>
+              <HangingIndentText
+                text={slip.closingInstruction}
+                className="text-[12.5px] leading-relaxed"
+              />
+            </>
+          ) : null}
+
+          <p className="mt-8 mb-1 break-after-avoid text-[13px]">
+            Jakarta, {dateEn(date)}
           </p>
-          <p className="border-t pt-1 font-bold">{acceptingInsurer(slip) ?? " "}</p>
-          <p className="text-xs text-muted-foreground">Authorized Signatory</p>
-          <p className="mt-2 text-xs text-muted-foreground">
-            Tanggal: ...................
-          </p>
-        </div>
-      </div>
+          {/*
+           * CI dikirim per asuransi, jadi tanda tangan asuransi cukup satu kolom (Agus, 9 November 2026).
+           * Nama asuransi dicetak bila hanya satu; co-insurance dikosongkan untuk cap dan tanggal penerima.
+           */}
+          <div className="avoid-break mt-4 grid grid-cols-1 gap-x-8 gap-y-10 text-[13px] sm:grid-cols-2">
+            <div>
+              <p className="text-muted-foreground">Disiapkan oleh / Prepared by,</p>
+              <SignatureSlot />
+              <p className="border-t pt-1 font-bold">{LETTERHEAD_COMPANY[kop]}</p>
+              <p className="text-xs text-muted-foreground">Authorized Signatory</p>
+            </div>
+            <div>
+              <p className="mb-14 text-muted-foreground">
+                Diterima &amp; Ditandatangani / Accepted &amp; Signed by,
+              </p>
+              <p className="border-t pt-1 font-bold">{acceptingInsurer(slip) ?? " "}</p>
+              <p className="text-xs text-muted-foreground">Authorized Signatory</p>
+              <p className="mt-2 text-xs text-muted-foreground">
+                Tanggal: ...................
+              </p>
+            </div>
+          </div>
+        </>
+      )}
 
       <AttachmentList slip={slip} />
 
@@ -624,7 +673,7 @@ export function ClosingInstructionDocument(props: DocProps) {
 
       <MultiYearPremiumAppendix slip={slip} />
 
-      <ClauseWordingAppendix slip={slip} />
+      {hullCi ? null : <ClauseWordingAppendix slip={slip} />}
 
       <AttachmentContents slip={slip} prints={props.prints} />
     </DocumentShell>

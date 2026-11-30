@@ -313,3 +313,101 @@ test("kapal palsu dari teks interest jadwal dibuang saat jadwal dibaca", async (
     ["PATRIA NAWASENA 1"]
   )
 })
+
+test("baris Vessel(s) yang mengulang teks kapal tidak dicetak dua kali", async () => {
+  const { vesselNoteText } = await import("../lib/marine-hull")
+  const schedule = { format: "patria" as const, vessels: patria() }
+  // Slip Harry 30 November 2026: teks kapal CI diketik ulang di Detail Tambahan "Vessel".
+  assert.equal(
+    vesselNoteText("BULK CARRIER “PATRIA NAWASENA 1” & 3 OTHERS\n(AS PER SCHEDULE ATTACHED)", schedule),
+    ""
+  )
+  // Sebelum kapal lain diisi: jadwal satu kapal, catatan menyebut 3 kapal lain.
+  const one = { format: "patria" as const, vessels: patria().slice(0, 1) }
+  assert.equal(
+    vesselNoteText('BULK CARRIER "PATRIA NAWASENA 1" & 3 OTHERS (AS PER SCHEDULE ATTACHED)', one),
+    ""
+  )
+  // Kalimat tambahan tetap dicetak, teks kapal di atasnya dibuang.
+  assert.equal(
+    vesselNoteText(
+      "BULK CARRIER “PATRIA NAWASENA 1” & 3 OTHERS\n(AS PER SCHEDULE ATTACHED)\n\nINCLUDING, IF REQUIRED, NEW AND/OR ACQUIRED VESSELS HELD COVERED WITH OR WITHOUT NOTICE.",
+      schedule
+    ),
+    "INCLUDING, IF REQUIRED, NEW AND/OR ACQUIRED VESSELS HELD COVERED WITH OR WITHOUT NOTICE."
+  )
+  assert.equal(vesselNoteText("INCLUDING NEW AND/OR ACQUIRED VESSELS.", schedule), "INCLUDING NEW AND/OR ACQUIRED VESSELS.")
+  assert.equal(vesselNoteText("  ", schedule), "")
+})
+
+test("klausula jadwal kapal per section: urutan dan judul seperti CI Patria", async () => {
+  const { hullClauseBlocks, hullClauseOptions, hullClauseGroupsForForm, hullClauseOrder } =
+    await import("../lib/marine-hull")
+  const schedule = { format: "patria" as const, vessels: patria() }
+  const groups = {
+    war1: "hull:war",
+    gen1: "hull:general",
+    iv1: "hull:iv",
+    hm2: "hull:hm",
+  }
+  // Klausula tanpa kelompok (slip lama) = Section (A), dicetak tanpa judul seperti CI.
+  const blocks = hullClauseBlocks(["war1", "gen1", "hm1", "iv1", "hm2"], groups, schedule)
+  assert.deepEqual(blocks, [
+    { heading: null, ids: ["hm1", "hm2"] },
+    {
+      heading: "SECTION (B) – INCREASED VALUE AND/OR DISBURSEMENTS INCLUDING EXCESS LIABILITIES",
+      ids: ["iv1"],
+    },
+    { heading: "SECTION (C) – WAR", ids: ["war1"] },
+    {
+      heading: "GENERAL CONDITIONS WHICH ARE APPLICABLE TO ALL SECTIONS (A), (B) & (C)",
+      ids: ["gen1"],
+    },
+  ])
+  assert.deepEqual(hullClauseOrder(["war1", "gen1", "hm1", "iv1", "hm2"], groups, schedule), [
+    "hm1",
+    "hm2",
+    "iv1",
+    "war1",
+    "gen1",
+  ])
+  assert.deepEqual(
+    hullClauseOptions(schedule).map((o) => [o.value, o.label]),
+    [
+      ["hull:hm", "Section (A) H&M"],
+      ["hull:iv", "Section (B) IV"],
+      ["hull:war", "Section (C) War"],
+      ["hull:general", "General Conditions"],
+    ]
+  )
+  // Form: klausula tanpa kelompok tampil sebagai Section (A).
+  assert.deepEqual(hullClauseGroupsForForm(["hm1", "iv1"], { iv1: "hull:iv" }, schedule), {
+    hm1: "hull:hm",
+    iv1: "hull:iv",
+  })
+
+  // Tanpa section IV: General hanya menyebut (A) & (C); judul bebas lama dicetak di akhir.
+  const noIv = {
+    format: "patria" as const,
+    vessels: patria().map((v) => ({ ...v, ivValue: null, ivRate: null })),
+  }
+  assert.deepEqual(hullClauseBlocks(["x", "g"], { x: "Extensions", g: "hull:general" }, noIv), [
+    { heading: "GENERAL CONDITIONS WHICH ARE APPLICABLE TO ALL SECTIONS (A) & (C)", ids: ["g"] },
+    { heading: "Extensions", ids: ["x"] },
+  ])
+})
+
+test("klausula jadwal kapal format MHL: General dulu, lalu SECTION 1, 2, 3", async () => {
+  const { hullClauseBlocks, hullClauseGroupsForForm } = await import("../lib/marine-hull")
+  const schedule = { format: "mhl" as const, vessels: patria() }
+  const groups = { a: "hull:iv", b: "hull:hm", c: "hull:general", d: "hull:war" }
+  assert.deepEqual(hullClauseBlocks(["a", "b", "c", "d", "e"], groups, schedule), [
+    { heading: null, ids: ["e"] },
+    { heading: "GENERAL CONDITIONS", ids: ["c"] },
+    { heading: "SECTION 1", ids: ["b"] },
+    { heading: "SECTION 2", ids: ["d"] },
+    { heading: "SECTION 3", ids: ["a"] },
+  ])
+  // MHL: klausula tanpa kelompok tetap "tanpa section".
+  assert.deepEqual(hullClauseGroupsForForm(["e"], {}, schedule), {})
+})

@@ -69,8 +69,13 @@ import {
   HULL_COB,
   activeHullSections,
   type HullSchedule,
+  hullClauseGroupsForForm,
+  hullClauseOptions,
+  hullClauseOrder,
   hullSectionTotals,
+  isVesselDetailLabel,
   usesHullSchedule,
+  vesselSummaryText,
 } from "@/lib/marine-hull"
 import { VehicleUpload } from "@/components/underwriting/vehicle-upload"
 import { ObjectUpload } from "@/components/underwriting/object-upload"
@@ -711,6 +716,8 @@ function SlipEditor({
   const isMotor = slip.cob === "Motor Vehicle"
   // Jadwal kapal Marine Hull (Harry, 26 November 2026): interest dan premi dari jadwal.
   const hull = usesHullSchedule(slip)
+  /** Jadwal kapal slip Marine Hull yang memakainya, untuk kelompok klausula dan baris Vessel(s). */
+  const hullSchedule = usesHullSchedule(slip) ? slip.hullSchedule : null
   const hullPremiums = slip.hullSchedule ? hullSectionTotals(slip.hullSchedule.vessels).premium : null
   // Polis multi tahun Motor Vehicle: premi per tahun polis (contoh polis MAG PT Diraja Traillindo).
   const multiYears = isMotor ? policyYears(slip) : []
@@ -1705,6 +1712,20 @@ function SlipEditor({
               suggestions={detailSuggestions}
               locked={locked}
               onChange={(detailRows) => set({ detailRows })}
+              // Teks VESSEL slip jadwal kapal dibuat dari jadwal; baris Vessel(s) hanya kalimat
+              // tambahan di bawahnya (Harry mengetik ulang teks kapal, 30 November 2026).
+              rowHint={(label) =>
+                hullSchedule && isVesselDetailLabel(label)
+                  ? {
+                      placeholder:
+                        "Kalimat tambahan, misalnya INCLUDING, IF REQUIRED, NEW AND/OR ACQUIRED AND/OR MANAGED AND/OR CHARTERED VESSELS HELD COVERED WITH OR WITHOUT NOTICE.",
+                      note: `Teks VESSEL dibuat otomatis dari jadwal kapal: ${
+                        vesselSummaryText(hullSchedule.vessels, hullSchedule.format) ||
+                        "belum ada kapal"
+                      }. Isi baris ini hanya untuk kalimat tambahan di bawahnya; teks kapal yang sama tidak dicetak dua kali.`,
+                    }
+                  : null
+              }
             />
           </SectionCard>
 
@@ -2183,14 +2204,34 @@ function SlipEditor({
                   onChange={(ids) => set({ clauseIds: ids })}
                   onOverridesChange={(o) => set({ clauseOverrides: o })}
                   // Slip tanpa section boleh mengelompokkan klausul dengan
-                  // judul, misalnya Extensions dan General Conditions.
+                  // judul, misalnya Extensions dan General Conditions. Marine Hull
+                  // jadwal kapal: kelompoknya section slip (Harry, 30 November 2026).
                   {...(sectionTitles
                     ? {}
-                    : {
-                        groups: slip.clauseGroups,
-                        onGroupsChange: (g: Record<string, string>) =>
-                          set({ clauseGroups: g }),
-                      })}
+                    : hullSchedule
+                      ? {
+                          groups: hullClauseGroupsForForm(
+                            slip.clauseIds,
+                            slip.clauseGroups,
+                            hullSchedule
+                          ),
+                          onGroupsChange: (g: Record<string, string>) =>
+                            set({ clauseGroups: g }),
+                          fixedGroups: {
+                            options: hullClauseOptions(hullSchedule),
+                            order: (ids: string[], g: Record<string, string>) =>
+                              hullClauseOrder(ids, g, hullSchedule),
+                            hint:
+                              hullSchedule.format === "patria"
+                                ? "Pilih section tiap klausula seperti CONDITIONS di slip: Section (A) dicetak langsung tanpa judul, lalu SECTION (B), SECTION (C), dan GENERAL CONDITIONS untuk semua section."
+                                : "Pilih section tiap klausula: GENERAL CONDITIONS dicetak dulu, lalu SECTION 1, 2, dan 3.",
+                          },
+                        }
+                      : {
+                          groups: slip.clauseGroups,
+                          onGroupsChange: (g: Record<string, string>) =>
+                            set({ clauseGroups: g }),
+                        })}
                   masterClauses={masterClauses}
                 />
               </div>
