@@ -2,7 +2,7 @@
 
 - **Tanggal:** 2026-11-30
 - **Branch:** `feat/marine-hull-input-lebih-jelas`
-- **PR:** (diisi setelah PR dibuat)
+- **PR:** #327
 - **Dikerjakan oleh:** Agus Susanto dengan Claude Code
 
 ## Latar belakang
