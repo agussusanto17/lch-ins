@@ -36,6 +36,7 @@ import {
   ParEqvetRateBlock,
   AttachmentList,
   BenefitScheduleAppendix,
+  HealthPremiumAppendix,
   OpenCoverRateBlock,
   ParticipantAppendix,
   PayableTable,
@@ -374,6 +375,8 @@ export function PlacingSlipDocument(props: DocProps) {
 
       <ParticipantAppendix slip={slip} />
 
+      <HealthPremiumAppendix slip={slip} />
+
       <BenefitScheduleAppendix slip={slip} />
 
       <LocationScheduleAppendix slip={slip} />
@@ -450,6 +453,8 @@ export function QuotationSlipDocument({
       <AttachmentList slip={slip} />
 
       <ParticipantAppendix slip={slip} />
+
+      <HealthPremiumAppendix slip={slip} />
 
       <BenefitScheduleAppendix slip={slip} />
 
@@ -559,6 +564,8 @@ export function CoverNoteDocument(props: DocProps) {
       <AttachmentList slip={slip} />
 
       <ParticipantAppendix slip={slip} />
+
+      <HealthPremiumAppendix slip={slip} />
 
       <BenefitScheduleAppendix slip={slip} />
 
@@ -672,6 +679,8 @@ export function ClosingInstructionDocument(props: DocProps) {
       <AttachmentList slip={slip} />
 
       <ParticipantAppendix slip={slip} />
+
+      <HealthPremiumAppendix slip={slip} />
 
       <BenefitScheduleAppendix slip={slip} />
 

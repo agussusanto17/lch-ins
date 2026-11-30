@@ -461,6 +461,25 @@ const placingSlipSchema = z.object({
     })
     .nullable()
     .optional(),
+  // Perhitungan premi Health per peserta (Agus, 30 November 2026); dibersihkan cleanHealthPremium.
+  healthPremium: z
+    .object({
+      rows: z
+        .array(
+          z.object({
+            id: z.string(),
+            product: z.string().max(120),
+            plan: z.string().max(120),
+            category: z.string().max(120),
+            unitPremium: z.number().min(0).nullable(),
+            loadingPct: z.number().min(0).max(1000).nullable(),
+            count: z.number().min(0).nullable(),
+          })
+        )
+        .max(500, "Perhitungan premi maksimal 500 baris"),
+    })
+    .nullable()
+    .optional(),
   // Tabel manfaat Travel Insurance (Agus, 30 November 2026); isinya dibersihkan cleanBenefitSchedule.
   benefitSchedule: z
     .object({

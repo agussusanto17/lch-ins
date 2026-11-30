@@ -133,6 +133,7 @@ const FIELD_LABELS: Record<string, string> = {
   premiumInstallments: "Premi installment",
   hullSchedule: "Jadwal kapal",
   benefitSchedule: "Tabel manfaat",
+  healthPremium: "Perhitungan premi per peserta",
   settledUnlockReason: "Alasan buka kunci klaim Settled",
   subjectivity: "Subjectivity",
   closingInstruction: "Catatan Closing Instruction",

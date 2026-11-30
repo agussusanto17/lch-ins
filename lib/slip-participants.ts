@@ -22,11 +22,11 @@ export function isTravelSlip(slip: { cob: ClassOfBusiness; typeOfCover?: string 
 }
 
 /**
- * Release slip mewajibkan sum insured, kecuali Travel Insurance: limitnya per manfaat di tabel
- * manfaat, jadi Interest Insured boleh tanpa nilai (Agus, 30 November 2026).
+ * Release slip mewajibkan sum insured, kecuali Travel Insurance dan Health: limitnya per manfaat di
+ * tabel manfaat, jadi Interest Insured boleh tanpa nilai (Agus, 30 November 2026).
  */
 export function requiresSumInsured(slip: { cob: ClassOfBusiness; typeOfCover?: string | null }) {
-  return !isTravelSlip(slip)
+  return !isTravelSlip(slip) && slip.cob !== "Health"
 }
 
 /**

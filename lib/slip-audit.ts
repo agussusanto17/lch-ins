@@ -167,6 +167,16 @@ export function slipAuditSummary(
     premiumInstallments: installmentAuditLines(slip.premiumInstallments).join("\n"),
     hullSchedule: slip.hullSchedule ? hullAuditLines(slip.hullSchedule, slip.currency) : "",
     benefitSchedule: slip.benefitSchedule ? benefitAuditLines(slip.benefitSchedule) : "",
+    healthPremium: slip.healthPremium
+      ? slip.healthPremium.rows
+          .map(
+            (r) =>
+              `${[r.product, r.plan, r.category].filter(Boolean).join(" · ")}: ${money(r.unitPremium || 0, slip.currency)}${
+                r.loadingPct ? ` + loading ${num(r.loadingPct, 0, 2)}%` : ""
+              } × ${r.count ?? 0}`
+          )
+          .join("\n")
+      : "",
     adminCost: slip.adminCost,
     stampDuty: slip.stampDuty,
     subjectivity: text(slip.subjectivity),

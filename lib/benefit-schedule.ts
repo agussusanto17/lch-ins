@@ -30,13 +30,20 @@ export const BENEFIT_LIMITS = { columns: 4, rows: 300, column: 60, text: 600 }
 /** Kolom bawaan Travel Insurance, seperti tabel manfaat Zurich Travel Insurance. */
 export const TRAVEL_BENEFIT_COLUMNS = ["International", "Domestic"]
 
-/** Slip yang punya tabel manfaat: Travel Insurance. */
+/** Kolom bawaan Health, seperti tabel faedah proposal MAG (Plan 1 sampai 4). */
+export const HEALTH_BENEFIT_COLUMNS = ["Plan 1", "Plan 2", "Plan 3", "Plan 4"]
+
+/** Slip yang punya tabel manfaat: Travel Insurance dan Health (Agus, 30 November 2026). */
 export function usesBenefitSchedule(slip: { cob: ClassOfBusiness; typeOfCover?: string | null }) {
-  return isTravelSlip(slip)
+  return isTravelSlip(slip) || slip.cob === "Health"
 }
 
-export function newBenefitSchedule(): BenefitSchedule {
-  return { columns: [...TRAVEL_BENEFIT_COLUMNS], rows: [] }
+/** Tabel manfaat kosong dengan kolom bawaan per jenis slip. */
+export function newBenefitSchedule(slip?: { cob: ClassOfBusiness }): BenefitSchedule {
+  return {
+    columns: [...(slip?.cob === "Health" ? HEALTH_BENEFIT_COLUMNS : TRAVEL_BENEFIT_COLUMNS)],
+    rows: [],
+  }
 }
 
 /** Baris judul kelompok ("A.", "B") dicetak tebal, seperti tabel manfaat contoh. */

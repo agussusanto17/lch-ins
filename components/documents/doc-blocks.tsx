@@ -71,6 +71,14 @@ import {
 import { clauseGroupBlocks } from "@/lib/clause-groups"
 import { isBenefitHeading, usesBenefitSchedule } from "@/lib/benefit-schedule"
 import {
+  healthParticipantCount,
+  healthProductTotals,
+  healthRowPremium,
+  healthTotalPremium,
+  loadedUnitPremium,
+  usesHealthPremium,
+} from "@/lib/health-premium"
+import {
   participantAge,
   participantDateText,
   participantMode,
@@ -998,6 +1006,80 @@ export function ParticipantAppendix({ slip }: { slip: PlacingSlip }) {
 }
 
 /**
+ * Lampiran PREMIUM CALCULATION slip Health: premi per produk, plan, dan kategori peserta, seperti
+ * perhitungan premi proposal MAG untuk PT Salam Pacific Indonesia Lines (Agus, 30 November 2026).
+ * Premi = premi per orang × (1 + loading) × jumlah peserta; subtotal per produk dan total.
+ */
+export function HealthPremiumAppendix({ slip }: { slip: PlacingSlip }) {
+  if (!usesHealthPremium(slip)) return null
+  const table = slip.healthPremium
+  const currency = slip.currency || "IDR"
+  const cell = "border px-2 py-1 align-top"
+  const right = "text-right tabular whitespace-nowrap"
+  const totals = healthProductTotals(table)
+  return (
+    <section className="print-break">
+      <SectionHeading>PREMIUM CALCULATION</SectionHeading>
+      <table className="w-full border-collapse text-[11px] leading-snug">
+        <thead className="bg-muted/60">
+          <tr>
+            <th className={cn(cell, "text-left font-semibold")}>Plan</th>
+            <th className={cn(cell, "text-left font-semibold")}>Category</th>
+            <th className={cn(cell, "text-right font-semibold")}>Premium per Person ({currency})</th>
+            <th className={cn(cell, "text-right font-semibold")}>Loading</th>
+            <th className={cn(cell, "text-right font-semibold")}>Participants</th>
+            <th className={cn(cell, "text-right font-semibold")}>Premium ({currency})</th>
+          </tr>
+        </thead>
+        {totals.map((total) => {
+          const rows = table.rows.filter(
+            (r) => (r.product.trim() || "Health").toLowerCase() === total.product.toLowerCase()
+          )
+          return (
+            <tbody key={total.product} className="avoid-break">
+              <tr className="bg-muted/40 font-semibold">
+                <td colSpan={6} className={cell}>
+                  {total.product}
+                </td>
+              </tr>
+              {rows.map((r) => (
+                <tr key={r.id} className="avoid-break">
+                  <td className={cell}>{r.plan}</td>
+                  <td className={cell}>{r.category}</td>
+                  <td className={cn(cell, right)}>{num(loadedUnitPremium(r), 2)}</td>
+                  <td className={cn(cell, right)}>{r.loadingPct ? `${num(r.loadingPct, 0, 2)}%` : ""}</td>
+                  <td className={cn(cell, right)}>{(r.count ?? 0).toLocaleString("id-ID")}</td>
+                  <td className={cn(cell, right)}>{num(healthRowPremium(r), 2)}</td>
+                </tr>
+              ))}
+              <tr className="font-semibold">
+                <td colSpan={4} className={cell}>
+                  Total {total.product}
+                </td>
+                <td className={cn(cell, right)}>{total.count.toLocaleString("id-ID")}</td>
+                <td className={cn(cell, right)}>{num(total.premium, 2)}</td>
+              </tr>
+            </tbody>
+          )
+        })}
+        <tbody className="avoid-break">
+          <tr className="bg-primary/8 font-bold text-primary">
+            <td colSpan={4} className={cell}>
+              Total Premium ({healthParticipantCount(table).toLocaleString("id-ID")} participants)
+            </td>
+            <td className={cell} />
+            <td className={cn(cell, right)}>{num(healthTotalPremium(table), 2)}</td>
+          </tr>
+        </tbody>
+      </table>
+      <p className="mt-2 text-[10px] text-muted-foreground">
+        Premium per person includes loading where applicable.
+      </p>
+    </section>
+  )
+}
+
+/**
  * Lampiran SCHEDULE OF BENEFITS slip Travel Insurance: limit per manfaat per kolom, misalnya
  * International dan Domestic seperti tabel manfaat Zurich Travel Insurance (Agus, 30 November 2026).
  * Baris berpenanda huruf (A., B.) dicetak tebal sebagai judul kelompok.
@@ -1015,7 +1097,13 @@ export function BenefitScheduleAppendix({ slip }: { slip: PlacingSlip }) {
             <th className={cn(cell, "w-10 text-left font-semibold")}>No</th>
             <th className={cn(cell, "text-left font-semibold")}>Benefit</th>
             {schedule.columns.map((c, i) => (
-              <th key={i} className={cn(cell, "w-[22%] text-right font-semibold")}>
+              // Kolom limit berbagi paling banyak 56% lebar (2 kolom Travel 22%, 4 plan Health 14%),
+              // supaya kolom Benefit tetap terbaca.
+              <th
+                key={i}
+                className={cn(cell, "text-right font-semibold")}
+                style={{ width: `${Math.min(22, Math.floor(56 / schedule.columns.length))}%` }}
+              >
                 {c}
               </th>
             ))}

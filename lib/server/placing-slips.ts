@@ -46,6 +46,7 @@ import { slipFilesOrder, toSlipAttachment } from "@/lib/server/slip-files"
 import { deleteStoredFiles } from "@/lib/server/stored-files"
 import { PARTICIPANT_LIMITS } from "@/lib/slip-participants"
 import { cleanBenefitSchedule, type BenefitSchedule } from "@/lib/benefit-schedule"
+import { cleanHealthPremium, healthSlipRows, type HealthPremium } from "@/lib/health-premium"
 import { cleanClauseGroups, groupedClauseOrder } from "@/lib/clause-groups"
 import { usesItemRates } from "@/lib/slip-items"
 import { slipRiskLocationText } from "@/lib/slip-locations"
@@ -195,6 +196,8 @@ export interface PlacingSlipInput {
   hullSchedule?: HullSchedule | null
   /** Tabel manfaat (Travel Insurance); null berarti tanpa tabel, undefined berarti tidak diubah. */
   benefitSchedule?: BenefitSchedule | null
+  /** Perhitungan premi Health per peserta; null berarti premi manual, undefined tidak diubah. */
+  healthPremium?: HealthPremium | null
   adminCost?: number
   stampDuty?: number
   brokeragePct?: number
@@ -776,6 +779,7 @@ function toPlacingSlipRecord(
     premiumInstallments: cleanInstallments(raw.premiumInstallments),
     hullSchedule: normCob === HULL_COB ? cleanHullSchedule(raw.hullSchedule) : null,
     benefitSchedule: cleanBenefitSchedule(raw.benefitSchedule),
+    healthPremium: normCob === "Health" ? cleanHealthPremium(raw.healthPremium) : null,
     adminCost: Number(raw.adminCost),
     stampDuty: Number(raw.stampDuty),
     brokeragePct: Number(raw.brokeragePct),
@@ -928,6 +932,7 @@ export function copySlipInput(source: PlacingSlipRecord): PlacingSlipInput {
     premiumInstallments: source.premiumInstallments,
     hullSchedule: source.hullSchedule,
     benefitSchedule: source.benefitSchedule,
+    healthPremium: source.healthPremium,
     adminCost: source.adminCost,
     stampDuty: source.stampDuty,
     brokeragePct: source.brokeragePct,
@@ -1082,6 +1087,27 @@ function hullScheduleData(schedule: HullSchedule | null | undefined, cobName: st
   if (schedule === undefined) return undefined
   const clean = normalizeCob(cobName) === HULL_COB ? cleanHullSchedule(schedule) : null
   return clean ? (clean as unknown as Prisma.InputJsonValue) : Prisma.DbNull
+}
+
+/** Tabel premi Health untuk kolom JSON: undefined tidak diubah; selain COB Health disimpan NULL. */
+function healthPremiumData(table: HealthPremium | null | undefined, cobName: string) {
+  if (table === undefined) return undefined
+  const clean = normalizeCob(cobName) === "Health" ? cleanHealthPremium(table) : null
+  return clean ? (clean as unknown as Prisma.InputJsonValue) : Prisma.DbNull
+}
+
+/**
+ * Slip Health dengan tabel premi: interest dan premi flat per produk disusun ulang dari tabel yang
+ * sudah dibersihkan, supaya premi tersimpan selalu sama dengan tabel.
+ */
+function withHealthRows(input: PlacingSlipInput, cobName: string): PlacingSlipInput {
+  const table = normalizeCob(cobName) === "Health" ? cleanHealthPremium(input.healthPremium) : null
+  if (!table) return input
+  const rows = healthSlipRows(
+    { interestItems: input.interestItems ?? [], rateLines: input.rateLines ?? [] },
+    table
+  )
+  return { ...input, healthPremium: table, ...rows }
 }
 
 /** Tabel manfaat untuk kolom JSON: undefined tidak diubah; tabel kosong disimpan NULL. */
@@ -1421,6 +1447,7 @@ export async function createPlacingSlip(
   const resolvedSourceId = await resolveSourceId(input.sourceId, resolvedClientId)
   const resolvedCob = await resolveCob(input.cob)
   input = withHullRows(input, resolvedCob.name)
+  input = withHealthRows(input, resolvedCob.name)
   const resolvedCoverType = await resolveCoverType(resolvedCob.id, input.typeOfCover)
   const coverType2 = await slipCoverType2(resolvedCob, input.typeOfCover2)
 
@@ -1512,6 +1539,7 @@ export async function createPlacingSlip(
         premiumInstallments: installmentsData(input.premiumInstallments, { openCover: input.openCover }),
         hullSchedule: hullScheduleData(input.hullSchedule, resolvedCob.name),
         benefitSchedule: benefitScheduleData(input.benefitSchedule),
+        healthPremium: healthPremiumData(input.healthPremium, resolvedCob.name),
         adminCost: new Prisma.Decimal(input.adminCost ?? 0),
         stampDuty: new Prisma.Decimal(input.stampDuty ?? 0),
         brokeragePct: new Prisma.Decimal(input.brokeragePct ?? 0),
@@ -1844,6 +1872,7 @@ export async function updatePlacingSlip(
       : await resolveSourceId(input.sourceId, resolvedClientId)
   const resolvedCob = await resolveCob(input.cob)
   input = withHullRows(input, resolvedCob.name)
+  input = withHealthRows(input, resolvedCob.name)
   const resolvedCoverType = await resolveCoverType(resolvedCob.id, input.typeOfCover)
   const coverType2 = await slipCoverType2(resolvedCob, input.typeOfCover2)
 
@@ -1957,6 +1986,7 @@ export async function updatePlacingSlip(
         }),
         hullSchedule: hullScheduleData(input.hullSchedule, resolvedCob.name),
         benefitSchedule: benefitScheduleData(input.benefitSchedule),
+        healthPremium: healthPremiumData(input.healthPremium, resolvedCob.name),
         adminCost: new Prisma.Decimal(input.adminCost ?? 0),
         stampDuty: new Prisma.Decimal(input.stampDuty ?? 0),
         brokeragePct: new Prisma.Decimal(input.brokeragePct ?? 0),
