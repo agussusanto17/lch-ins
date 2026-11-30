@@ -2,7 +2,7 @@
 
 - **Tanggal:** 2026-11-30
 - **Branch:** `fix/travel-tanpa-tsi`
-- **PR:** (diisi setelah PR dibuka)
+- **PR:** #332
 - **Dikerjakan oleh:** Agus Susanto dengan Claude Code
 
 ## Latar belakang
