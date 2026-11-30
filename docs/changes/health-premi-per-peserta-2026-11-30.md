@@ -2,7 +2,7 @@
 
 - **Tanggal:** 2026-11-30
 - **Branch:** `feat/health-premi-peserta`
-- **PR:** (diisi setelah PR dibuka)
+- **PR:** #333
 - **Dikerjakan oleh:** Agus Susanto dengan Claude Code
 
 ## Latar belakang
