@@ -2,7 +2,7 @@
 
 - **Tanggal:** 2026-11-30
 - **Branch:** `fix/marine-hull-cetak-patria`
-- **PR:** (diisi setelah PR dibuka)
+- **PR:** #328
 - **Dikerjakan oleh:** Agus Susanto dengan Claude Code
 
 ## Latar belakang
