@@ -5,7 +5,7 @@ import { Field, FieldLabel } from "@/components/ui/field"
 import { Switch } from "@/components/ui/switch"
 import { roundCents } from "@/lib/calc"
 import type { PlacingSlip } from "@/lib/data"
-import { dateShort, money } from "@/lib/format"
+import { dateShort, num } from "@/lib/format"
 import {
   fromHmInstallments,
   hullInstallmentBreakdown,
@@ -74,9 +74,12 @@ export function HullInstallments({
         expiryDate={slip.periodTba ? null : slip.expiryDate}
         disabled={locked}
         hint="Tidak dicetak di slip; jadwalnya ikut ke Policy Database saat polis dicatat dari CI."
-        note={
+        baseLabel={advance ? "premi H&M setelah diskon" : undefined}
+        chargesLabel={
           advance
-            ? "Persen cicilan dari premi H&M setelah diskon. IV, War, admin cost, dan stamp duty masuk cicilan 1."
+            ? parts.charges > 0
+              ? "premi IV & War, admin cost, dan stamp duty"
+              : "premi IV & War"
             : undefined
         }
       />
@@ -105,14 +108,14 @@ export function HullInstallments({
                     <td className="px-2 py-1.5 whitespace-nowrap">{r.dueDate ? dateShort(r.dueDate) : "—"}</td>
                     {sections.map((s) => (
                       <td key={s.key} className="px-2 py-1.5 text-right tabular-nums whitespace-nowrap">
-                        {money(r[s.key], currency)}
+                        {num(r[s.key], 2)}
                       </td>
                     ))}
                     <td className="px-2 py-1.5 text-right tabular-nums whitespace-nowrap">
-                      {money(r.charges, currency)}
+                      {num(r.charges, 2)}
                     </td>
                     <td className="px-2 py-1.5 text-right font-medium tabular-nums whitespace-nowrap">
-                      {money(r.total, currency)}
+                      {num(r.total, 2)}
                     </td>
                   </tr>
                 ))}

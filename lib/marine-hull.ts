@@ -353,8 +353,9 @@ export function hullPolicyYear(inceptionDate: string | null | undefined) {
   return Number.isInteger(year) && year > 1900 ? year : new Date().getFullYear()
 }
 
-export function newHullSchedule(vesselId: string): HullSchedule {
-  return { format: "patria", vessels: [emptyVessel(vesselId)], ivWarInAdvance: true }
+/** Jadwal baru tanpa kapal: tabel menampilkan tombol Tambah kapal dan Upload Excel. */
+export function newHullSchedule(): HullSchedule {
+  return { format: "patria", vessels: [], ivWarInAdvance: true }
 }
 
 export interface HullSlipSection {

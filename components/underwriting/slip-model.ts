@@ -551,7 +551,7 @@ export function switchCob(
     rateLines: makeRateLines(normCob),
     ...sub,
     // Slip Marine Hull baru langsung memakai jadwal kapal (Harry, 26 November 2026).
-    hullSchedule: normCob === HULL_COB ? newHullSchedule(uid("vessel")) : null,
+    hullSchedule: normCob === HULL_COB ? newHullSchedule() : null,
     ...(normCob === HULL_COB ? { interestItems: [], openCover: false } : {}),
   })
 }
@@ -1061,7 +1061,7 @@ export function importReplacesObjects(slip: PlacingSlip, replace: boolean) {
  */
 export function hullScheduleFromItems(slip: PlacingSlip): HullSchedule {
   const groups = itemGroups(slip).filter((g) => g.item.description.trim() || g.item.amount)
-  if (!groups.length) return newHullSchedule(uid("vessel"))
+  if (!groups.length) return newHullSchedule()
   return {
     format: "patria",
     vessels: groups.map((g) => ({

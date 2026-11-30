@@ -70,7 +70,6 @@ import {
   activeHullSections,
   hullSectionTotals,
   usesHullSchedule,
-  vesselSummaryText,
 } from "@/lib/marine-hull"
 import { VehicleUpload } from "@/components/underwriting/vehicle-upload"
 import { ObjectUpload } from "@/components/underwriting/object-upload"
@@ -709,7 +708,7 @@ function SlipEditor({
   const isMotor = slip.cob === "Motor Vehicle"
   // Jadwal kapal Marine Hull (Harry, 26 November 2026): interest dan premi dari jadwal.
   const hull = usesHullSchedule(slip)
-  const hullValues = slip.hullSchedule ? hullSectionTotals(slip.hullSchedule.vessels).value : null
+  const hullPremiums = slip.hullSchedule ? hullSectionTotals(slip.hullSchedule.vessels).premium : null
   // Polis multi tahun Motor Vehicle: premi per tahun polis (contoh polis MAG PT Diraja Traillindo).
   const multiYears = isMotor ? policyYears(slip) : []
   const lastYear = multiYears[multiYears.length - 1]
@@ -1876,31 +1875,15 @@ function SlipEditor({
                   </Field>
                 ) : null}
                 {hull && slip.hullSchedule ? (
-                  <div className="flex flex-col gap-2 rounded-lg bg-muted/60 px-3 py-2 text-sm">
-                    <p>
-                      Interest diisi dari jadwal kapal di Rate &amp; Premium:{" "}
-                      <span className="font-medium">
-                        {vesselSummaryText(slip.hullSchedule.vessels, slip.hullSchedule.format) ||
-                          "belum ada kapal"}
-                      </span>
-                    </p>
-                    <ul className="flex flex-col gap-1">
-                      {activeHullSections(slip.hullSchedule).map((section) => (
-                        <li key={section.key} className="flex justify-between gap-3">
-                          <span>
-                            Section {section.code} {section.title}
-                          </span>
-                          <span className="tabular-nums">
-                            {money(hullValues?.[section.key] ?? 0, slip.currency)}
-                          </span>
-                        </li>
-                      ))}
-                    </ul>
-                    <p className="text-xs text-muted-foreground">
-                      Total Interest Insured = jumlah nilai semua section; tiap section punya rate
-                      dan premi sendiri.
-                    </p>
-                  </div>
+                  // Jadwal kapal diisi di sini, tempat objek pertanggungan biasa diisi (Harry masih
+                  // bingung mencari tabelnya di Rate & Premium, 30 November 2026).
+                  <SlipHullSchedule
+                    slip={slip}
+                    schedule={slip.hullSchedule}
+                    locked={locked}
+                    onChange={(hullSchedule) => set(hullSchedulePatch(slip, hullSchedule))}
+                    onPrint={() => goTo((id) => `/placement/vessel-schedule/${id}`)}
+                  />
                 ) : sectionTitles && !isProperty ? (
                   ([1, 2] as const).map((section) => (
                     <div key={section} className="flex flex-col gap-2">
@@ -2320,13 +2303,24 @@ function SlipEditor({
               ) : null}
 
               {hull && slip.hullSchedule ? (
-                <SlipHullSchedule
-                  slip={slip}
-                  schedule={slip.hullSchedule}
-                  locked={locked}
-                  onChange={(hullSchedule) => set(hullSchedulePatch(slip, hullSchedule))}
-                  onPrint={() => goTo((id) => `/placement/vessel-schedule/${id}`)}
-                />
+                <div className="flex flex-col gap-2 rounded-lg bg-muted/60 px-3 py-2 text-sm">
+                  <p>
+                    Premi dihitung dari jadwal kapal di Interest Insured: nilai × rate per kapal per
+                    section.
+                  </p>
+                  <ul className="flex flex-col gap-1">
+                    {activeHullSections(slip.hullSchedule).map((section) => (
+                      <li key={section.key} className="flex justify-between gap-3">
+                        <span>
+                          Section {section.code} {section.title}
+                        </span>
+                        <span className="tabular-nums">
+                          {money(hullPremiums?.[section.key] ?? 0, slip.currency)}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
               ) : null}
 
               {isMotor ? (

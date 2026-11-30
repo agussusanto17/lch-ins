@@ -6,6 +6,7 @@
  */
 import { roundCents, slipDiscountAmount, totalPayable, totalPremium } from "./calc"
 import type { PlacingSlip, PremiumInstallment } from "./data/types"
+import { addDays } from "./date"
 import { dateShort, num } from "./format"
 
 export const MIN_INSTALLMENTS = 2
@@ -52,7 +53,9 @@ export function defaultInstallments(
 ): PremiumInstallment[] {
   const start = inceptionDate && ISO_DATE.test(inceptionDate) ? inceptionDate : null
   const end = expiryDate && ISO_DATE.test(expiryDate) ? expiryDate : null
-  const periodMonths = start && end ? monthsBetween(start, end) : 12
+  // Tanggal akhir ikut dijamin (22 Des 2025 s/d 21 Des 2026 = 12 bulan), jadi dihitung sampai
+  // sehari setelahnya; tanpa itu 4x cicilan jatuh tiap 2 bulan, bukan per kuartal.
+  const periodMonths = start && end ? monthsBetween(start, addDays(end, 1)) : 12
   const step = Math.max(1, Math.floor((periodMonths || 12) / count))
   return equalInstallmentPcts(count).map((pct, i) => ({
     no: i + 1,
