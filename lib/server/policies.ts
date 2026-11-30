@@ -715,16 +715,22 @@ async function writeParticipants(tx: Tx, policyId: string, input: PolicyInput) {
       where: { id: input.placingSlipId },
       select: { paBenefitLimits: true, cob: { select: { name: true } } },
     })
-    if (slip && usesParticipants(normalizeCob(slip.cob.name))) {
+    // Hanya peserta PA grup yang jadi daftar peserta polis (dasar klaim dan endorsement peserta).
+    // Tertanggung slip Travel cukup di dokumen slip: klaim polis berdaftar peserta wajib memilih
+    // peserta dan manfaat PA (Agus, 30 November 2026).
+    const pa = slip != null && usesParticipants(normalizeCob(slip.cob.name))
+    if (slip && pa) {
       await tx.policy.update({
         where: { id: policyId },
         data: { paBenefitLimits: effectivePaBenefitLimits(slip.paBenefitLimits) },
       })
     }
-    const slipParticipants = await tx.slipParticipant.findMany({
-      where: { slipId: input.placingSlipId },
-      orderBy: { sortOrder: "asc" },
-    })
+    const slipParticipants = pa
+      ? await tx.slipParticipant.findMany({
+          where: { slipId: input.placingSlipId },
+          orderBy: { sortOrder: "asc" },
+        })
+      : []
     if (slipParticipants.length) {
       await tx.policyParticipant.createMany({
         data: slipParticipants.map((p, i) => ({

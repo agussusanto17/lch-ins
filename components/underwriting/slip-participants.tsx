@@ -37,8 +37,10 @@ import { money } from "@/lib/format"
 import {
   PARTICIPANT_COLUMNS,
   PARTICIPANT_LIMITS,
+  TRAVEL_PARTICIPANT_KEYS,
   participantsFromRows,
   participantsTotal,
+  type ParticipantMode,
 } from "@/lib/slip-participants"
 
 const PAGE_SIZES = [25, 50, 100]
@@ -72,13 +74,24 @@ async function downloadWorkbook(
   setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
+/** Kolom sheet per mode: PA semua kolom; Travel nama, identitas, tanggal lahir, jenis kelamin. */
+function sheetColumns(mode: ParticipantMode) {
+  if (mode === "pa") return PARTICIPANT_COLUMNS
+  return TRAVEL_PARTICIPANT_KEYS.map((key) => {
+    const col = PARTICIPANT_COLUMNS.find((c) => c.key === key)!
+    return key === "idNumber" ? { ...col, header: "No. Identitas / Paspor" } : col
+  })
+}
+
 function participantsSheet(
   wb: import("exceljs").Workbook,
-  list: readonly SlipParticipant[]
+  list: readonly SlipParticipant[],
+  mode: ParticipantMode = "pa"
 ) {
-  const ws = wb.addWorksheet("Peserta")
-  ws.columns = PARTICIPANT_COLUMNS.map((c) => ({
-    header: c.required ? `${c.header}*` : c.header,
+  const columns = sheetColumns(mode)
+  const ws = wb.addWorksheet(mode === "travel" ? "Tertanggung" : "Peserta")
+  ws.columns = columns.map((c) => ({
+    header: c.required && (mode === "pa" || c.key === "name") ? `${c.header}*` : c.header,
     key: c.key,
     width: c.key === "name" ? 28 : c.key === "sumInsured" ? 18 : 20,
   }))
@@ -89,25 +102,56 @@ function participantsSheet(
       birthDate: p.birthDate ? p.birthDate.split("-").reverse().join("/") : "",
     })
   }
-  ws.getColumn("sumInsured").numFmt = "#,##0.00"
+  if (mode === "pa") ws.getColumn("sumInsured").numFmt = "#,##0.00"
   return ws
+}
+
+/** Kata dan nama file per mode. */
+const WORDS: Record<ParticipantMode, { one: string; template: string; list: string }> = {
+  pa: { one: "peserta", template: "template-peserta-pa.xlsx", list: "daftar-peserta-pa.xlsx" },
+  travel: {
+    one: "tertanggung",
+    template: "template-tertanggung-travel.xlsx",
+    list: "daftar-tertanggung-travel.xlsx",
+  },
+}
+
+const HELP: Record<ParticipantMode, string[]> = {
+  pa: [
+    "Isi satu peserta per baris di sheet Peserta, mulai baris 2. Kolom bertanda * wajib diisi.",
+    "Tanggal Lahir: DD/MM/YYYY, misalnya 30/06/1993, atau format tanggal Excel.",
+    "Jenis Kelamin: Pria atau Wanita (L/P juga dikenali).",
+    "Sum Insured: angka tanpa mata uang, misalnya 75000000.",
+    "Judul kolom boleh dari lampiran lama, misalnya Tgl Lahir atau Lokasi Kerja.",
+  ],
+  travel: [
+    "Isi satu tertanggung per baris di sheet Tertanggung, mulai baris 2. Nama wajib diisi.",
+    "No. Identitas / Paspor: nomor paspor atau KTP, misalnya C7463053.",
+    "Tanggal Lahir: DD/MM/YYYY, misalnya 01/10/1976, atau format tanggal Excel. Usia dihitung pada tanggal mulai polis.",
+    "Jenis Kelamin: Pria atau Wanita (L/P juga dikenali); boleh dikosongkan.",
+  ],
 }
 
 /**
  * Peserta PA grup, diisi langsung atau diimpor dari Excel, dicetak sebagai lampiran slip.
  * Interest Insured ikut terisi dari jumlah peserta dan total UP (Harry, 6 November 2026).
+ * Mode Travel: tertanggung per orang tanpa sum insured (Agus, 30 November 2026).
  */
 export function SlipParticipants({
   participants,
   currency,
   locked,
   onChange,
+  mode = "pa",
 }: {
   participants: SlipParticipant[]
   currency: string
   locked: boolean
   onChange: (list: SlipParticipant[]) => void
+  mode?: ParticipantMode
 }) {
+  const travel = mode === "travel"
+  const word = WORDS[mode]
   const fileRef = React.useRef<HTMLInputElement>(null)
   const [query, setQuery] = React.useState("")
   const [page, setPage] = React.useState(1)
@@ -149,7 +193,7 @@ export function SlipParticipants({
     onChange(list)
     setSummary(result)
     setPage(1)
-    const imported = `${list.length.toLocaleString("id-ID")} peserta diimpor`
+    const imported = `${list.length.toLocaleString("id-ID")} ${word.one} diimpor`
     if (result.failed)
       toast.warning(`${imported}, ${result.failed.toLocaleString("id-ID")} baris gagal`, {
         description: "Baris yang gagal belum masuk daftar; lihat ringkasan impor.",
@@ -171,7 +215,8 @@ export function SlipParticipants({
       })
       const result = participantsFromRows(
         Array.from(sheetRows, (r) => r ?? []),
-        () => newParticipantId()
+        () => newParticipantId(),
+        mode
       )
       if (result.fileErrors.length) {
         setErrors(result.fileErrors)
@@ -187,7 +232,7 @@ export function SlipParticipants({
       if (participants.length) setPending({ participants: result.participants, summary: next })
       else applyImport(result.participants, next)
     } catch {
-      setErrors(["File tidak bisa dibaca. Pakai file Excel (.xlsx) dari template peserta."])
+      setErrors([`File tidak bisa dibaca. Pakai file Excel (.xlsx) dari template ${word.one}.`])
     } finally {
       setBusy(false)
       if (fileRef.current) fileRef.current.value = ""
@@ -199,12 +244,14 @@ export function SlipParticipants({
       <div className="flex flex-wrap items-center gap-2">
         <p className="mr-auto text-sm">
           <span className="font-medium">
-            {participants.length.toLocaleString("id-ID")} peserta
+            {participants.length.toLocaleString("id-ID")} {word.one}
           </span>
-          <span className="text-muted-foreground">
-            {" "}
-            · total UP {money(total, currency)}
-          </span>
+          {travel ? null : (
+            <span className="text-muted-foreground">
+              {" "}
+              · total UP {money(total, currency)}
+            </span>
+          )}
         </p>
         <input
           ref={fileRef}
@@ -222,18 +269,11 @@ export function SlipParticipants({
           size="sm"
           onClick={() =>
             void downloadWorkbook((wb) => {
-              participantsSheet(wb, [])
+              participantsSheet(wb, [], mode)
               const help = wb.addWorksheet("Petunjuk")
               help.getColumn(1).width = 100
-              for (const line of [
-                "Isi satu peserta per baris di sheet Peserta, mulai baris 2. Kolom bertanda * wajib diisi.",
-                "Tanggal Lahir: DD/MM/YYYY, misalnya 30/06/1993, atau format tanggal Excel.",
-                "Jenis Kelamin: Pria atau Wanita (L/P juga dikenali).",
-                "Sum Insured: angka tanpa mata uang, misalnya 75000000.",
-                "Judul kolom boleh dari lampiran lama, misalnya Tgl Lahir atau Lokasi Kerja.",
-              ])
-                help.addRow([line])
-            }, "template-peserta-pa.xlsx")
+              for (const line of HELP[mode]) help.addRow([line])
+            }, word.template)
           }
         >
           <FileSpreadsheet data-icon="inline-start" />
@@ -258,8 +298,8 @@ export function SlipParticipants({
             size="sm"
             onClick={() =>
               void downloadWorkbook(
-                (wb) => participantsSheet(wb, participants),
-                "daftar-peserta-pa.xlsx"
+                (wb) => participantsSheet(wb, participants, mode),
+                word.list
               )
             }
           >
@@ -287,7 +327,7 @@ export function SlipParticipants({
 
       {summary ? (
         <UploadSummary
-          title="Hasil impor peserta"
+          title={`Hasil impor ${word.one}`}
           read={summary.read}
           ok={summary.ok}
           okLabel="Diimpor"
@@ -304,7 +344,7 @@ export function SlipParticipants({
           </InputGroupAddon>
           <InputGroupInput
             value={query}
-            placeholder="Cari nama, identitas, jabatan, atau lokasi…"
+            placeholder={travel ? "Cari nama atau no. identitas…" : "Cari nama, identitas, jabatan, atau lokasi…"}
             onChange={(e) => {
               setQuery(e.target.value)
               setPage(1)
@@ -315,25 +355,29 @@ export function SlipParticipants({
 
       {participants.length ? (
         <div className="overflow-x-auto rounded-lg border">
-          <Table className="min-w-[1180px]">
+          <Table className={travel ? "min-w-[720px]" : "min-w-[1180px]"}>
             <TableHeader>
               <TableRow className="hover:bg-transparent">
                 <TableHead className="w-12">No</TableHead>
                 <TableHead className="w-52">Nama *</TableHead>
-                <TableHead className="w-36">No. Identitas</TableHead>
+                <TableHead className="w-36">{travel ? "No. Identitas / Paspor" : "No. Identitas"}</TableHead>
                 <TableHead className="w-36">Tanggal Lahir</TableHead>
                 <TableHead className="w-28">Jenis Kelamin</TableHead>
-                <TableHead className="w-40">Jabatan</TableHead>
-                <TableHead className="w-32">Level</TableHead>
-                <TableHead className="w-36">Lokasi Kerja</TableHead>
-                <TableHead className="w-40 text-right">Sum Insured *</TableHead>
-                <TableHead className="w-36">Ahli Waris</TableHead>
+                {travel ? null : (
+                  <>
+                    <TableHead className="w-40">Jabatan</TableHead>
+                    <TableHead className="w-32">Level</TableHead>
+                    <TableHead className="w-36">Lokasi Kerja</TableHead>
+                    <TableHead className="w-40 text-right">Sum Insured *</TableHead>
+                    <TableHead className="w-36">Ahli Waris</TableHead>
+                  </>
+                )}
                 {!locked ? <TableHead className="w-10" /> : null}
               </TableRow>
             </TableHeader>
             <TableBody>
               {shown.map(({ p, index }) => {
-                const label = `peserta ${index + 1}`
+                const label = `${word.one} ${index + 1}`
                 const text = (key: keyof SlipParticipant, list?: string) => (
                   <Input
                     className="h-8 text-xs"
@@ -363,19 +407,23 @@ export function SlipParticipants({
                       />
                     </TableCell>
                     <TableCell>{text("gender", "peserta-gender")}</TableCell>
-                    <TableCell>{text("position")}</TableCell>
-                    <TableCell>{text("level")}</TableCell>
-                    <TableCell>{text("workLocation")}</TableCell>
-                    <TableCell>
-                      <NumberInput
-                        className="ml-auto h-8 w-36 text-xs"
-                        aria-label={`Sum insured ${label}`}
-                        readOnly={locked}
-                        value={p.sumInsured || null}
-                        onValueChange={(v) => update(index, { sumInsured: v ?? 0 })}
-                      />
-                    </TableCell>
-                    <TableCell>{text("beneficiary")}</TableCell>
+                    {travel ? null : (
+                      <>
+                        <TableCell>{text("position")}</TableCell>
+                        <TableCell>{text("level")}</TableCell>
+                        <TableCell>{text("workLocation")}</TableCell>
+                        <TableCell>
+                          <NumberInput
+                            className="ml-auto h-8 w-36 text-xs"
+                            aria-label={`Sum insured ${label}`}
+                            readOnly={locked}
+                            value={p.sumInsured || null}
+                            onValueChange={(v) => update(index, { sumInsured: v ?? 0 })}
+                          />
+                        </TableCell>
+                        <TableCell>{text("beneficiary")}</TableCell>
+                      </>
+                    )}
                     {!locked ? (
                       <TableCell>
                         <Button
@@ -396,7 +444,7 @@ export function SlipParticipants({
               {!shown.length ? (
                 <TableRow>
                   <TableCell colSpan={11} className="py-6 text-center text-sm text-muted-foreground">
-                    Tidak ada peserta yang cocok.
+                    Tidak ada {word.one} yang cocok.
                   </TableCell>
                 </TableRow>
               ) : null}
@@ -409,7 +457,7 @@ export function SlipParticipants({
         </div>
       ) : (
         <p className="rounded-lg border border-dashed px-3 py-4 text-center text-sm text-muted-foreground">
-          Belum ada peserta. Impor dari Excel memakai template, atau tambah satu
+          Belum ada {word.one}. Impor dari Excel memakai template, atau tambah satu
           per satu.
         </p>
       )}
@@ -425,7 +473,7 @@ export function SlipParticipants({
             setPage(1)
           }}
           pageSizeOptions={PAGE_SIZES}
-          itemName="peserta"
+          itemName={word.one}
         />
       ) : null}
 
@@ -444,7 +492,7 @@ export function SlipParticipants({
             }}
           >
             <Plus data-icon="inline-start" />
-            Tambah peserta
+            Tambah {word.one}
           </Button>
           {participants.length ? (
             <Button
@@ -464,10 +512,10 @@ export function SlipParticipants({
       <AlertDialog open={pending !== null} onOpenChange={(open) => !open && setPending(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Ganti daftar peserta?</AlertDialogTitle>
+            <AlertDialogTitle>Ganti daftar {word.one}?</AlertDialogTitle>
             <AlertDialogDescription>
-              {participants.length.toLocaleString("id-ID")} peserta yang ada akan
-              diganti {pending?.participants.length.toLocaleString("id-ID")} peserta
+              {participants.length.toLocaleString("id-ID")} {word.one} yang ada akan
+              diganti {pending?.participants.length.toLocaleString("id-ID")} {word.one}
               dari file Excel.
               {pending?.summary.failed
                 ? ` ${pending.summary.failed.toLocaleString("id-ID")} baris gagal dan tidak ikut; daftarnya tampil di ringkasan impor.`
@@ -491,11 +539,11 @@ export function SlipParticipants({
       <AlertDialog open={confirmClear} onOpenChange={setConfirmClear}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Hapus semua peserta?</AlertDialogTitle>
+            <AlertDialogTitle>Hapus semua {word.one}?</AlertDialogTitle>
             <AlertDialogDescription>
-              {participants.length.toLocaleString("id-ID")} peserta dihapus dari slip
-              ini setelah disimpan. Interest Insured dari daftar peserta ikut
-              dikosongkan.
+              {participants.length.toLocaleString("id-ID")} {word.one} dihapus dari slip
+              ini setelah disimpan.
+              {travel ? "" : " Interest Insured dari daftar peserta ikut dikosongkan."}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

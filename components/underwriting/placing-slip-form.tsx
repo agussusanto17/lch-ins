@@ -59,7 +59,13 @@ import {
   slipInstallmentCharges,
 } from "@/lib/premium-installments"
 import { effectivePaBenefitLimits } from "@/lib/pa-benefits"
-import { participantsInterestItem, usesParticipants } from "@/lib/slip-participants"
+import {
+  participantMode,
+  participantsInterestItem,
+  usesParticipants,
+} from "@/lib/slip-participants"
+import { usesBenefitSchedule } from "@/lib/benefit-schedule"
+import { SlipBenefitSchedule } from "@/components/underwriting/slip-benefit-schedule"
 import { SlipDetailRows } from "@/components/underwriting/slip-detail-rows"
 import { SlipVehicles } from "@/components/underwriting/slip-vehicles"
 import { SlipHullSchedule } from "@/components/underwriting/slip-hull-schedule"
@@ -240,6 +246,7 @@ const SECTION_KEYS = [
   "coverage",
   "interest",
   "participants",
+  "benefits",
   "sumInsured",
   "deductible",
   "attachments",
@@ -2013,7 +2020,7 @@ function SlipEditor({
            * Peserta PA grup per orang (Harry, 6 November 2026): lampiran slip,
            * dan dasar klaim serta endorsement tambah/kurang peserta.
            */}
-          {usesParticipants(slip.cob) ? (
+          {participantMode(slip) === "pa" ? (
             <SectionCard
               title="Daftar Peserta"
               {...sectionProps("participants")}
@@ -2070,6 +2077,54 @@ function SlipEditor({
                   }
                 />
               </div>
+            </SectionCard>
+          ) : participantMode(slip) === "travel" ? (
+            /*
+             * Travel Insurance (Agus, 30 November 2026): tertanggung per orang seperti daftar
+             * calon pemegang polis Zurich Travel Insurance, tanpa sum insured. Interest Insured
+             * dan premi tetap diisi sendiri; daftar ini tidak jadi daftar peserta polis.
+             */
+            <SectionCard
+              title="Daftar Tertanggung"
+              {...sectionProps("participants")}
+              summary={
+                slip.participants?.length
+                  ? `${slip.participants.length.toLocaleString("id-ID")} tertanggung`
+                  : undefined
+              }
+            >
+              <div className="flex flex-col gap-3">
+                <p className="text-sm text-muted-foreground">
+                  Tertanggung per orang, misalnya keluarga atau rombongan. Dicetak sebagai lampiran
+                  DAFTAR TERTANGGUNG dengan usia pada tanggal mulai polis; satu orang dicetak langsung
+                  di baris Insured Person.
+                </p>
+                <SlipParticipants
+                  mode="travel"
+                  participants={slip.participants ?? []}
+                  currency={slip.currency}
+                  locked={locked}
+                  onChange={(list) => set({ participants: list })}
+                />
+              </div>
+            </SectionCard>
+          ) : null}
+
+          {usesBenefitSchedule(slip) ? (
+            <SectionCard
+              title="Tabel Manfaat"
+              {...sectionProps("benefits")}
+              summary={
+                slip.benefitSchedule?.rows.length
+                  ? `${slip.benefitSchedule.rows.length} baris manfaat`
+                  : undefined
+              }
+            >
+              <SlipBenefitSchedule
+                schedule={slip.benefitSchedule}
+                locked={locked}
+                onChange={(benefitSchedule) => set({ benefitSchedule })}
+              />
             </SectionCard>
           ) : null}
 

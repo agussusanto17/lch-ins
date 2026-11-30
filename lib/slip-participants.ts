@@ -1,6 +1,7 @@
 /**
  * Peserta PA grup disimpan per orang supaya klaim dan endorsement bisa menunjuknya, dan dicetak
- * sebagai lampiran seperti tabel Excel (Harry, 6 November 2026).
+ * sebagai lampiran seperti tabel Excel (Harry, 6 November 2026). Travel Insurance memakai daftar
+ * yang sama untuk tertanggung per orang, tanpa sum insured (Agus, 30 November 2026).
  */
 import type { ClassOfBusiness, LineItem, SlipParticipant } from "./data/types"
 
@@ -15,6 +16,28 @@ export function usesParticipants(cob: ClassOfBusiness) {
   return cob === "General Accident"
 }
 
+/** Slip Travel Insurance (Miscellaneous, type of cover 1208 di Master Data). */
+export function isTravelSlip(slip: { cob: ClassOfBusiness; typeOfCover?: string | null }) {
+  return slip.cob === "Miscellaneous" && /\btravel\b/i.test(slip.typeOfCover ?? "")
+}
+
+/**
+ * Daftar orang di slip: peserta PA grup dengan sum insured per orang, atau tertanggung Travel
+ * Insurance (keluarga atau rombongan) tanpa sum insured. Null bila slip tidak memakai daftar.
+ */
+export type ParticipantMode = "pa" | "travel"
+
+export function participantMode(slip: {
+  cob: ClassOfBusiness
+  typeOfCover?: string | null
+}): ParticipantMode | null {
+  if (usesParticipants(slip.cob)) return "pa"
+  return isTravelSlip(slip) ? "travel" : null
+}
+
+/** Kolom daftar tertanggung Travel: tanpa jabatan, lokasi kerja, sum insured, dan ahli waris. */
+export const TRAVEL_PARTICIPANT_KEYS = ["name", "idNumber", "birthDate", "gender"] as const
+
 type TextKey = "name" | "idNumber" | "gender" | "position" | "level" | "workLocation" | "beneficiary"
 
 /** Kolom template Excel dan lampiran, urut seperti lampiran contoh LCH. */
@@ -26,7 +49,24 @@ export const PARTICIPANT_COLUMNS: {
   required?: boolean
 }[] = [
   { key: "name", header: "Nama", aliases: ["nama peserta", "name", "insured name"], required: true },
-  { key: "idNumber", header: "No. Identitas", aliases: ["nik", "no identitas", "no. ktp", "passport", "passport no", "no. paspor", "paspor"] },
+  {
+    key: "idNumber",
+    header: "No. Identitas",
+    aliases: [
+      "nik",
+      "no identitas",
+      "no. ktp",
+      "passport",
+      "passport no",
+      "no. paspor",
+      "paspor",
+      // Template tertanggung Travel dan daftar calon pemegang polis Zurich Travel Insurance.
+      "no. identitas / paspor",
+      "nomor identitas",
+      "identity number",
+      "passport number",
+    ],
+  },
   { key: "birthDate", header: "Tanggal Lahir", aliases: ["tgl lahir", "tgl. lahir", "dob", "date of birth"] },
   { key: "gender", header: "Jenis Kelamin", aliases: ["kelamin", "gender", "sex"] },
   { key: "position", header: "Jabatan", aliases: ["occupation", "position"] },
@@ -142,16 +182,24 @@ export const cellValue = (value: unknown) =>
 
 /**
  * Baris pertama berisi kolom Nama dan Sum Insured jadi judul; baris kosong dilewati. Kesalahan
- * dikumpulkan dengan nomor baris Excel-nya supaya daftar diperbaiki dulu.
+ * dikumpulkan dengan nomor baris Excel-nya supaya daftar diperbaiki dulu. Daftar tertanggung
+ * Travel cukup kolom Nama; sum insured tidak dibaca.
  */
-export function participantsFromRows(rows: unknown[][], newId: (index: number) => string) {
+export function participantsFromRows(
+  rows: unknown[][],
+  newId: (index: number) => string,
+  mode: ParticipantMode = "pa"
+) {
+  const travel = mode === "travel"
   const errors: string[] = []
   const headerIndex = rows.findIndex((row) => {
     const names = row.map((c) => norm(cellText(c)))
-    return names.some((n) => matches(n, "name")) && names.some((n) => matches(n, "sumInsured"))
+    return names.some((n) => matches(n, "name")) && (travel || names.some((n) => matches(n, "sumInsured")))
   })
   if (headerIndex < 0) {
-    const message = "Kolom Nama dan Sum Insured tidak ditemukan. Pakai template peserta."
+    const message = travel
+      ? "Kolom Nama tidak ditemukan. Pakai template tertanggung."
+      : "Kolom Nama dan Sum Insured tidak ditemukan. Pakai template peserta."
     return { participants: [] as SlipParticipant[], errors: [message], fileErrors: [message], read: 0, failed: 0 }
   }
   const header = rows[headerIndex].map((c) => norm(cellText(c)))
@@ -177,7 +225,8 @@ export function participantsFromRows(rows: unknown[][], newId: (index: number) =
     const rawDate = cellValue(get("birthDate"))
     const birthDate = parseParticipantDate(rawDate)
     if (!name) errors.push(`Baris ${excelRow}: Nama kosong.`)
-    if (amount == null || amount <= 0) errors.push(`Baris ${excelRow}: Sum Insured harus angka lebih dari 0.`)
+    if (!travel && (amount == null || amount <= 0))
+      errors.push(`Baris ${excelRow}: Sum Insured harus angka lebih dari 0.`)
     if (rawDate != null && rawDate !== "" && !birthDate)
       errors.push(`Baris ${excelRow}: Tanggal lahir "${cellText(rawDate)}" tidak dikenali.`)
     if (errors.length > before) {
@@ -194,7 +243,7 @@ export function participantsFromRows(rows: unknown[][], newId: (index: number) =
       position: text("position"),
       level: text("level"),
       workLocation: text("workLocation"),
-      sumInsured: amount ?? 0,
+      sumInsured: travel ? 0 : (amount ?? 0),
       beneficiary: text("beneficiary"),
     })
   })
@@ -202,7 +251,8 @@ export function participantsFromRows(rows: unknown[][], newId: (index: number) =
   const fileErrors: string[] = []
   if (participants.length > PARTICIPANT_LIMITS.rows)
     fileErrors.push(`Peserta maksimal ${PARTICIPANT_LIMITS.rows.toLocaleString("id-ID")} orang.`)
-  if (!participants.length && !errors.length) fileErrors.push("Tidak ada peserta di file.")
+  if (!participants.length && !errors.length)
+    fileErrors.push(travel ? "Tidak ada tertanggung di file." : "Tidak ada peserta di file.")
   return {
     participants: fileErrors.length ? [] : participants,
     /** Kesalahan per baris ("Baris N: ...") lalu kesalahan tingkat file. */
@@ -260,20 +310,34 @@ export function participantPidText(p: SlipParticipant) {
 }
 
 /**
- * Isian peserta yang wajib sebelum release: nama dan sum insured setiap
- * peserta. Hanya untuk COB yang memakai daftar peserta.
+ * Isian peserta yang wajib sebelum release: nama dan sum insured setiap peserta PA; nama setiap
+ * tertanggung Travel. Hanya untuk slip yang memakai daftar.
  */
 export function participantIssues(slip: {
   cob: ClassOfBusiness
+  typeOfCover?: string | null
   participants?: readonly Pick<SlipParticipant, "name" | "sumInsured">[]
 }): string[] {
-  if (!usesParticipants(slip.cob) || !slip.participants?.length) return []
+  const mode = participantMode(slip)
+  if (!mode || !slip.participants?.length) return []
   const missing = slip.participants
-    .map((p, i) => (!p.name.trim() || !(p.sumInsured > 0) ? i + 1 : 0))
+    .map((p, i) => (!p.name.trim() || (mode === "pa" && !(p.sumInsured > 0)) ? i + 1 : 0))
     .filter(Boolean)
   if (!missing.length) return []
   const shown = missing.slice(0, 5).join(", ")
+  const more = missing.length > 5 ? ` dan ${missing.length - 5} lainnya` : ""
   return [
-    `Isi nama dan sum insured peserta nomor ${shown}${missing.length > 5 ? ` dan ${missing.length - 5} lainnya` : ""}.`,
+    mode === "travel"
+      ? `Isi nama tertanggung nomor ${shown}${more}.`
+      : `Isi nama dan sum insured peserta nomor ${shown}${more}.`,
   ]
+}
+
+/**
+ * Baris "Insured Person(s)" slip Travel: satu orang ditulis lengkap seperti baris PID PA, lebih
+ * dari satu merujuk lampiran DAFTAR TERTANGGUNG.
+ */
+export function travelInsuredText(list: readonly SlipParticipant[]) {
+  if (list.length === 1) return participantPidText(list[0])
+  return `${list.length.toLocaleString("en-US")} persons, as per list attached`
 }

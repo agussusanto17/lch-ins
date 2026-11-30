@@ -132,6 +132,7 @@ const FIELD_LABELS: Record<string, string> = {
   multiYearValues: "Nilai casco manual per tahun polis",
   premiumInstallments: "Premi installment",
   hullSchedule: "Jadwal kapal",
+  benefitSchedule: "Tabel manfaat",
   settledUnlockReason: "Alasan buka kunci klaim Settled",
   subjectivity: "Subjectivity",
   closingInstruction: "Catatan Closing Instruction",

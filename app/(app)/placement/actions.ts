@@ -461,6 +461,23 @@ const placingSlipSchema = z.object({
     })
     .nullable()
     .optional(),
+  // Tabel manfaat Travel Insurance (Agus, 30 November 2026); isinya dibersihkan cleanBenefitSchedule.
+  benefitSchedule: z
+    .object({
+      columns: z.array(z.string().max(60, "Judul kolom tabel manfaat maksimal 60 karakter")).max(4),
+      rows: z
+        .array(
+          z.object({
+            id: z.string(),
+            no: z.string().max(20),
+            benefit: z.string().max(600, "Nama manfaat maksimal 600 karakter"),
+            values: z.array(z.string().max(600, "Limit manfaat maksimal 600 karakter")).max(4),
+          })
+        )
+        .max(300, "Tabel manfaat maksimal 300 baris"),
+    })
+    .nullable()
+    .optional(),
   adminCost: z.coerce.number().optional(),
   stampDuty: z.coerce.number().optional(),
   brokeragePct: z.coerce.number().optional(),

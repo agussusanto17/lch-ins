@@ -49,7 +49,12 @@ import {
   locationInsuredName,
   slipLocations,
 } from "@/lib/slip-locations"
-import { participantPidText, usesParticipants } from "@/lib/slip-participants"
+import {
+  participantDateText,
+  participantMode,
+  participantPidText,
+  usesParticipants,
+} from "@/lib/slip-participants"
 import { AS_ATTACHED } from "@/lib/slip-schedule"
 import { isMultiVehicle } from "@/lib/slip-vehicles"
 import { clauseGroups } from "@/components/documents/doc-blocks"
@@ -209,6 +214,27 @@ function createDetailTable(slip: PlacingSlip): Table {
     rows.push({
       label: "PID / Insured Name",
       value: participantPidText(slip.participants[0]),
+    })
+  }
+  // Travel Insurance: Word tanpa lampiran, jadi semua tertanggung ditulis di baris ini.
+  if (participantMode(slip) === "travel" && slip.participants?.length) {
+    const list = slip.participants
+    rows.push({
+      label: list.length === 1 ? "Insured Person" : "Insured Persons",
+      value:
+        list.length === 1
+          ? participantPidText(list[0])
+          : list
+              .map((p, i) =>
+                [
+                  `${i + 1}. ${p.name.trim()}`,
+                  p.idNumber?.trim() ? `ID / Passport No. ${p.idNumber.trim()}` : "",
+                  p.birthDate ? `DOB ${participantDateText(p.birthDate)}` : "",
+                ]
+                  .filter(Boolean)
+                  .join(", ")
+              )
+              .join("\n"),
     })
   }
 

@@ -1,3 +1,4 @@
+import type { BenefitSchedule } from "../benefit-schedule"
 import type { HullSchedule } from "../marine-hull"
 
 /** Nama COB yang dipakai data contoh dan logika khusus (Property, Motor Vehicle). */
@@ -527,6 +528,11 @@ export interface PlacingSlip {
    * interest dan rate slip diturunkan dari jadwal: satu objek dan premi flat per section.
    */
   hullSchedule?: HullSchedule | null
+  /**
+   * Tabel manfaat (Schedule of Benefits) slip Travel Insurance: limit per manfaat per kolom,
+   * misalnya International dan Domestic (Agus, 30 November 2026). Dicetak sebagai lampiran.
+   */
+  benefitSchedule?: BenefitSchedule | null
   adminCost: number
   stampDuty: number
   brokeragePct: number
