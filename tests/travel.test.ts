@@ -124,3 +124,18 @@ test("tabel manfaat tersimpan dibersihkan: baris kosong dibuang, limit mengikuti
   assert.equal(cleanBenefitSchedule({ columns: ["International"], rows: [] }), null)
   assert.equal(cleanBenefitSchedule(null), null)
 })
+
+test("slip Travel boleh release tanpa sum insured; COB lain tetap wajib", async () => {
+  const { emptySlip, releaseIssues, switchCob } = await import("../components/underwriting/slip-model")
+  const base = switchCob(emptySlip(), "Miscellaneous")
+  const slip = {
+    ...base,
+    typeOfCover: "Travel Insurance",
+    interestItems: [{ id: "i1", description: "ZURICH TRAVEL INSURANCE - PREMIERE PLAN, FAMILY", amount: 0 }],
+    rateLines: [
+      { id: "r1", label: "Travel Insurance", rate: null, premium: 9_204_000, flatPremium: true, vehicleId: "i1" },
+    ],
+  }
+  assert.ok(!releaseIssues(slip).includes("Isi sum insured."))
+  assert.ok(releaseIssues({ ...slip, typeOfCover: "Money Insurance (CIS)" }).includes("Isi sum insured."))
+})

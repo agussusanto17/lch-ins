@@ -53,6 +53,7 @@ import {
   participantDateText,
   participantMode,
   participantPidText,
+  requiresSumInsured,
   usesParticipants,
 } from "@/lib/slip-participants"
 import { AS_ATTACHED } from "@/lib/slip-schedule"
@@ -381,6 +382,8 @@ function createDetailTable(slip: PlacingSlip): Table {
 function createInterestSection(slip: PlacingSlip): (Paragraph | Table)[] {
   const elements: (Paragraph | Table)[] = [createSectionHeading("INTEREST INSURED")]
   const total = totalSumInsured(slip)
+  // Travel tanpa nilai pertanggungan: nilai 0 dan Total Sum Insured tidak ditulis, sama dengan cetak.
+  const withoutSumInsured = !requiresSumInsured(slip) && total <= 0
 
   if (isMultiVehicle(slip)) {
     const vehicleTable = new Table({
@@ -692,7 +695,9 @@ function createInterestSection(slip: PlacingSlip): (Paragraph | Table)[] {
                   alignment: AlignmentType.RIGHT,
                   children: [
                     new TextRun({
-                      text: `${isLimitOnlyItem(slip.cob, item) ? "Limit " : ""}${money(item.amount, slip.currency)}`,
+                      text: withoutSumInsured
+                        ? ""
+                        : `${isLimitOnlyItem(slip.cob, item) ? "Limit " : ""}${money(item.amount, slip.currency)}`,
                       font: FONT_FAMILY,
                       size: FONT_SIZE_BODY,
                     }),
@@ -712,6 +717,7 @@ function createInterestSection(slip: PlacingSlip): (Paragraph | Table)[] {
     )
   }
 
+  if (withoutSumInsured) return elements
   elements.push(
     new Paragraph({
       spacing: { before: 120, after: 80 },

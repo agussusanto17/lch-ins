@@ -76,6 +76,7 @@ import {
   participantMode,
   participantPidText,
   participantsTotal,
+  requiresSumInsured,
   travelInsuredText,
   usesParticipants,
 } from "@/lib/slip-participants"
@@ -423,6 +424,9 @@ export function InterestBlock({ slip }: { slip: PlacingSlip }) {
   const floatingText = isFloatingSumInsured(slip)
     ? slip.floatingSumInsuredText?.trim()
     : ""
+  // Travel Insurance tanpa nilai pertanggungan: limitnya di SCHEDULE OF BENEFITS, jadi nilai 0
+  // dan Total Sum Insured tidak dicetak (Agus, 30 November 2026).
+  const withoutSumInsured = !requiresSumInsured(slip) && totalSumInsured(slip) <= 0
   const sumInsuredRow = (i: LineItem) => (
     <li
       key={i.id}
@@ -484,11 +488,13 @@ export function InterestBlock({ slip }: { slip: PlacingSlip }) {
             <HangingIndentText text={i.description} />
           )}
         </div>
-        <span className="tabular whitespace-nowrap shrink-0 self-start">
-          {/* Nilai "limit saja" tidak ikut Total Sum Insured di bawah. */}
-          {isLimitOnlyItem(slip.cob, i) ? "Limit " : ""}
-          {money(i.amount, slip.currency)}
-        </span>
+        {withoutSumInsured ? null : (
+          <span className="tabular whitespace-nowrap shrink-0 self-start">
+            {/* Nilai "limit saja" tidak ikut Total Sum Insured di bawah. */}
+            {isLimitOnlyItem(slip.cob, i) ? "Limit " : ""}
+            {money(i.amount, slip.currency)}
+          </span>
+        )}
       </li>
     )
   }
@@ -621,7 +627,7 @@ export function InterestBlock({ slip }: { slip: PlacingSlip }) {
       )}
 
       {/* Open cover tidak punya TSI; nilai per deklarasi dicatat di polis. */}
-      {usesOpenCover(slip) ? null : (
+      {usesOpenCover(slip) || withoutSumInsured ? null : (
         <p className="mt-3 flex justify-between rounded bg-primary/8 px-3 py-2 text-[13px] font-semibold text-primary">
           {/* Nilai objek Liability adalah limit, seperti contoh slip LCH. */}
           <span>
