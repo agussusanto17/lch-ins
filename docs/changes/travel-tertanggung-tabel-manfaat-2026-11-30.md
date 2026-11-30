@@ -2,7 +2,7 @@
 
 - **Tanggal:** 2026-11-30
 - **Branch:** `feat/travel-tertanggung-manfaat`
-- **PR:** (diisi setelah PR dibuka)
+- **PR:** #331
 - **Dikerjakan oleh:** Agus Susanto dengan Claude Code
 
 ## Latar belakang
