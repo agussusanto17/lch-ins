@@ -69,11 +69,14 @@ import {
   printedDetailRows,
 } from "@/lib/slip-details"
 import { clauseGroupBlocks } from "@/lib/clause-groups"
+import { isBenefitHeading, usesBenefitSchedule } from "@/lib/benefit-schedule"
 import {
   participantAge,
   participantDateText,
+  participantMode,
   participantPidText,
   participantsTotal,
+  travelInsuredText,
   usesParticipants,
 } from "@/lib/slip-participants"
 import { openCoverRateText, usesOpenCover } from "@/lib/open-cover"
@@ -183,6 +186,12 @@ export function DetailTable({ slip }: { slip: PlacingSlip }) {
   // seperti CI PA ekspatriat LCH (Harry, 7 November 2026).
   if (usesParticipants(slip.cob) && slip.participants?.length === 1)
     rows.push(["PID / Insured Name", participantPidText(slip.participants[0])])
+  // Travel Insurance: tertanggung per orang; lebih dari satu di lampiran DAFTAR TERTANGGUNG.
+  if (participantMode(slip) === "travel" && slip.participants?.length)
+    rows.push([
+      slip.participants.length === 1 ? "Insured Person" : "Insured Persons",
+      travelInsuredText(slip.participants),
+    ])
   if (isMultiLocation(slip)) {
     rows.push(...attachedLocationRows(slip))
   } else if (isFloatingSumInsured(slip) && locationGroups(slip).length > 1) {
@@ -214,6 +223,9 @@ export function DetailTable({ slip }: { slip: PlacingSlip }) {
   for (const r of details)
     if (r !== existing && !business.includes(r) && !(hull && isVesselDetailLabel(r.label)))
       rows.push([r.label || "—", r.value])
+  // Tabel manfaat Travel dicetak di lampiran SCHEDULE OF BENEFITS.
+  if (usesBenefitSchedule(slip) && slip.benefitSchedule?.rows.length)
+    rows.push(["Benefits", "As per Schedule of Benefits attached"])
 
   return (
     <>
@@ -899,13 +911,17 @@ export function AttachmentList({ slip }: { slip: PlacingSlip }) {
  */
 export function ParticipantAppendix({ slip }: { slip: PlacingSlip }) {
   const list = slip.participants ?? []
-  // Satu peserta sudah tercetak di baris PID / Insured Name.
+  // Satu peserta sudah tercetak di baris PID / Insured Name (Travel: Insured Person).
   if (list.length < 2) return null
+  // Tertanggung Travel tanpa sum insured per orang (Agus, 30 November 2026).
+  const travel = participantMode(slip) === "travel"
   const has = (key: keyof SlipParticipant) => list.some((p) => Boolean(p[key]))
   const ages = list.map((p) => participantAge(p.birthDate, slip.inceptionDate))
   const columns: { header: string; cell: (p: SlipParticipant, i: number) => React.ReactNode; right?: boolean }[] = [
     { header: "Nama", cell: (p) => p.name },
-    ...(has("idNumber") ? [{ header: "No. Identitas", cell: (p: SlipParticipant) => p.idNumber }] : []),
+    ...(has("idNumber")
+      ? [{ header: travel ? "No. Identitas / Paspor" : "No. Identitas", cell: (p: SlipParticipant) => p.idNumber }]
+      : []),
     ...(has("workLocation") ? [{ header: "Lokasi Kerja", cell: (p: SlipParticipant) => p.workLocation }] : []),
     ...(has("position") ? [{ header: "Jabatan", cell: (p: SlipParticipant) => p.position }] : []),
     ...(has("level") ? [{ header: "Level Jabatan", cell: (p: SlipParticipant) => p.level }] : []),
@@ -917,16 +933,20 @@ export function ParticipantAppendix({ slip }: { slip: PlacingSlip }) {
       ? [{ header: "Usia", cell: (_: SlipParticipant, i: number) => ages[i] ?? "", right: true }]
       : []),
     ...(has("beneficiary") ? [{ header: "Ahli Waris", cell: (p: SlipParticipant) => p.beneficiary }] : []),
-    {
-      header: `Sum Insured (${slip.currency || "IDR"})`,
-      cell: (p) => num(p.sumInsured, 2),
-      right: true,
-    },
+    ...(travel
+      ? []
+      : [
+          {
+            header: `Sum Insured (${slip.currency || "IDR"})`,
+            cell: (p: SlipParticipant) => num(p.sumInsured, 2),
+            right: true,
+          },
+        ]),
   ]
   const cell = "py-1 pr-2 align-top"
   return (
     <section className="print-break">
-      <SectionHeading>DAFTAR PESERTA</SectionHeading>
+      <SectionHeading>{travel ? "DAFTAR TERTANGGUNG" : "DAFTAR PESERTA"}</SectionHeading>
       <table className="w-full text-[11px]">
         <thead>
           <tr className="border-b text-left text-muted-foreground">
@@ -949,14 +969,67 @@ export function ParticipantAppendix({ slip }: { slip: PlacingSlip }) {
               ))}
             </tr>
           ))}
-          <tr className="avoid-break bg-muted/60 font-bold">
-            <td colSpan={columns.length} className="px-2 py-1.5">
-              Total {list.length.toLocaleString("id-ID")} peserta
-            </td>
-            <td className="tabular px-2 py-1.5 text-right whitespace-nowrap">
-              {num(participantsTotal(list), 2)}
-            </td>
+          {travel ? (
+            <tr className="avoid-break bg-muted/60 font-bold">
+              <td colSpan={columns.length + 1} className="px-2 py-1.5">
+                Total {list.length.toLocaleString("id-ID")} tertanggung
+              </td>
+            </tr>
+          ) : (
+            <tr className="avoid-break bg-muted/60 font-bold">
+              <td colSpan={columns.length} className="px-2 py-1.5">
+                Total {list.length.toLocaleString("id-ID")} peserta
+              </td>
+              <td className="tabular px-2 py-1.5 text-right whitespace-nowrap">
+                {num(participantsTotal(list), 2)}
+              </td>
+            </tr>
+          )}
+        </tbody>
+      </table>
+    </section>
+  )
+}
+
+/**
+ * Lampiran SCHEDULE OF BENEFITS slip Travel Insurance: limit per manfaat per kolom, misalnya
+ * International dan Domestic seperti tabel manfaat Zurich Travel Insurance (Agus, 30 November 2026).
+ * Baris berpenanda huruf (A., B.) dicetak tebal sebagai judul kelompok.
+ */
+export function BenefitScheduleAppendix({ slip }: { slip: PlacingSlip }) {
+  const schedule = slip.benefitSchedule
+  if (!usesBenefitSchedule(slip) || !schedule?.rows.length) return null
+  const cell = "border px-2 py-1 align-top"
+  return (
+    <section className="print-break">
+      <SectionHeading>SCHEDULE OF BENEFITS</SectionHeading>
+      <table className="w-full border-collapse text-[11px] leading-snug">
+        <thead className="bg-muted/60">
+          <tr>
+            <th className={cn(cell, "w-10 text-left font-semibold")}>No</th>
+            <th className={cn(cell, "text-left font-semibold")}>Benefit</th>
+            {schedule.columns.map((c, i) => (
+              <th key={i} className={cn(cell, "w-[22%] text-right font-semibold")}>
+                {c}
+              </th>
+            ))}
           </tr>
+        </thead>
+        <tbody>
+          {schedule.rows.map((row) => {
+            const heading = isBenefitHeading(row)
+            return (
+              <tr key={row.id} className={cn("avoid-break", heading && "bg-muted/40 font-semibold")}>
+                <td className={cell}>{row.no}</td>
+                <td className={cn(cell, "whitespace-pre-line")}>{row.benefit}</td>
+                {schedule.columns.map((_, i) => (
+                  <td key={i} className={cn(cell, "text-right whitespace-pre-line")}>
+                    {row.values[i] ?? ""}
+                  </td>
+                ))}
+              </tr>
+            )
+          })}
         </tbody>
       </table>
     </section>

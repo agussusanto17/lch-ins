@@ -3,6 +3,7 @@
  * menyimpan isian yang teksnya berbeda, jadi ringkasan sebelum dan sesudah harus dibentuk sama.
  */
 
+import type { BenefitSchedule } from "@/lib/benefit-schedule"
 import { slipSectionTitles } from "@/components/underwriting/slip-model"
 import { totalPremium, totalSumInsured } from "@/lib/calc"
 import type { PlacingSlip } from "@/lib/data/types"
@@ -165,12 +166,27 @@ export function slipAuditSummary(
     commissionShareSgPct: slip.commissionShareSgPct ?? 0,
     premiumInstallments: installmentAuditLines(slip.premiumInstallments).join("\n"),
     hullSchedule: slip.hullSchedule ? hullAuditLines(slip.hullSchedule, slip.currency) : "",
+    benefitSchedule: slip.benefitSchedule ? benefitAuditLines(slip.benefitSchedule) : "",
     adminCost: slip.adminCost,
     stampDuty: slip.stampDuty,
     subjectivity: text(slip.subjectivity),
     closingInstruction: text(slip.closingInstruction),
     coverNoteRemarks: text(slip.coverNoteRemarks),
   }
+}
+
+/** Tabel manfaat di audit: satu baris per manfaat dengan limit per kolom. */
+function benefitAuditLines(schedule: BenefitSchedule) {
+  return schedule.rows
+    .map((r) =>
+      [
+        [r.no, r.benefit].filter(Boolean).join(" "),
+        ...r.values.map((v, i) => (v ? `${schedule.columns[i] ?? ""}: ${v}` : "")),
+      ]
+        .filter(Boolean)
+        .join(" · ")
+    )
+    .join("\n")
 }
 
 /** Jadwal kapal di audit: format, lalu nilai × rate per section per kapal. */

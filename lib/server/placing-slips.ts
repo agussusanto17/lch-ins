@@ -45,6 +45,7 @@ import { loadCancelledPolicies } from "@/lib/server/cancelled-policies"
 import { slipFilesOrder, toSlipAttachment } from "@/lib/server/slip-files"
 import { deleteStoredFiles } from "@/lib/server/stored-files"
 import { PARTICIPANT_LIMITS } from "@/lib/slip-participants"
+import { cleanBenefitSchedule, type BenefitSchedule } from "@/lib/benefit-schedule"
 import { cleanClauseGroups, groupedClauseOrder } from "@/lib/clause-groups"
 import { usesItemRates } from "@/lib/slip-items"
 import { slipRiskLocationText } from "@/lib/slip-locations"
@@ -192,6 +193,8 @@ export interface PlacingSlipInput {
   premiumInstallments?: PremiumInstallment[]
   /** Jadwal kapal Marine Hull; null berarti tanpa jadwal, undefined berarti tidak diubah. */
   hullSchedule?: HullSchedule | null
+  /** Tabel manfaat (Travel Insurance); null berarti tanpa tabel, undefined berarti tidak diubah. */
+  benefitSchedule?: BenefitSchedule | null
   adminCost?: number
   stampDuty?: number
   brokeragePct?: number
@@ -772,6 +775,7 @@ function toPlacingSlipRecord(
     commissionShareSgPct: Number(raw.commissionShareSgPct) || undefined,
     premiumInstallments: cleanInstallments(raw.premiumInstallments),
     hullSchedule: normCob === HULL_COB ? cleanHullSchedule(raw.hullSchedule) : null,
+    benefitSchedule: cleanBenefitSchedule(raw.benefitSchedule),
     adminCost: Number(raw.adminCost),
     stampDuty: Number(raw.stampDuty),
     brokeragePct: Number(raw.brokeragePct),
@@ -923,6 +927,7 @@ export function copySlipInput(source: PlacingSlipRecord): PlacingSlipInput {
     commissionShareSgPct: source.commissionShareSgPct,
     premiumInstallments: source.premiumInstallments,
     hullSchedule: source.hullSchedule,
+    benefitSchedule: source.benefitSchedule,
     adminCost: source.adminCost,
     stampDuty: source.stampDuty,
     brokeragePct: source.brokeragePct,
@@ -1076,6 +1081,13 @@ function installmentsData(
 function hullScheduleData(schedule: HullSchedule | null | undefined, cobName: string) {
   if (schedule === undefined) return undefined
   const clean = normalizeCob(cobName) === HULL_COB ? cleanHullSchedule(schedule) : null
+  return clean ? (clean as unknown as Prisma.InputJsonValue) : Prisma.DbNull
+}
+
+/** Tabel manfaat untuk kolom JSON: undefined tidak diubah; tabel kosong disimpan NULL. */
+function benefitScheduleData(schedule: BenefitSchedule | null | undefined) {
+  if (schedule === undefined) return undefined
+  const clean = cleanBenefitSchedule(schedule)
   return clean ? (clean as unknown as Prisma.InputJsonValue) : Prisma.DbNull
 }
 
@@ -1499,6 +1511,7 @@ export async function createPlacingSlip(
         commissionShareSgPct: new Prisma.Decimal(input.commissionShareSgPct ?? 0),
         premiumInstallments: installmentsData(input.premiumInstallments, { openCover: input.openCover }),
         hullSchedule: hullScheduleData(input.hullSchedule, resolvedCob.name),
+        benefitSchedule: benefitScheduleData(input.benefitSchedule),
         adminCost: new Prisma.Decimal(input.adminCost ?? 0),
         stampDuty: new Prisma.Decimal(input.stampDuty ?? 0),
         brokeragePct: new Prisma.Decimal(input.brokeragePct ?? 0),
@@ -1943,6 +1956,7 @@ export async function updatePlacingSlip(
           changeSlip: Boolean(before.kind && before.kind !== "Placing"),
         }),
         hullSchedule: hullScheduleData(input.hullSchedule, resolvedCob.name),
+        benefitSchedule: benefitScheduleData(input.benefitSchedule),
         adminCost: new Prisma.Decimal(input.adminCost ?? 0),
         stampDuty: new Prisma.Decimal(input.stampDuty ?? 0),
         brokeragePct: new Prisma.Decimal(input.brokeragePct ?? 0),
