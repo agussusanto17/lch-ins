@@ -2,7 +2,7 @@
 
 - **Tanggal:** 2026-11-30
 - **Branch:** `feat/marine-hull-fleet-schedule` (ditumpuk di atas `fix/marine-hull-cetak-patria`, #328)
-- **PR:** (diisi setelah PR dibuka)
+- **PR:** #329
 - **Dikerjakan oleh:** Agus Susanto dengan Claude Code
 
 ## Latar belakang
