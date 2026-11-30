@@ -36,6 +36,8 @@ export function InstallmentEditor({
   hint,
   note,
   charges = 0,
+  baseLabel = "premi setelah diskon",
+  chargesLabel = "admin cost dan stamp duty",
 }: {
   value: readonly PremiumInstallment[] | undefined
   onChange: (rows: PremiumInstallment[]) => void
@@ -51,6 +53,10 @@ export function InstallmentEditor({
   note?: string
   /** Admin cost dan stamp duty, otomatis masuk cicilan pertama (Agus, 22 November 2026). */
   charges?: number
+  /** Nama dasar persen di keterangan, misalnya "premi H&M setelah diskon" (Marine Hull). */
+  baseLabel?: string
+  /** Isi tambahan cicilan pertama di keterangan, misalnya premi IV & War (Marine Hull). */
+  chargesLabel?: string
 }) {
   const rows = value ?? []
   const amounts = installmentAmounts(rows, base, charges)
@@ -75,8 +81,8 @@ export function InstallmentEditor({
           disabled={disabled}
         />
         <p className="text-xs text-muted-foreground sm:col-span-2 sm:pt-7">
-          Installment {MIN_INSTALLMENTS} sampai {MAX_INSTALLMENTS} kali dari premi setelah diskon
-          ({money(base, currency)}).{hint ? ` ${hint}` : ""}
+          Installment {MIN_INSTALLMENTS} sampai {MAX_INSTALLMENTS} kali dari {baseLabel} (
+          {money(base, currency)}).{hint ? ` ${hint}` : ""}
         </p>
       </div>
 
@@ -137,7 +143,7 @@ export function InstallmentEditor({
       {rows.length && error ? <p className="text-xs text-destructive">{error}</p> : null}
       {rows.length && charges > 0 ? (
         <p className="text-xs text-muted-foreground">
-          Cicilan ke-1 termasuk admin cost dan stamp duty {money(charges, currency)}.
+          Cicilan ke-1 termasuk {chargesLabel} {money(charges, currency)}.
         </p>
       ) : null}
       {rows.length && note ? <p className="text-xs text-muted-foreground">{note}</p> : null}

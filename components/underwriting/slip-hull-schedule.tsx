@@ -87,6 +87,8 @@ export function SlipHullSchedule({
     war: { value: totals.warValue, premium: totals.warPremium },
   }
 
+  const addVessel = () => setEditing({ vessel: emptyVessel(uid("vessel")), index: null })
+
   function saveVessel(vessel: Vessel, index: number | null) {
     const next = [...vessels]
     if (index == null) next.push(vessel)
@@ -158,7 +160,7 @@ export function SlipHullSchedule({
                       ) : (
                         <button
                           type="button"
-                          className="text-left font-medium underline-offset-4 hover:underline focus-visible:underline focus-visible:outline-none"
+                          className="text-left font-medium text-primary underline decoration-primary/40 underline-offset-4 hover:decoration-primary focus-visible:decoration-primary focus-visible:outline-none"
                           aria-label={`Ubah ${v.name.trim() || `kapal ${i + 1}`}`}
                           onClick={() => setEditing({ vessel: v, index: i })}
                         >
@@ -195,8 +197,25 @@ export function SlipHullSchedule({
               })
             ) : (
               <TableRow>
-                <TableCell colSpan={sections.length + 3} className="text-center text-muted-foreground">
-                  Belum ada kapal. Tambah kapal atau upload jadwal dari Excel.
+                <TableCell colSpan={sections.length + 3} className="py-6">
+                  <div className="flex flex-col items-center gap-3 text-center">
+                    <p className="max-w-md text-sm whitespace-normal text-muted-foreground">
+                      Belum ada kapal. Isi kapal satu per satu, atau upload jadwal dari Excel (template
+                      Patria/MHL, atau file jadwal dari LCH Singapore).
+                    </p>
+                    {locked ? null : (
+                      <div className="flex flex-wrap justify-center gap-2">
+                        <Button type="button" size="sm" onClick={addVessel}>
+                          <Plus data-icon="inline-start" />
+                          Tambah kapal
+                        </Button>
+                        <Button type="button" variant="outline" size="sm" onClick={() => setUploadOpen(true)}>
+                          <FileSpreadsheet data-icon="inline-start" />
+                          Upload Excel
+                        </Button>
+                      </div>
+                    )}
+                  </div>
                 </TableCell>
               </TableRow>
             )}
@@ -233,35 +252,33 @@ export function SlipHullSchedule({
         </p>
       ) : null}
 
-      <div className="flex flex-wrap items-center gap-2">
-        {locked ? null : (
-          <>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => setEditing({ vessel: emptyVessel(uid("vessel")), index: null })}
-            >
-              <Plus data-icon="inline-start" />
-              Tambah kapal
-            </Button>
-            <Button type="button" variant="outline" size="sm" onClick={() => setUploadOpen(true)}>
-              <FileSpreadsheet data-icon="inline-start" />
-              Upload Excel
-            </Button>
-          </>
-        )}
-        <Button type="button" variant="outline" size="sm" disabled={!vessels.length} onClick={onPrint}>
-          <Printer data-icon="inline-start" />
-          Cetak jadwal kapal
-        </Button>
-        {locked ? null : (
-          <span className="text-xs text-muted-foreground">
-            Premi per section = nilai × rate. TSI = jumlah nilai H&amp;M, IV{format === "mhl" ? " (+AOI)" : ""}, dan
-            War.
-          </span>
-        )}
-      </div>
+      {vessels.length ? (
+        <div className="flex flex-wrap items-center gap-2">
+          {locked ? null : (
+            <>
+              <Button type="button" variant="outline" size="sm" onClick={addVessel}>
+                <Plus data-icon="inline-start" />
+                Tambah kapal
+              </Button>
+              <Button type="button" variant="outline" size="sm" onClick={() => setUploadOpen(true)}>
+                <FileSpreadsheet data-icon="inline-start" />
+                Upload Excel
+              </Button>
+            </>
+          )}
+          <Button type="button" variant="outline" size="sm" onClick={onPrint}>
+            <Printer data-icon="inline-start" />
+            Cetak jadwal kapal
+          </Button>
+          {locked ? null : (
+            <span className="text-xs text-muted-foreground">
+              Klik nama kapal untuk mengubah atau menghapusnya. Premi per section = nilai × rate. TSI per
+              kapal = H&amp;M + IV{format === "mhl" ? " (+AOI)" : ""}, atau nilai War bila lebih besar; War
+              tidak dijumlahkan lagi karena menjamin nilai kapal yang sama.
+            </span>
+          )}
+        </div>
+      ) : null}
 
       {editing ? (
         <VesselDrawer

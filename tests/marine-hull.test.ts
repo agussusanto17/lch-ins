@@ -170,7 +170,7 @@ test("upload: tanpa kolom VESSEL, nilai tanpa rate, dan nomor tanpa nama kapal d
   assert.equal(vessels.length, 2)
 })
 
-test("slip jadwal kapal: satu objek senilai TSI semua section, premi flat per section", async () => {
+test("slip jadwal kapal: satu objek senilai TSI, premi flat per section", async () => {
   const { recalcSlip, totalPremium, totalSumInsured } = await import("../lib/calc")
   const { emptySlip } = await import("../components/underwriting/slip-model")
   const slip = recalcSlip({
@@ -193,8 +193,8 @@ test("slip jadwal kapal: satu objek senilai TSI semua section, premi flat per se
     ]
   )
   assert.equal(totalPremium(slip), 5_096_748_949.8)
-  // TSI = H&M + IV + War: tiap section punya rate dan premi sendiri.
-  assert.equal(totalSumInsured(slip), 2_046_887_128_432)
+  // TSI per kapal = H&M + IV atau nilai War bila lebih besar; di Patria War = H&M + IV.
+  assert.equal(totalSumInsured(slip), 1_023_443_564_216)
 })
 
 test("slip jadwal kapal: format MHL mengurutkan cover H&M, War, IV; id dan deductible baris tetap", async () => {
@@ -281,4 +281,35 @@ test("teks VESSEL format MHL dan section yang dicetak hanya yang dipakai", async
   assert.equal(slip.interestItems[0].amount, 1_023_443_564_216)
   // Jadwal tanpa angka: ketiga section tetap tampil.
   assert.equal(activeHullSections({ format: "patria", vessels: [emptyVessel("x")] }).length, 3)
+})
+
+test("saklar jadwal kapal dimatikan lalu dinyalakan: interest jadwal tidak menjadi kapal", async () => {
+  const { recalcSlip } = await import("../lib/calc")
+  const { emptySlip, hullScheduleFromItems } = await import("../components/underwriting/slip-model")
+  const withSchedule = recalcSlip({
+    ...emptySlip(),
+    cob: "Marine Hull",
+    hullSchedule: { format: "patria", vessels: [emptyVessel("x")] },
+  })
+  // Interest bawaan jadwal tanpa kapal bernama: "VESSELS AS PER SCHEDULE ATTACHED".
+  const off = recalcSlip({ ...withSchedule, hullSchedule: null })
+  assert.deepEqual(hullScheduleFromItems(off).vessels, [])
+  const named = recalcSlip({ ...withSchedule, hullSchedule: { format: "patria", vessels: patria() } })
+  assert.deepEqual(hullScheduleFromItems(recalcSlip({ ...named, hullSchedule: null })).vessels, [])
+})
+
+test("kapal palsu dari teks interest jadwal dibuang saat jadwal dibaca", async () => {
+  const { cleanHullSchedule } = await import("../lib/marine-hull")
+  const clean = cleanHullSchedule({
+    format: "patria",
+    vessels: [
+      { id: "a", name: "VESSELS AS PER SCHEDULE ATTACHED" },
+      { id: "b", name: "““VESSELS AS PER SCHEDULE ATTACHED””" },
+      { id: "c", name: "PATRIA NAWASENA 1", hmValue: 158_339_797_559.2, hmRate: 0.585 },
+    ],
+  })!
+  assert.deepEqual(
+    clean.vessels.map((v) => v.name),
+    ["PATRIA NAWASENA 1"]
+  )
 })

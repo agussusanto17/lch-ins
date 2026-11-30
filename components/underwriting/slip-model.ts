@@ -60,7 +60,9 @@ import type { ObjectImportRow } from "@/lib/object-import"
 import { openCoverIssues, usesOpenCover } from "@/lib/open-cover"
 import {
   HULL_COB,
+  HULL_LINE_LABELS,
   emptyVessel,
+  isScheduleArtifact,
   hullScheduleIssues,
   newHullSchedule,
   usesHullSchedule,
@@ -551,7 +553,7 @@ export function switchCob(
     rateLines: makeRateLines(normCob),
     ...sub,
     // Slip Marine Hull baru langsung memakai jadwal kapal (Harry, 26 November 2026).
-    hullSchedule: normCob === HULL_COB ? newHullSchedule(uid("vessel")) : null,
+    hullSchedule: normCob === HULL_COB ? newHullSchedule() : null,
     ...(normCob === HULL_COB ? { interestItems: [], openCover: false } : {}),
   })
 }
@@ -1059,9 +1061,19 @@ export function importReplacesObjects(slip: PlacingSlip, replace: boolean) {
  * Jadwal kapal untuk slip Marine Hull yang sebelumnya diisi per objek: satu kapal per objek, nilai
  * dan rate pertamanya menjadi H&M. Slip tanpa objek mulai dengan satu kapal kosong.
  */
+const HULL_LINE_NAMES = new Set<string>(Object.values(HULL_LINE_LABELS))
+
 export function hullScheduleFromItems(slip: PlacingSlip): HullSchedule {
-  const groups = itemGroups(slip).filter((g) => g.item.description.trim() || g.item.amount)
-  if (!groups.length) return newHullSchedule(uid("vessel"))
+  // Interest dan rate hasil jadwal kapal sendiri (saklar dimatikan lalu dinyalakan lagi) bukan kapal:
+  // tanpa ini teks "VESSELS AS PER SCHEDULE ATTACHED" terbaca sebagai nama kapal.
+  const fromSchedule =
+    slip.rateLines.length > 0 &&
+    slip.rateLines.every((l) => l.flatPremium && HULL_LINE_NAMES.has(l.label))
+  const groups = itemGroups(slip).filter((g) => {
+    const text = g.item.description.trim()
+    return (text || g.item.amount) && !isScheduleArtifact(text)
+  })
+  if (fromSchedule || !groups.length) return newHullSchedule()
   return {
     format: "patria",
     vessels: groups.map((g) => ({

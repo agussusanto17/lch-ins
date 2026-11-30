@@ -166,3 +166,16 @@ test("admin cost dan stamp duty masuk cicilan pertama", () => {
   )
   assert.deepEqual(installmentAmounts(rows, 9_000_000), [2_250_000, 2_250_000, 2_250_000, 2_250_000])
 })
+
+test("jatuh tempo bawaan per kuartal untuk periode s/d sehari sebelum ulang tahun polis", () => {
+  // CI Patria: 22nd December 2025 to 21st December 2026 both days inclusive.
+  assert.deepEqual(
+    defaultInstallments(4, "2025-12-22", "2026-12-21").map((r) => r.dueDate),
+    ["2025-12-22", "2026-03-22", "2026-06-22", "2026-09-22"]
+  )
+  // Periode sampai tanggal yang sama tahun berikutnya tetap per kuartal.
+  assert.deepEqual(
+    defaultInstallments(4, "2026-11-20", "2027-11-20").map((r) => r.dueDate),
+    ["2026-11-20", "2027-02-20", "2027-05-20", "2027-08-20"]
+  )
+})

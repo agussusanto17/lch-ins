@@ -353,8 +353,9 @@ export function hullPolicyYear(inceptionDate: string | null | undefined) {
   return Number.isInteger(year) && year > 1900 ? year : new Date().getFullYear()
 }
 
-export function newHullSchedule(vesselId: string): HullSchedule {
-  return { format: "patria", vessels: [emptyVessel(vesselId)], ivWarInAdvance: true }
+/** Jadwal baru tanpa kapal: tabel menampilkan tombol Tambah kapal dan Upload Excel. */
+export function newHullSchedule(): HullSchedule {
+  return { format: "patria", vessels: [], ivWarInAdvance: true }
 }
 
 export interface HullSlipSection {
@@ -454,12 +455,18 @@ export function hullSectionTotals(vessels: readonly Vessel[]) {
 }
 
 /**
- * TSI jadwal kapal: jumlah nilai semua section, H&M + IV (+AOI) + War, karena tiap section punya rate
- * dan premi sendiri (Agus, 26 November 2026).
+ * TSI jadwal kapal, per kapal: H&M + IV (+AOI), atau nilai War bila lebih besar. Nilai War menjamin
+ * nilai kapal yang sama (contoh Patria: War = H&M + IV), jadi tidak dijumlahkan lagi; polis War saja
+ * memakai nilai War (Agus, 30 November 2026: "nilai WAR Risks adalah 197,924,746,949").
  */
 export function hullSumInsured(vessels: readonly Vessel[]) {
-  const { value } = hullSectionTotals(vessels)
-  return roundCents(value.hm + value.iv + value.war)
+  return roundCents(
+    vessels.reduce(
+      (sum, v) =>
+        sum + Math.max(hullSectionValue(v, "hm") + hullSectionValue(v, "iv"), hullSectionValue(v, "war")),
+      0
+    )
+  )
 }
 
 /** Teks interest slip bila jadwal belum punya kapal bernama. */
@@ -567,6 +574,11 @@ const TEXT_KEYS = [
   "mortgagees",
 ] as const satisfies readonly (keyof Vessel)[]
 
+/** Nama kapal yang sebenarnya teks interest jadwal kapal ("… AS PER SCHEDULE ATTACHED"). */
+export function isScheduleArtifact(name: string) {
+  return /AS PER SCHEDULE ATTACHED/i.test(name)
+}
+
 /** Jadwal kapal dari JSON tersimpan atau kiriman form; null bila slip tidak memakai jadwal. */
 export function cleanHullSchedule(raw: unknown): HullSchedule | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null
@@ -586,7 +598,9 @@ export function cleanHullSchedule(raw: unknown): HullSchedule | null {
   })
   return {
     format: r.format === "mhl" ? "mhl" : "patria",
-    vessels,
+    // Kapal "VESSELS AS PER SCHEDULE ATTACHED" bukan kapal: teks interest jadwal yang terbaca sebagai
+    // kapal saat saklar jadwal dimatikan lalu dinyalakan (sebelum 30 November 2026). Dibuang saat dibaca.
+    vessels: vessels.filter((v) => !isScheduleArtifact(v.name)),
     ...((raw as { ivWarInAdvance?: unknown }).ivWarInAdvance === true ? { ivWarInAdvance: true } : {}),
   }
 }
