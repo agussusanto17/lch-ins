@@ -6,6 +6,7 @@ import { BI_SCALE_OJK } from "./data/ojk-tariff"
 import type { PlacingSlip, RateLine, SecurityPanelRow, SlipPart } from "./data/types"
 import { num } from "./format"
 import { hullSlipRows, usesHullSchedule } from "./marine-hull"
+import { healthSlipRows, usesHealthPremium } from "./health-premium"
 import { multiYearPremium, policyYears, yearlySumInsured } from "./multi-year"
 import { usesOpenCover } from "./open-cover"
 import { locationGroups, locationOwner, withLocations } from "./slip-locations"
@@ -818,6 +819,8 @@ export function brokerageLimitIssue(slip: PlacingSlip) {
 export function recalcSlip(input: PlacingSlip): PlacingSlip {
   // Jadwal kapal Marine Hull: interest dan premi per section dihitung dari jadwal.
   if (usesHullSchedule(input)) return { ...input, ...hullSlipRows(input, input.hullSchedule) }
+  // Health: interest dan premi flat per produk dihitung dari tabel premi per peserta.
+  if (usesHealthPremium(input)) return { ...input, ...healthSlipRows(input, input.healthPremium) }
   const slip = withItemRates(withLocations(input))
   const mode = rateModeFor(slip.cob)
   const property = slip.cob === "Property"

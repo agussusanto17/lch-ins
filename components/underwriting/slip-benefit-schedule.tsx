@@ -34,6 +34,7 @@ import {
   type BenefitRow,
   type BenefitSchedule,
 } from "@/lib/benefit-schedule"
+import type { ClassOfBusiness } from "@/lib/data/types"
 import { downloadWorkbook } from "@/lib/export"
 import { cn } from "@/lib/utils"
 
@@ -56,14 +57,17 @@ async function downloadTemplate(schedule: BenefitSchedule) {
  */
 export function SlipBenefitSchedule({
   schedule,
+  cob,
   locked,
   onChange,
 }: {
   schedule: BenefitSchedule | null | undefined
+  /** COB slip, untuk kolom bawaan: Travel International/Domestic, Health Plan 1 sampai 4. */
+  cob: ClassOfBusiness
   locked: boolean
   onChange: (schedule: BenefitSchedule | null) => void
 }) {
-  const value = schedule ?? newBenefitSchedule()
+  const value = schedule ?? newBenefitSchedule({ cob })
   const { columns, rows } = value
   const fileRef = React.useRef<HTMLInputElement>(null)
   const [errors, setErrors] = React.useState<string[]>([])

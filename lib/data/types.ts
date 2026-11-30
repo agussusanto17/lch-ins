@@ -1,4 +1,5 @@
 import type { BenefitSchedule } from "../benefit-schedule"
+import type { HealthPremium } from "../health-premium"
 import type { HullSchedule } from "../marine-hull"
 
 /** Nama COB yang dipakai data contoh dan logika khusus (Property, Motor Vehicle). */
@@ -533,6 +534,12 @@ export interface PlacingSlip {
    * misalnya International dan Domestic (Agus, 30 November 2026). Dicetak sebagai lampiran.
    */
   benefitSchedule?: BenefitSchedule | null
+  /**
+   * Perhitungan premi Health per peserta: produk × plan × kategori, premi per orang, loading, dan
+   * jumlah peserta (Agus, 30 November 2026). Terisi berarti interest dan premi flat per produk
+   * diturunkan dari tabel ini.
+   */
+  healthPremium?: HealthPremium | null
   adminCost: number
   stampDuty: number
   brokeragePct: number

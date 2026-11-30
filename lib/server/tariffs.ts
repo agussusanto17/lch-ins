@@ -9,6 +9,7 @@ import {
 import { openCoverIssues, usesOpenCover } from "@/lib/open-cover"
 import { coverNameIssues, missingRateIssue } from "@/lib/slip-items"
 import { participantIssues, requiresSumInsured } from "@/lib/slip-participants"
+import { healthPremiumIssues, usesHealthPremium } from "@/lib/health-premium"
 import { motorRateLinesWithBounds } from "@/lib/slip-vehicles"
 import { validateClauseUniquenessAcrossSections } from "@/lib/validation"
 import {
@@ -128,6 +129,7 @@ export async function validatePlacingSlipForRelease(
     if (totalSumInsured(slip) <= 0 && requiresSumInsured(slip)) {
       releaseIssues.push("Isi sum insured.")
     }
+    if (usesHealthPremium(slip)) releaseIssues.push(...healthPremiumIssues(slip.healthPremium))
     const rateIssue = missingRateIssue(slip)
     if (rateIssue) releaseIssues.push(rateIssue)
   }

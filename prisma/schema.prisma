@@ -1172,6 +1172,9 @@ model PlacingSlip {
   /// Tabel manfaat { columns, rows: [{ id, no, benefit, values }] }, misalnya Travel Insurance dengan
   /// limit International dan Domestic (Agus, 30 November 2026). NULL berarti tanpa tabel manfaat.
   benefitSchedule Json? @map("benefit_schedule") @db.JsonB
+  /// Perhitungan premi Health per peserta { rows: [{ id, product, plan, category, unitPremium,
+  /// loadingPct, count }] } (Agus, 30 November 2026). NULL berarti premi diisi manual.
+  healthPremium Json? @map("health_premium") @db.JsonB
   adminCost    Decimal @default(0) @map("admin_cost") @db.Decimal(18, 2)
   stampDuty    Decimal @default(0) @map("stamp_duty") @db.Decimal(18, 2)
   /// Dibatasi biaya akuisisi OJK: maksimal 15% harta benda, 25% kendaraan

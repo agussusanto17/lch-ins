@@ -65,6 +65,14 @@ import {
   usesParticipants,
 } from "@/lib/slip-participants"
 import { usesBenefitSchedule } from "@/lib/benefit-schedule"
+import {
+  healthParticipantCount,
+  healthProductTotals,
+  healthTotalPremium,
+  isHealthSlip,
+  usesHealthPremium,
+} from "@/lib/health-premium"
+import { SlipHealthPremium } from "@/components/underwriting/slip-health-premium"
 import { SlipBenefitSchedule } from "@/components/underwriting/slip-benefit-schedule"
 import { SlipDetailRows } from "@/components/underwriting/slip-detail-rows"
 import { SlipVehicles } from "@/components/underwriting/slip-vehicles"
@@ -247,6 +255,7 @@ const SECTION_KEYS = [
   "interest",
   "participants",
   "benefits",
+  "healthPremium",
   "sumInsured",
   "deductible",
   "attachments",
@@ -1893,7 +1902,7 @@ function SlipEditor({
                     </FieldLabel>
                   </Field>
                 ) : null}
-                {allowsFlatPremium(slip.cob) && !hull ? (
+                {allowsFlatPremium(slip.cob) && !hull && !usesHealthPremium(slip) ? (
                   <Field orientation="horizontal">
                     <Switch
                       id="uses-sections"
@@ -1943,6 +1952,12 @@ function SlipEditor({
                       />
                     </div>
                   ))
+                ) : usesHealthPremium(slip) ? (
+                  <p className="rounded-lg bg-muted/60 px-3 py-2 text-sm">
+                    Interest Insured diisi dari Perhitungan Premi Peserta:{" "}
+                    <span className="font-medium">{slip.interestItems[0]?.description}</span>. Ubah
+                    jumlah peserta di bagian Perhitungan Premi Peserta.
+                  </p>
                 ) : usesParticipants(slip.cob) && slip.participants?.length ? (
                   <p className="rounded-lg bg-muted/60 px-3 py-2 text-sm">
                     Interest Insured diisi dari Daftar Peserta:{" "}
@@ -2122,8 +2137,35 @@ function SlipEditor({
             >
               <SlipBenefitSchedule
                 schedule={slip.benefitSchedule}
+                cob={slip.cob}
                 locked={locked}
                 onChange={(benefitSchedule) => set({ benefitSchedule })}
+              />
+            </SectionCard>
+          ) : null}
+
+          {/*
+           * Health (Agus, 30 November 2026): premi per peserta seperti proposal MAG Salam Pacific.
+           * Tabel terisi berarti interest dan premi flat per produk dihitung dari tabel.
+           */}
+          {isHealthSlip(slip) ? (
+            <SectionCard
+              title="Perhitungan Premi Peserta"
+              {...sectionProps("healthPremium")}
+              summary={
+                slip.healthPremium?.rows.length
+                  ? `${healthParticipantCount(slip.healthPremium).toLocaleString("id-ID")} peserta · ${money(
+                      healthTotalPremium(slip.healthPremium),
+                      slip.currency
+                    )}`
+                  : undefined
+              }
+            >
+              <SlipHealthPremium
+                table={slip.healthPremium}
+                currency={slip.currency}
+                locked={locked}
+                onChange={(healthPremium) => set({ healthPremium })}
               />
             </SectionCard>
           ) : null}
@@ -2462,7 +2504,7 @@ function SlipEditor({
                * Open cover (MOP, container): rate per kategori tanpa TSI dan
                * premi; premi dicatat per deklarasi di polis.
                */}
-              {!isProperty && !isMotor && !hull ? (
+              {!isProperty && !isMotor && !hull && !usesHealthPremium(slip) ? (
                 <Field orientation="horizontal">
                   <Switch
                     id="open-cover"
@@ -2486,7 +2528,21 @@ function SlipEditor({
                 />
               ) : null}
 
-              {!isProperty && !isMotor && !hull && !usesOpenCover(slip) ? (
+              {usesHealthPremium(slip) ? (
+                <div className="flex flex-col gap-2 rounded-lg bg-muted/60 px-3 py-2 text-sm">
+                  <p>Premi dihitung dari Perhitungan Premi Peserta: premi per orang × jumlah peserta per produk.</p>
+                  <ul className="flex flex-col gap-1">
+                    {healthProductTotals(slip.healthPremium).map((t) => (
+                      <li key={t.product} className="flex justify-between gap-3">
+                        <span>
+                          {t.product} ({t.count.toLocaleString("id-ID")} peserta)
+                        </span>
+                        <span className="tabular-nums">{money(t.premium, slip.currency)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : !isProperty && !isMotor && !hull && !usesOpenCover(slip) ? (
                 <SlipItemRates slip={slip} locked={locked} onChange={set} />
               ) : null}
 

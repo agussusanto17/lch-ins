@@ -32,6 +32,7 @@ import { addDays, todayIso } from "@/lib/date"
 import { dateEn, normalizeCob } from "@/lib/format"
 import { withDetailLabels } from "@/lib/slip-details"
 import { participantIssues, requiresSumInsured } from "@/lib/slip-participants"
+import { healthPremiumIssues, usesHealthPremium } from "@/lib/health-premium"
 import {
   isFloatingSumInsured,
   isMultiLocation,
@@ -1347,6 +1348,7 @@ export function releaseIssues(slip: PlacingSlip) {
     issues.push(...openCoverIssues(slip))
   } else {
     if (totalSumInsured(slip) <= 0 && requiresSumInsured(slip)) issues.push("Isi sum insured.")
+    if (usesHealthPremium(slip)) issues.push(...healthPremiumIssues(slip.healthPremium))
     const rateIssue = missingRateIssue(slip)
     if (rateIssue) issues.push(rateIssue)
   }
