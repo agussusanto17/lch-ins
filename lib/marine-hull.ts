@@ -1,10 +1,13 @@
 /**
  * Jadwal kapal Marine Hull (Harry lewat Agus, 26 November 2026). Satu polis untuk 1 sampai N kapal.
- * Nilai dan rate diisi per kapal per section (H&M, IV, War); premi dihitung nilai × rate. Ada dua
- * format, sesuai dua jenis slip dari LCH Singapore:
+ * Nilai dan rate diisi per kapal per section (H&M, IV, War); premi dihitung nilai × rate. Ada tiga
+ * format lampiran:
  * - Patria (ringkas): kapal, tipe, tahun, GRT, class, flag, lalu nilai/rate/premi H&M, IV, dan War.
- * - MHL (lengkap): ditambah IMO, NRT, DWT, BHP, dimensi, cover, deductible Clause 12, AMD, General
- *   Average, nilai AOI, owner/managers/mortgagees, dan nilai tahun lalu untuk perbandingan renewal.
+ * - MHL (lengkap, LCH Singapore): ditambah IMO, NRT, DWT, BHP, dimensi, cover, deductible Clause 12,
+ *   AMD, General Average, nilai AOI, owner/managers/mortgagees, dan nilai tahun lalu.
+ * - Fleet Schedule (klien non-Patria, contoh PT Trijaya Global Marindo, Harry 30 November 2026):
+ *   kapal, tipe, IMO, tahun, GRT, HP, class, flag, nilai/rate/premi per section, owners, mortgagees.
+ * Patria dan Fleet Schedule dicetak seperti CI Marine Hull LCH Indonesia; MHL seperti signed slip.
  */
 import type { LineItem, PlacingSlip, RateLine } from "./data/types"
 
@@ -13,11 +16,19 @@ function roundCents(value: number) {
   return Math.round((value + Number.EPSILON) * 100) / 100
 }
 
-export type HullScheduleFormat = "patria" | "mhl"
+export type HullScheduleFormat = "patria" | "mhl" | "fleet"
+
+export const HULL_FORMATS: readonly HullScheduleFormat[] = ["patria", "fleet", "mhl"]
 
 export const HULL_FORMAT_LABELS: Record<HullScheduleFormat, string> = {
   patria: "Patria (ringkas)",
+  fleet: "Fleet Schedule",
   mhl: "MHL (lengkap)",
+}
+
+/** Format yang slipnya dicetak seperti CI Marine Hull LCH Indonesia (section (A)/(B)/(C)). */
+export function isCiFormat(format: HullScheduleFormat) {
+  return format !== "mhl"
 }
 
 /** Nilai satu section untuk satu tahun polis. IV/AOI: rate dan premi atas IV + AOI. */
@@ -249,7 +260,10 @@ const col = (
   extra: Partial<HullColumn> = {}
 ): HullColumn => ({ key, title, kind, ...extra })
 
-/** Kolom jadwal per format, urutannya persis lampiran contoh supaya baris bisa disalin langsung. */
+/**
+ * Kolom jadwal per format, urutannya persis lampiran contoh supaya baris bisa disalin langsung.
+ * Fleet Schedule: kolom IV dan War hanya dicetak bila section-nya dipakai (contoh Trijaya H&M saja).
+ */
 export const HULL_COLUMNS: Record<HullScheduleFormat, readonly HullColumn[]> = {
   patria: [
     col("no", "NO", "no"),
@@ -268,6 +282,28 @@ export const HULL_COLUMNS: Record<HullScheduleFormat, readonly HullColumn[]> = {
     col("warValue", "WAR INSURED VALUE", "money"),
     col("warRate", "WAR RATE", "rate"),
     col("warPremium", "WAR PREMIUM", "premium"),
+  ],
+  fleet: [
+    col("no", "NO", "no"),
+    col("name", "VESSEL", "text"),
+    col("type", "TYPE", "text"),
+    col("imo", "IMO NO.", "text"),
+    col("built", "BUILT", "text"),
+    col("grt", "GRT", "text"),
+    col("bhp", "HP", "text"),
+    col("classSociety", "CLASS", "text"),
+    col("flag", "FLAG", "text"),
+    col("hmValue", "H&M INSURED VALUE", "money"),
+    col("hmRate", "H&M RATE", "rate"),
+    col("hmPremium", "H&M PREMIUM", "premium"),
+    col("ivValue", "IV INSURED VALUE", "money"),
+    col("ivRate", "IV RATE", "rate"),
+    col("ivPremium", "IV PREMIUM", "premium"),
+    col("warValue", "WAR INSURED VALUE", "money"),
+    col("warRate", "WAR RATE", "rate"),
+    col("warPremium", "WAR PREMIUM", "premium"),
+    col("owner", "OWNERS", "text"),
+    col("mortgagees", "MORTGAGEES", "text"),
   ],
   mhl: [
     col("no", "NO", "no"),
@@ -313,6 +349,34 @@ export const HULL_COLUMNS: Record<HullScheduleFormat, readonly HullColumn[]> = {
   ],
 }
 
+/** Section pemilik kolom nilai, rate, dan premi. */
+const COLUMN_SECTION: Partial<Record<HullColumnKey, HullSection>> = {
+  hmValue: "hm",
+  hmRate: "hm",
+  hmPremium: "hm",
+  ivValue: "iv",
+  aoiValue: "iv",
+  ivRate: "iv",
+  ivPremium: "iv",
+  warValue: "war",
+  warRate: "war",
+  warPremium: "war",
+}
+
+/**
+ * Kolom dokumen Jadwal Kapal. Fleet Schedule hanya mencetak kolom section yang dipakai jadwal,
+ * seperti contoh Trijaya yang H&M saja; Patria dan MHL persis lampiran contohnya.
+ */
+export function hullScheduleColumns(schedule: HullSchedule): readonly HullColumn[] {
+  const columns = HULL_COLUMNS[schedule.format]
+  if (schedule.format !== "fleet") return columns
+  const used = new Set(activeHullSections(schedule).map((s) => s.key))
+  return columns.filter((c) => {
+    const section = COLUMN_SECTION[c.key]
+    return !section || used.has(section)
+  })
+}
+
 /** Judul kolom dengan tahun polis untuk kolom bertahun (MHL: "H&M INSURED VALUE 2022"). */
 export function hullColumnTitle(column: HullColumn, policyYear: number) {
   if (!column.yearly) return column.title
@@ -350,12 +414,13 @@ export function usesHullSchedule(
 /**
  * Slip jadwal kapal yang dicetak seperti CI Marine Hull LCH Indonesia (contoh PT Patria Maritime
  * Lines): ASSURED, PERIOD, INTEREST per section, VESSEL, … CONDITIONS dengan wording klausula, RATE
- * "AS PER SCHEDULE ATTACHED" (Harry, 30 November 2026). Format MHL tetap memakai cetak bawaan.
+ * "AS PER SCHEDULE ATTACHED" (Harry, 30 November 2026). Fleet Schedule (klien non-Patria) juga;
+ * format MHL tetap memakai cetak bawaan.
  */
 export function usesHullCiLayout(
   slip: Pick<PlacingSlip, "cob" | "hullSchedule">
 ): slip is Pick<PlacingSlip, "cob"> & { hullSchedule: HullSchedule } {
-  return usesHullSchedule(slip) && slip.hullSchedule.format === "patria"
+  return usesHullSchedule(slip) && isCiFormat(slip.hullSchedule.format)
 }
 
 /** Tahun polis untuk judul kolom bertahun (MHL): tahun inception slip, atau tahun ini. */
@@ -384,31 +449,35 @@ export interface HullSlipSection {
   clauseHeading: string | null
 }
 
-/** Urutan section per format: Patria (A) H&M, (B) IV, (C) War; MHL 1 H&M, 2 War, 3 IV/AOI. */
+/** Section CI Marine Hull LCH Indonesia (Patria dan Fleet Schedule): (A) H&M, (B) IV, (C) War. */
+const CI_SECTIONS: readonly HullSlipSection[] = [
+  {
+    key: "hm",
+    code: "(A)",
+    title: "Hull, Materials & Machinery",
+    wording: "HULL, MATERIALS & MACHINERY OUTFITS ETC AND EVERYTHING CONNECTED HEREWITH.",
+    clauseHeading: null,
+  },
+  {
+    key: "iv",
+    code: "(B)",
+    title: "Increased Value and/or Disbursements",
+    wording: "INCREASED VALUE AND/OR DISBURSEMENTS INCLUDING EXCESS LIABILITIES",
+    clauseHeading: "SECTION (B) – INCREASED VALUE AND/OR DISBURSEMENTS INCLUDING EXCESS LIABILITIES",
+  },
+  {
+    key: "war",
+    code: "(C)",
+    title: "War Risks",
+    wording: "WAR RISKS INSURANCE",
+    clauseHeading: "SECTION (C) – WAR",
+  },
+]
+
+/** Urutan section per format: Patria dan Fleet (A) H&M, (B) IV, (C) War; MHL 1 H&M, 2 War, 3 IV/AOI. */
 export const HULL_SLIP_SECTIONS: Record<HullScheduleFormat, readonly HullSlipSection[]> = {
-  patria: [
-    {
-      key: "hm",
-      code: "(A)",
-      title: "Hull, Materials & Machinery",
-      wording: "HULL, MATERIALS & MACHINERY OUTFITS ETC AND EVERYTHING CONNECTED HEREWITH.",
-      clauseHeading: null,
-    },
-    {
-      key: "iv",
-      code: "(B)",
-      title: "Increased Value and/or Disbursements",
-      wording: "INCREASED VALUE AND/OR DISBURSEMENTS INCLUDING EXCESS LIABILITIES",
-      clauseHeading: "SECTION (B) – INCREASED VALUE AND/OR DISBURSEMENTS INCLUDING EXCESS LIABILITIES",
-    },
-    {
-      key: "war",
-      code: "(C)",
-      title: "War Risks",
-      wording: "WAR RISKS INSURANCE",
-      clauseHeading: "SECTION (C) – WAR",
-    },
-  ],
+  patria: CI_SECTIONS,
+  fleet: CI_SECTIONS,
   mhl: [
     {
       key: "hm",
@@ -435,17 +504,20 @@ export const HULL_SLIP_SECTIONS: Record<HullScheduleFormat, readonly HullSlipSec
   ],
 }
 
+const CI_PRINT_TEXT = {
+  interest: "Interest",
+  vessel: "Vessel",
+  insuredValue: "AS PER SCHEDULE ATTACHED",
+  rate: "AS PER SCHEDULE ATTACHED",
+}
+
 /** Label dan kalimat badan slip cetak per format, persis contoh CI Patria dan signed slip MHL. */
 export const HULL_PRINT_TEXT: Record<
   HullScheduleFormat,
   { interest: string; vessel: string; insuredValue: string; rate: string }
 > = {
-  patria: {
-    interest: "Interest",
-    vessel: "Vessel",
-    insuredValue: "AS PER SCHEDULE ATTACHED",
-    rate: "AS PER SCHEDULE ATTACHED",
-  },
+  patria: CI_PRINT_TEXT,
+  fleet: CI_PRINT_TEXT,
   mhl: {
     interest: "Interests",
     vessel: "Vessels",
@@ -543,7 +615,7 @@ export function hullClauseGroupOf(
   format: HullScheduleFormat
 ): HullClauseGroup | "" | null {
   const t = title?.trim() ?? ""
-  if (!t) return format === "patria" ? "hm" : ""
+  if (!t) return isCiFormat(format) ? "hm" : ""
   if (!t.startsWith(HULL_CLAUSE_TOKEN)) return null
   const key = t.slice(HULL_CLAUSE_TOKEN.length)
   return key === "hm" || key === "iv" || key === "war" || key === "general" ? key : null
@@ -552,6 +624,7 @@ export function hullClauseGroupOf(
 /** Urutan kelompok di cetak: CI Patria (A), (B), (C), lalu General; signed slip MHL General dulu. */
 const HULL_CLAUSE_ORDER: Record<HullScheduleFormat, readonly (HullClauseGroup | "")[]> = {
   patria: ["hm", "iv", "war", "general"],
+  fleet: ["hm", "iv", "war", "general"],
   mhl: ["", "general", "hm", "war", "iv"],
 }
 
@@ -563,7 +636,7 @@ export function hullClauseHeading(group: HullClauseGroup | "", schedule: HullSch
   if (group === "") return null
   if (group === "general") {
     const codes = activeHullSections(schedule).map((s) => s.code)
-    return schedule.format === "patria" && codes.length > 1
+    return isCiFormat(schedule.format) && codes.length > 1
       ? `GENERAL CONDITIONS WHICH ARE APPLICABLE TO ALL SECTIONS ${listText(codes)}`
       : "GENERAL CONDITIONS"
   }
@@ -597,8 +670,8 @@ export function hullClauseOptions(schedule: HullSchedule): HullClauseOption[] {
 }
 
 /**
- * Peta kelompok untuk form: Patria menampilkan klausula tanpa kelompok sebagai Section (A), sama
- * seperti cetaknya. Format lain tidak diubah.
+ * Peta kelompok untuk form: Patria dan Fleet menampilkan klausula tanpa kelompok sebagai Section
+ * (A), sama seperti cetaknya. MHL tidak diubah.
  */
 export function hullClauseGroupsForForm(
   ids: readonly string[],
@@ -606,7 +679,7 @@ export function hullClauseGroupsForForm(
   schedule: HullSchedule
 ): Record<string, string> {
   const next = { ...(groups ?? {}) }
-  if (schedule.format !== "patria" || !activeHullSections(schedule).some((s) => s.key === "hm"))
+  if (!isCiFormat(schedule.format) || !activeHullSections(schedule).some((s) => s.key === "hm"))
     return next
   for (const id of ids) if (!next[id]?.trim()) next[id] = hullClauseToken("hm")
   return next
@@ -819,7 +892,7 @@ export function cleanHullSchedule(raw: unknown): HullSchedule | null {
     return vessel
   })
   return {
-    format: r.format === "mhl" ? "mhl" : "patria",
+    format: r.format === "mhl" || r.format === "fleet" ? r.format : "patria",
     // Kapal "VESSELS AS PER SCHEDULE ATTACHED" bukan kapal: teks interest jadwal yang terbaca sebagai
     // kapal saat saklar jadwal dimatikan lalu dinyalakan (sebelum 30 November 2026). Dibuang saat dibaca.
     vessels: vessels.filter((v) => !isScheduleArtifact(v.name)),

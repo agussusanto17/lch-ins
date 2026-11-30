@@ -26,6 +26,7 @@ import type { PlacingSlip } from "@/lib/data"
 import { money, num } from "@/lib/format"
 import {
   EMPTY_YEAR_VALUES,
+  HULL_FORMATS,
   HULL_FORMAT_LABELS,
   HULL_SECTION_LABELS,
   HULL_SLIP_SECTIONS,
@@ -48,6 +49,14 @@ const rateText = (rate: number) => `${num(rate, 0, 6)}%`
 const amount = (value: number) => num(value, 2)
 
 /** Judul kolom section di tabel: (A) H&M Patria, 1 H&M MHL. */
+/** Keterangan format di atas tabel jadwal. */
+const FORMAT_NOTES: Record<HullScheduleFormat, string> = {
+  patria: "Format Patria: section (A) H&M, (B) IV/Disbursements, (C) War.",
+  fleet:
+    "Format Fleet Schedule (klien non-Patria): section (A) H&M, (B) IV, (C) War, dengan IMO, HP, owners, dan mortgagees. Lampiran hanya mencetak section yang dipakai.",
+  mhl: "Format MHL: section 1 H&M, 2 War, 3 IV/AOI, dengan data kapal lengkap dan nilai tahun lalu.",
+}
+
 function sectionHeading(format: HullScheduleFormat, key: HullSection) {
   const section = HULL_SLIP_SECTIONS[format].find((s) => s.key === key)!
   return `${section.code} ${format === "mhl" && key === "iv" ? "IV/AOI" : HULL_SECTION_LABELS[key]}`
@@ -102,9 +111,7 @@ export function SlipHullSchedule({
         <div className="flex flex-col gap-1">
           <p className="text-sm font-medium">Jadwal kapal</p>
           <p className="text-xs text-muted-foreground">
-            {format === "patria"
-              ? "Format Patria: section (A) H&M, (B) IV/Disbursements, (C) War."
-              : "Format MHL: section 1 H&M, 2 War, 3 IV/AOI, dengan data kapal lengkap dan nilai tahun lalu."}{" "}
+            {FORMAT_NOTES[format]}{" "}
             Nilai dan premi dalam {currency}.
           </p>
         </div>
@@ -117,7 +124,7 @@ export function SlipHullSchedule({
             if (next && next !== format) onChange({ ...schedule, format: next })
           }}
         >
-          {(["patria", "mhl"] as const).map((f) => (
+          {HULL_FORMATS.map((f) => (
             <ToggleGroupItem key={f} value={f}>
               {HULL_FORMAT_LABELS[f]}
             </ToggleGroupItem>
@@ -416,7 +423,10 @@ function YearValuesFields({
   )
 }
 
-/** Isian satu kapal. Kolom MHL (IMO, NRT, owner, nilai tahun lalu, dst.) hanya tampil di format MHL. */
+/**
+ * Isian satu kapal. Kolom MHL (IMO, NRT, owner, nilai tahun lalu, dst.) hanya tampil di format MHL;
+ * Fleet Schedule menambah IMO, HP, owners, dan mortgagees.
+ */
 function VesselDrawer({
   vessel,
   isNew,
@@ -441,6 +451,7 @@ function VesselDrawer({
   const [error, setError] = React.useState<string | null>(null)
   const set = (patch: Partial<Vessel>) => setDraft((d) => ({ ...d, ...patch }))
   const mhl = format === "mhl"
+  const fleet = format === "fleet"
   const text = (key: "name" | "type" | "imo" | "built" | "grt" | "nrt" | "dwt" | "bhp" | "classSociety" | "flag" | "dimensions" | "cover" | "owner" | "managers" | "mortgagees") => ({
     id: `vessel-${key}`,
     value: draft[key],
@@ -472,7 +483,7 @@ function VesselDrawer({
             {error ? <p className="mt-1 text-xs text-destructive">{error}</p> : null}
           </div>
           <TextField label="Type" {...text("type")} />
-          {mhl ? <TextField label="IMO number" {...text("imo")} /> : null}
+          {mhl || fleet ? <TextField label={mhl ? "IMO number" : "IMO no."} {...text("imo")} /> : null}
           <TextField label="Built" {...text("built")} />
           <TextField label="GRT" {...text("grt")} />
           {mhl ? (
@@ -481,6 +492,8 @@ function VesselDrawer({
               <TextField label="DWT" {...text("dwt")} />
               <TextField label="BHP" {...text("bhp")} />
             </>
+          ) : fleet ? (
+            <TextField label="HP" {...text("bhp")} />
           ) : null}
           <TextField label="Class" {...text("classSociety")} />
           <TextField label="Flag" {...text("flag")} />
@@ -553,6 +566,14 @@ function VesselDrawer({
               <FieldDescription>Owner, managers, dan mortgagees dicetak di jadwal format MHL.</FieldDescription>
             </div>
           </>
+        ) : null}
+
+        {fleet ? (
+          <div className="flex flex-col gap-3">
+            <TextField label="Owners" multiline {...text("owner")} />
+            <TextField label="Mortgagees" multiline {...text("mortgagees")} />
+            <FieldDescription>Owners dan mortgagees dicetak di lampiran Fleet Schedule.</FieldDescription>
+          </div>
         ) : null}
 
         {onDelete ? (

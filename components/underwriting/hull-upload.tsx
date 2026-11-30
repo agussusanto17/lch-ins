@@ -14,6 +14,7 @@ import type { PlacingSlip } from "@/lib/data"
 import { downloadWorkbook } from "@/lib/export"
 import { money } from "@/lib/format"
 import {
+  HULL_FORMATS,
   HULL_FORMAT_LABELS,
   hullPolicyYear,
   hullTotals,
@@ -65,9 +66,16 @@ async function downloadTemplate(format: HullScheduleFormat, policyYear: number) 
   await downloadWorkbook(wb, `template-jadwal-kapal-${format}`)
 }
 
+/** Nama tombol template per format. */
+const TEMPLATE_NAMES: Record<HullScheduleFormat, string> = {
+  patria: "Patria",
+  fleet: "Fleet Schedule",
+  mhl: "MHL",
+}
+
 /**
- * Upload jadwal kapal Marine Hull dari Excel: template sistem atau jadwal LCH Singapore format
- * Patria maupun MHL. Format jadwal slip mengikuti file. Kapal masuk ke form dan tersimpan saat
+ * Upload jadwal kapal Marine Hull dari Excel: template sistem atau jadwal format Patria, Fleet
+ * Schedule, maupun MHL. Format jadwal slip mengikuti file. Kapal masuk ke form dan tersimpan saat
  * Simpan Draft.
  */
 export function HullUpload({
@@ -198,7 +206,7 @@ export function HullUpload({
 
         <div className="flex flex-col gap-2">
           <div className="flex flex-wrap items-center gap-2">
-            {(["patria", "mhl"] as const).map((format) => (
+            {HULL_FORMATS.map((format) => (
               <Button
                 key={format}
                 type="button"
@@ -207,7 +215,7 @@ export function HullUpload({
                 onClick={() => void downloadTemplate(format, policyYear)}
               >
                 <FileSpreadsheet data-icon="inline-start" />
-                Template {format === "patria" ? "Patria" : "MHL"}
+                Template {TEMPLATE_NAMES[format]}
               </Button>
             ))}
             <input
@@ -233,8 +241,9 @@ export function HullUpload({
             {fileName ? <span className="truncate text-xs text-muted-foreground">{fileName}</span> : null}
           </div>
           <p className="text-xs text-muted-foreground">
-            Nilai dan rate (%) diisi per kapal per section; premi dihitung sistem. Jadwal dari LCH
-            Singapore format Patria atau MHL boleh diupload langsung setelah disimpan sebagai .xlsx.
+            Nilai dan rate (%) diisi per kapal per section; premi dihitung sistem. Jadwal format
+            Patria, Fleet Schedule, atau MHL (LCH Singapore) boleh diupload langsung setelah disimpan
+            sebagai .xlsx.
             Maksimal {count(HULL_IMPORT_LIMIT)} kapal per file.
           </p>
         </div>

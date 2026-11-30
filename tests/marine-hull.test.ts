@@ -411,3 +411,73 @@ test("klausula jadwal kapal format MHL: General dulu, lalu SECTION 1, 2, 3", asy
   // MHL: klausula tanpa kelompok tetap "tanpa section".
   assert.deepEqual(hullClauseGroupsForForm(["e"], {}, schedule), {})
 })
+
+/** Fleet Schedule PT TRIJAYA GLOBAL MARINDO 29/06/2026–28/06/2028 (gambar Harry, 30 November 2026). */
+const TRIJAYA: [string, string, string, number, number, number, string, string, string][] = [
+  ["ELOK JAYA", "SUPPLY VESSEL", "9543483", 2008, 506, 19_500_000_000, "2 X 1200", "PT TRIJAYA GLOBAL MARINDO", "PT. BANK MANDIRI (PERSERO) TBK."],
+  ["SIGAP JAYA", "CREW BOAT", "8984692", 2000, 218, 20_000_000_000, "2 X 1100\n2 X 1450", "PT TRIJAYA GLOBAL MARINDO", "PT. BANK MANDIRI (PERSERO) TBK."],
+  ["TEGAS JAYA", "CREW BOAT", "9640229", 2012, 298, 25_000_000_000, "3 X 1450", "PT TRIJAYA GLOBAL MARINDO", "PT. BANK MANDIRI (PERSERO) TBK."],
+  ["CAMAR SAMUDRA", "TUGBOAT", "9638745", 2010, 336, 12_000_000_000, "2 X 1414", "PT. MITRA ENERGI PELAYARAN", "-"],
+  ["TEGAP JAYA", "ANCHOR HANDLING TUG", "9543495", 2008, 498, 18_000_000_000, "2 X 1700", "PT TRIJAYA GLOBAL MARINDO", "PT. BANK NEGARA INDONESIA (PERSERO) TBK."],
+  ["TEKUN JAYA", "ANCHOR HANDLING TUG", "9535319", 2007, 1159, 20_000_000_000, "2 X 2000", "PT TRIJAYA GLOBAL MARINDO", "PT. BANK MANDIRI (PERSERO) TBK."],
+  ["GIAT JAYA", "SUPPLY VESSEL", "9541162", 2008, 1302, 25_000_000_000, "2 X 1600", "PT TRIJAYA GLOBAL MARINDO", "PT. BANK MANDIRI (PERSERO) TBK."],
+  ["BESTLINK 88", "CREW BOAT", "8917625", 2010, 242, 11_000_000_000, "2 X 1100", "PT. INDOLIZIZ MARINE AND PT TRIJAYA GLOBAL MARINDO", "-"],
+  ["HEYDAR 8017", "LANDING CRAFT TANK", "-", 2012, 371, 9_500_000_000, "-", "PT TRIJAYA GLOBAL MARINDO", "PT. BANK MANDIRI (PERSERO) TBK."],
+  ["TOTAL FINA ELF - 1", "LANDING CRAFT TANK", "9027570", 2002, 108, 6_000_000_000, "-", "PT TRIJAYA GLOBAL MARINDO", "PT. BANK MANDIRI (PERSERO) TBK."],
+]
+
+test("upload Fleet Schedule: judul EXPIRY H&M, IMO, HP, owners, mortgagees", async () => {
+  const { vesselsFromRows } = await import("../lib/marine-hull-import")
+  const { hullTotals } = await import("../lib/marine-hull")
+  const rows: unknown[][] = [
+    ["PT TRIJAYA GLOBAL MARINDO"],
+    ["PERIOD - 29/06/2026 TO 28/06/2028"],
+    ["FLEET SCHEDULE"],
+    ["NO", "VESSEL", "TYPE", "IMO NO.", "BUILT", "GRT", "HP", "CLASS", "FLAG", "EXPIRY H&M INSURED VALUE (IDR)", "EXPIRY H&M RATE", "EXPIRY H&M PREMIUM (IDR)", "OWNERS", "MORTGAGEES"],
+    ...TRIJAYA.map(([name, type, imo, built, grt, value, hp, owner, mortgagees], i) => [
+      i + 1, name, type, imo, built, grt, hp, "BKI", "IND", value, "0.6500%", (value * 0.65) / 100, owner, mortgagees,
+    ]),
+    [null, null, null, null, null, null, null, null, null, "IDR 166,000,000,000.00", null, "IDR 1,079,000,000.00", null, null],
+  ]
+  const { format, vessels, errors } = vesselsFromRows(rows, (i) => `v${i + 1}`)
+  assert.deepEqual(errors, [])
+  assert.equal(format, "fleet")
+  assert.equal(vessels.length, 10)
+  assert.deepEqual(
+    [vessels[1].name, vessels[1].imo, vessels[1].bhp, vessels[1].owner, vessels[1].hmValue, vessels[1].hmRate],
+    ["SIGAP JAYA", "8984692", "2 X 1100 / 2 X 1450", "PT TRIJAYA GLOBAL MARINDO", 20_000_000_000, 0.65]
+  )
+  const t = hullTotals(vessels)
+  assert.equal(t.hmValue, 166_000_000_000)
+  assert.equal(t.hmPremium, 1_079_000_000)
+  assert.equal(t.ivValue + t.warValue, 0)
+})
+
+test("Fleet Schedule: kolom section yang dipakai saja, dicetak seperti CI, format tersimpan", async () => {
+  const { cleanHullSchedule, hullScheduleColumns, usesHullCiLayout, vesselSummaryText } = await import(
+    "../lib/marine-hull"
+  )
+  const hmOnly = TRIJAYA.slice(0, 2).map(([name, type, , , , value], i) => ({
+    ...emptyVessel(`v${i + 1}`),
+    name,
+    type,
+    hmValue: value,
+    hmRate: 0.65,
+  }))
+  const schedule = { format: "fleet" as const, vessels: hmOnly }
+  assert.deepEqual(
+    hullScheduleColumns(schedule).map((c) => c.title),
+    ["NO", "VESSEL", "TYPE", "IMO NO.", "BUILT", "GRT", "HP", "CLASS", "FLAG", "H&M INSURED VALUE", "H&M RATE", "H&M PREMIUM", "OWNERS", "MORTGAGEES"]
+  )
+  const withWar = { ...schedule, vessels: [{ ...hmOnly[0], warValue: 19_500_000_000, warRate: 0.01 }, hmOnly[1]] }
+  assert.ok(hullScheduleColumns(withWar).some((c) => c.key === "warPremium"))
+  assert.ok(!hullScheduleColumns(withWar).some((c) => c.key === "ivValue"))
+  assert.equal(usesHullCiLayout({ cob: "Marine Hull", hullSchedule: schedule }), true)
+  assert.equal(usesHullCiLayout({ cob: "Marine Hull", hullSchedule: { ...schedule, format: "mhl" } }), false)
+  assert.equal(
+    vesselSummaryText(hmOnly, "fleet"),
+    "SUPPLY VESSEL “ELOK JAYA” & 1 OTHER (AS PER SCHEDULE ATTACHED)"
+  )
+  assert.equal(cleanHullSchedule({ format: "fleet", vessels: hmOnly })?.format, "fleet")
+  assert.equal(cleanHullSchedule({ format: "lain", vessels: hmOnly })?.format, "patria")
+})
