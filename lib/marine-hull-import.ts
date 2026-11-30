@@ -1,6 +1,7 @@
 /**
- * Upload dan template Excel jadwal kapal Marine Hull (Harry lewat Agus, 26 November 2026). Ada dua
- * format sesuai lampiran LCH Singapore: Patria (ringkas) dan MHL (lengkap, dengan tahun lalu).
+ * Upload dan template Excel jadwal kapal Marine Hull (Harry lewat Agus, 26 November 2026). Ada tiga
+ * format: Patria (ringkas), MHL (lengkap, dengan tahun lalu, LCH Singapore), dan Fleet Schedule
+ * (IMO, HP, owners, mortgagees; klien non-Patria seperti PT Trijaya Global Marindo).
  * Kolom dibaca dari judulnya, jadi file LCH Singapore bisa diupload langsung. Judul dua baris (judul
  * lalu tahun polis di baris bawahnya) digabung, dan kolom bertahun dibagi ke tahun lalu dan tahun
  * ini dari tahun terkecil dan terbesar. Kolom premi tidak dibaca; premi dihitung ulang nilai × rate.
@@ -11,6 +12,7 @@ import {
   emptyVessel,
   EMPTY_YEAR_VALUES,
   HULL_COLUMNS,
+  HULL_FORMAT_LABELS,
   hullColumnTitle,
   type HullColumnKey,
   type HullScheduleFormat,
@@ -55,6 +57,7 @@ const ALIASES: Record<string, HullColumnKey> = {
   NRT: "nrt",
   DWT: "dwt",
   BHP: "bhp",
+  HP: "bhp",
   CLASS: "classSociety",
   KLASIFIKASI: "classSociety",
   FLAG: "flag",
@@ -96,20 +99,25 @@ const ALIASES: Record<string, HullColumnKey> = {
 
 /** Kolom yang hanya ada di format MHL; salah satunya ada berarti file MHL. */
 const MHL_ONLY = new Set<HullColumnKey>([
-  "imo",
   "nrt",
   "dwt",
-  "bhp",
   "dimensions",
   "cover",
   "deductible",
   "amd",
   "generalAverage",
   "aoiValue",
-  "owner",
   "managers",
-  "mortgagees",
 ])
+
+/** Kolom Fleet Schedule (dan MHL); tanpa kolom khusus MHL berarti file Fleet Schedule. */
+const FLEET_ONLY = new Set<HullColumnKey>(["imo", "bhp", "owner", "mortgagees"])
+
+/**
+ * Awalan judul jadwal renewal, misalnya "EXPIRY H&M INSURED VALUE (IDR)" di Fleet Schedule
+ * Trijaya: nilainya dipakai sebagai nilai jadwal.
+ */
+const EXPIRY_PREFIX = /^(EXPIRY|EXPIRING)\s+/
 
 /**
  * Rate dalam persen. Teks "0.585%" atau "0,585" dibaca 0,585; angka apa adanya. Sel Excel berformat
@@ -129,6 +137,15 @@ const cellText = (value: unknown) => {
   if (value instanceof Date) return String(value.getUTCFullYear())
   return String(value).replace(/\s+/g, " ").trim()
 }
+
+/** Baris-baris satu sel, misalnya HP "2 X 1100" dan "2 X 1450" di Fleet Schedule Trijaya. */
+const cellLines = (value: unknown) =>
+  value == null || value instanceof Date
+    ? [cellText(value)].filter(Boolean)
+    : String(value)
+        .split(/\r?\n/)
+        .map((line) => line.replace(/\s+/g, " ").trim())
+        .filter(Boolean)
 
 interface ColumnRef {
   key: HullColumnKey
@@ -195,14 +212,16 @@ export function vesselsFromRows(
   const columns: (ColumnRef | null)[] = header.map((h) => {
     const year = h.match(YEAR)?.[0]
     const label = h.replace(YEAR, " ").replace(/\s+/g, " ").trim()
-    const key = ALIASES[label]
+    const key = ALIASES[label] ?? ALIASES[label.replace(EXPIRY_PREFIX, "")]
     if (!key) return null
     return { key, previous: year != null && previousYear != null && Number(year) === previousYear }
   })
   const keys = columns.filter((c): c is ColumnRef => c != null)
   const format: HullScheduleFormat = keys.some((c) => c.previous || MHL_ONLY.has(c.key))
     ? "mhl"
-    : "patria"
+    : keys.some((c) => FLEET_ONLY.has(c.key))
+      ? "fleet"
+      : "patria"
 
   const vessels: Vessel[] = []
   for (let r = body; r < rows.length; r++) {
@@ -255,16 +274,17 @@ export function vesselsFromRows(
       grt: cellText(get("grt")),
       nrt: cellText(get("nrt")),
       dwt: cellText(get("dwt")),
-      bhp: cellText(get("bhp")),
+      // HP beberapa mesin satu baris ("2 X 1100 / 2 X 1450"); owner dan mortgagees tetap per baris.
+      bhp: cellLines(get("bhp")).join(" / "),
       classSociety: cellText(get("classSociety")),
       flag: cellText(get("flag")),
       dimensions: cellText(get("dimensions")),
       cover: cellText(get("cover")),
       deductible: money("deductible"),
       generalAverage: money("generalAverage"),
-      owner: cellText(get("owner")),
-      managers: cellText(get("managers")),
-      mortgagees: cellText(get("mortgagees")),
+      owner: cellLines(get("owner")).join("\n"),
+      managers: cellLines(get("managers")).join("\n"),
+      mortgagees: cellLines(get("mortgagees")).join("\n"),
       previous:
         previous && Object.values(previous).some((v) => v != null)
           ? { ...EMPTY_YEAR_VALUES, ...previous }
@@ -328,10 +348,15 @@ export function fillHullTemplate(wb: Workbook, format: HullScheduleFormat, polic
   const help = wb.addWorksheet("Petunjuk")
   help.getColumn(1).width = 110
   for (const line of [
-    `Jadwal kapal Marine Hull, format ${format === "patria" ? "Patria (ringkas)" : "MHL (lengkap)"}.`,
+    `Jadwal kapal Marine Hull, format ${HULL_FORMAT_LABELS[format]}.`,
     "",
     "Isi satu kapal per baris, mulai baris 2. Kolom VESSEL wajib.",
     "Nilai (INSURED VALUE, DEDUCTIBLE, AMD, GENERAL AVERAGE) diisi angka tanpa mata uang, misalnya 1600000.",
+    ...(format === "fleet"
+      ? [
+          "HP diisi seperti di jadwal, misalnya 2 X 1200. Kolom IV dan WAR boleh dikosongkan bila hanya H&M.",
+        ]
+      : []),
     "Rate diisi dalam persen, misalnya 0.585 untuk 0,585%. Boleh juga ditulis 0.585%.",
     "Kolom PREMIUM terisi rumus nilai × rate dan tidak dibaca saat upload; sistem menghitung ulang premi.",
     ...(format === "mhl"

@@ -14,12 +14,12 @@ import type { PlacingSlip } from "@/lib/data/types"
 import { hangNumberedWording } from "@/lib/document-format"
 import { moneyCents, num } from "@/lib/format"
 import {
-  HULL_COLUMNS,
   HULL_PRINT_TEXT,
   activeHullSections,
   hullCellValue,
   hullColumnTitle,
   hullPolicyYear,
+  hullScheduleColumns,
   hullSectionTotals,
   isVesselDetailLabel,
   vesselNoteText,
@@ -133,6 +133,19 @@ export function HullPremiumAttached({
   )
 }
 
+/** Tanggal dd/mm/yyyy seperti judul Fleet Schedule contoh ("PERIOD - 29/06/2026 TO 28/06/2028"). */
+function slashDate(value: string | null | undefined) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value ?? "")
+  return match ? `${match[3]}/${match[2]}/${match[1]}` : "—"
+}
+
+/** Periode di judul Fleet Schedule; periode teks bebas atau TBA ditulis apa adanya. */
+function fleetPeriodText(slip: PlacingSlip) {
+  if (slip.periodText?.trim() || slip.periodTba || !slip.inceptionDate)
+    return slipPeriodRow(slip)[1].split("\n")[0].toUpperCase()
+  return `${slashDate(slip.inceptionDate)} TO ${slashDate(slip.expiryDate)}`
+}
+
 /** Kolom yang dijumlah di baris total: nilai pertanggungan dan premi (bukan deductible atau AMD). */
 const TOTAL_KEYS = new Set<HullColumn["key"]>([
   "hmValue",
@@ -162,12 +175,14 @@ function columnTotal(vessels: readonly Vessel[], column: HullColumn) {
 /**
  * Dokumen Jadwal Kapal (lampiran slip), landscape, kolomnya persis lampiran contoh:
  * - Patria (16 kolom) di A4;
+ * - Fleet Schedule (judul tengah, section yang dipakai saja, total di bawah tabel) di A4;
  * - MHL (40 kolom, dengan nilai tahun lalu) di A3 supaya angka tetap terbaca.
  */
 export function VesselScheduleDocument({ slip, schedule }: { slip: PlacingSlip; schedule: HullSchedule }) {
   const { format, vessels } = schedule
   const mhl = format === "mhl"
-  const columns = HULL_COLUMNS[format]
+  const fleet = format === "fleet"
+  const columns = hullScheduleColumns(schedule)
   const policyYear = hullPolicyYear(slip.inceptionDate)
   const insured = slip.insuredName.trim().toUpperCase() || "—"
   const [periodLabel, periodText] = slipPeriodRow(slip)
@@ -177,17 +192,45 @@ export function VesselScheduleDocument({ slip, schedule }: { slip: PlacingSlip; 
   const th = "border px-1 py-1 text-center align-middle font-semibold"
   const td = "border px-1 py-0.5 align-top"
   const right = "text-right tabular whitespace-nowrap"
+  const vesselCells = (v: Vessel, i: number) =>
+    columns.map((c, j) => {
+      const value = hullCellValue(v, c, i)
+      const numeric = typeof value === "number" && c.kind !== "no"
+      return (
+        <td
+          key={`${c.key}-${j}`}
+          className={cn(td, "whitespace-pre-line", numeric ? right : c.kind === "no" ? "text-center" : undefined)}
+        >
+          {cellText(c, value)}
+        </td>
+      )
+    })
   return (
     <div className="flex flex-col gap-3">
       <style>{`@page { size: ${mhl ? "A3" : "A4"} landscape; margin: 0; }`}</style>
-      <div>
-        <h1 className="text-[15px] font-bold">{mhl ? `${insured} VESSEL SCHEDULE ${policyYear}` : insured}</h1>
-        <p className="text-[11px] text-muted-foreground">
-          {slip.slipNo ? `${slip.slipNo} · ` : ""}
-          {periodLabel}: {periodText.split("\n")[0]}
-        </p>
-      </div>
-      <table className={cn("w-full border-collapse leading-snug", mhl ? "text-[6.5px]" : "text-[9px]")}>
+      {fleet ? (
+        // Judul seperti Fleet Schedule PT Trijaya Global Marindo: tertanggung, periode, judul.
+        <div className="flex flex-col items-center gap-1 text-center text-[12px] font-bold underline">
+          <p>{insured}</p>
+          <p>PERIOD - {fleetPeriodText(slip)}</p>
+          <p>FLEET SCHEDULE</p>
+        </div>
+      ) : (
+        <div>
+          <h1 className="text-[15px] font-bold">{mhl ? `${insured} VESSEL SCHEDULE ${policyYear}` : insured}</h1>
+          <p className="text-[11px] text-muted-foreground">
+            {slip.slipNo ? `${slip.slipNo} · ` : ""}
+            {periodLabel}: {periodText.split("\n")[0]}
+          </p>
+        </div>
+      )}
+      {/* Fleet Schedule 8px: 10 kapal dengan mortgagees panjang muat satu halaman seperti contoh. */}
+      <table
+        className={cn(
+          "w-full border-collapse leading-snug",
+          mhl ? "text-[6.5px]" : fleet ? "text-[8px]" : "text-[9px]"
+        )}
+      >
         <thead className="bg-muted/60">
           <tr>
             {columns.map((c, i) => (
@@ -199,32 +242,49 @@ export function VesselScheduleDocument({ slip, schedule }: { slip: PlacingSlip; 
           </tr>
         </thead>
         <tbody>
-          {vessels.map((v, i) => (
+          {vessels.slice(0, -1).map((v, i) => (
             <tr key={v.id} className="avoid-break">
+              {vesselCells(v, i)}
+            </tr>
+          ))}
+        </tbody>
+        {/* Kapal terakhir dan total tidak terpisah halaman. */}
+        <tbody className="avoid-break">
+          {vessels.length ? (
+            <tr className="avoid-break">{vesselCells(vessels[vessels.length - 1], vessels.length - 1)}</tr>
+          ) : null}
+          {fleet ? (
+            // Fleet Schedule: total di bawah tabel, di bawah kolom nilai dan premi, seperti contoh.
+            <>
+              <tr aria-hidden>
+                <td colSpan={columns.length} className="h-3" />
+              </tr>
+              <tr className="avoid-break font-bold">
+                {columns.map((c, j) => {
+                  const total = columnTotal(vessels, c)
+                  return (
+                    <td
+                      key={`${c.key}-${j}`}
+                      className={cn("px-1 py-1", total != null && cn(right, "border-y border-foreground"))}
+                    >
+                      {total != null ? `${currency} ${num(total, 2)}` : ""}
+                    </td>
+                  )
+                })}
+              </tr>
+            </>
+          ) : (
+            <tr className="bg-muted/60 font-semibold">
               {columns.map((c, j) => {
-                const value = hullCellValue(v, c, i)
-                const numeric = typeof value === "number" && c.kind !== "no"
+                const total = columnTotal(vessels, c)
                 return (
-                  <td
-                    key={`${c.key}-${j}`}
-                    className={cn(td, numeric ? right : c.kind === "no" ? "text-center" : undefined)}
-                  >
-                    {cellText(c, value)}
+                  <td key={`${c.key}-${j}`} className={cn(td, total != null && right)}>
+                    {j === 1 ? `TOTAL ${countText(vessels.length).toUpperCase()}` : total != null ? num(total, 2) : ""}
                   </td>
                 )
               })}
             </tr>
-          ))}
-          <tr className="bg-muted/60 font-semibold">
-            {columns.map((c, j) => {
-              const total = columnTotal(vessels, c)
-              return (
-                <td key={`${c.key}-${j}`} className={cn(td, total != null && right)}>
-                  {j === 1 ? `TOTAL ${countText(vessels.length).toUpperCase()}` : total != null ? num(total, 2) : ""}
-                </td>
-              )
-            })}
-          </tr>
+          )}
         </tbody>
       </table>
     </div>

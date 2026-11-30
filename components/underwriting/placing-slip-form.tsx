@@ -2222,7 +2222,7 @@ function SlipEditor({
                             order: (ids: string[], g: Record<string, string>) =>
                               hullClauseOrder(ids, g, hullSchedule),
                             hint:
-                              hullSchedule.format === "patria"
+                              hullSchedule.format !== "mhl"
                                 ? "Pilih section tiap klausula seperti CONDITIONS di slip: Section (A) dicetak langsung tanpa judul, lalu SECTION (B), SECTION (C), dan GENERAL CONDITIONS untuk semua section."
                                 : "Pilih section tiap klausula: GENERAL CONDITIONS dicetak dulu, lalu SECTION 1, 2, dan 3.",
                           },

@@ -456,7 +456,7 @@ const placingSlipSchema = z.object({
   // Jadwal kapal Marine Hull (Harry, 26 November 2026); isinya dibersihkan cleanHullSchedule di server.
   hullSchedule: z
     .object({
-      format: z.enum(["patria", "mhl"]),
+      format: z.enum(["patria", "mhl", "fleet"]),
       vessels: z.array(z.record(z.string(), z.unknown())).max(500, "Jadwal kapal maksimal 500 kapal"),
     })
     .nullable()
