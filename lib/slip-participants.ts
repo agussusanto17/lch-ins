@@ -22,6 +22,14 @@ export function isTravelSlip(slip: { cob: ClassOfBusiness; typeOfCover?: string 
 }
 
 /**
+ * Release slip mewajibkan sum insured, kecuali Travel Insurance: limitnya per manfaat di tabel
+ * manfaat, jadi Interest Insured boleh tanpa nilai (Agus, 30 November 2026).
+ */
+export function requiresSumInsured(slip: { cob: ClassOfBusiness; typeOfCover?: string | null }) {
+  return !isTravelSlip(slip)
+}
+
+/**
  * Daftar orang di slip: peserta PA grup dengan sum insured per orang, atau tertanggung Travel
  * Insurance (keluarga atau rombongan) tanpa sum insured. Null bila slip tidak memakai daftar.
  */

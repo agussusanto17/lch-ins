@@ -8,7 +8,7 @@ import {
 } from "@/components/underwriting/slip-model"
 import { openCoverIssues, usesOpenCover } from "@/lib/open-cover"
 import { coverNameIssues, missingRateIssue } from "@/lib/slip-items"
-import { participantIssues } from "@/lib/slip-participants"
+import { participantIssues, requiresSumInsured } from "@/lib/slip-participants"
 import { motorRateLinesWithBounds } from "@/lib/slip-vehicles"
 import { validateClauseUniquenessAcrossSections } from "@/lib/validation"
 import {
@@ -125,7 +125,7 @@ export async function validatePlacingSlipForRelease(
   if (usesOpenCover(slip)) {
     releaseIssues.push(...openCoverIssues(slip))
   } else {
-    if (totalSumInsured(slip) <= 0) {
+    if (totalSumInsured(slip) <= 0 && requiresSumInsured(slip)) {
       releaseIssues.push("Isi sum insured.")
     }
     const rateIssue = missingRateIssue(slip)
