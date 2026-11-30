@@ -2,7 +2,7 @@
 
 - **Tanggal:** 2026-11-30
 - **Branch:** `fix/marine-hull-teks-fleet`
-- **PR:** (diisi setelah PR dibuka)
+- **PR:** #330
 - **Dikerjakan oleh:** Agus Susanto dengan Claude Code
 
 ## Latar belakang
