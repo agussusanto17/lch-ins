@@ -463,7 +463,7 @@ export function QuotationSlipDocument({
       <VehicleScheduleAppendix slip={slip} internal={internal} />
 
 
-      <MultiYearPremiumAppendix slip={slip} />
+      <MultiYearPremiumAppendix slip={slip} internal={internal} />
 
       {hullCi ? null : <ClauseWordingAppendix slip={slip} />}
 

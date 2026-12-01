@@ -2068,6 +2068,7 @@ export function VehicleScheduleAppendix({
   const hasExt = extensionLabels.length > 0
   const hasTpl = rows.some((r) => r.tplLimit || r.tplPremium)
   const hasPa = rows.some((r) => r.paDriverLimit || r.paPassengerLimit)
+  const multiYear = isMultiYearMotor(slip)
   const muted = "block text-muted-foreground"
 
   return (
@@ -2080,11 +2081,29 @@ export function VehicleScheduleAppendix({
             <th className={th}>Merk / Type / Model<span className={muted}>Tahun · Warna · No. Polisi</span></th>
             <th className={th}>No. Rangka<span className={muted}>No. Mesin</span></th>
             <th className={cn(th, "text-right")}>Sum Insured ({currency})</th>
-            <th className={th}>Coverage<span className={muted}>Rate · Premi</span></th>
-            {hasExt ? <th className={th}>Perluasan<span className={muted}>Rate · Premi</span></th> : null}
-            {hasTpl ? <th className={th}>TPL<span className={muted}>Limit · Premi</span></th> : null}
-            {hasPa ? <th className={th}>PA<span className={muted}>Limit · Premi</span></th> : null}
-            <th className={cn(th, "text-right")}>Total Premi</th>
+            <th className={th}>
+              Coverage
+              {multiYear ? null : <span className={muted}>Rate · Premi</span>}
+            </th>
+            {hasExt ? (
+              <th className={th}>
+                Perluasan
+                {multiYear ? null : <span className={muted}>Rate · Premi</span>}
+              </th>
+            ) : null}
+            {hasTpl ? (
+              <th className={th}>
+                TPL
+                <span className={muted}>{multiYear ? "Limit" : "Limit · Premi"}</span>
+              </th>
+            ) : null}
+            {hasPa ? (
+              <th className={th}>
+                PA
+                <span className={muted}>{multiYear ? "Limit" : "Limit · Premi"}</span>
+              </th>
+            ) : null}
+            {multiYear ? null : <th className={cn(th, "text-right")}>Total Premi</th>}
           </tr>
         </thead>
         <tbody>
@@ -2105,7 +2124,7 @@ export function VehicleScheduleAppendix({
               <td className={cn(td, right)}>{amount(r.sumInsured)}</td>
               <td className={td}>
                 {r.coverage?.label ?? "—"}
-                {r.coverage ? (
+                {!multiYear && r.coverage ? (
                   <span className={muted}>
                     {rate(r.coverage.rate)} · {amount(r.coverage.premium)}
                   </span>
@@ -2117,17 +2136,19 @@ export function VehicleScheduleAppendix({
                     .filter((l) => r.extensions[l])
                     .map((l) => (
                       <span key={l} className="block">
-                        {extensionShort(l)} {rate(r.extensions[l].rate)} · {amount(r.extensions[l].premium)}
+                        {multiYear
+                          ? extensionShort(l)
+                          : `${extensionShort(l)} ${rate(r.extensions[l].rate)} · ${amount(r.extensions[l].premium)}`}
                       </span>
                     ))}
                 </td>
               ) : null}
               {hasTpl ? (
                 <td className={td}>
-                  {r.tplLimit || r.tplPremium ? (
+                  {r.tplLimit || (!multiYear && r.tplPremium) ? (
                     <>
                       {amount(r.tplLimit)}
-                      <span className={muted}>{amount(r.tplPremium)}</span>
+                      {multiYear ? null : <span className={muted}>{amount(r.tplPremium)}</span>}
                     </>
                   ) : (
                     "—"
@@ -2139,92 +2160,99 @@ export function VehicleScheduleAppendix({
                   {r.paDriverLimit ? (
                     <span className="block">
                       Driver {amount(r.paDriverLimit)}
-                      <span className={muted}>{amount(r.paDriverPremium)}</span>
+                      {multiYear ? null : <span className={muted}>{amount(r.paDriverPremium)}</span>}
                     </span>
                   ) : null}
                   {r.paPassengerLimit ? (
                     <span className="block">
                       Penumpang {amount(r.paPassengerLimit)}
-                      <span className={muted}>{amount(r.paPassengerPremium)}</span>
+                      {multiYear ? null : <span className={muted}>{amount(r.paPassengerPremium)}</span>}
                     </span>
                   ) : null}
                   {!r.paDriverLimit && !r.paPassengerLimit ? "—" : null}
                 </td>
               ) : null}
-              <td className={cn(td, right, "font-semibold")}>{amount(r.total)}</td>
+              {multiYear ? null : <td className={cn(td, right, "font-semibold")}>{amount(r.total)}</td>}
             </tr>
           ))}
           <tr className="avoid-break font-bold">
             <td colSpan={3} className={cn(td, "text-right")}>Total</td>
             <td className={cn(td, right)}>{amount(rows.reduce((a, r) => a + r.sumInsured, 0))}</td>
             <td colSpan={1 + (hasExt ? 1 : 0) + (hasTpl ? 1 : 0) + (hasPa ? 1 : 0)} className={td} />
-            <td className={cn(td, right)}>{amount(totalPremium(slip))}</td>
+            {multiYear ? null : <td className={cn(td, right)}>{amount(totalPremium(slip))}</td>}
           </tr>
         </tbody>
       </table>
-      <table className="mt-3 ml-auto w-72 text-[11px]">
-        <tbody>
+      {multiYear ? null : <SchedulePayableSummary slip={slip} internal={internal} />}
+    </section>
+  )
+}
+
+function SchedulePayableSummary({
+  slip,
+  internal = false,
+}: {
+  slip: PlacingSlip
+  internal?: boolean
+}) {
+  const currency = slip.currency || "IDR"
+  return (
+    <table className="mt-3 ml-auto w-72 text-[11px]">
+      <tbody>
+        <tr className="border-b">
+          <td className="py-1">Total Premium</td>
+          <td className="tabular py-1 text-right">{moneyCents(totalPremium(slip), currency)}</td>
+        </tr>
+        {slip.discountPct || internal ? (
           <tr className="border-b">
-            <td className="py-1">Total Premium</td>
-            <td className="tabular py-1 text-right">{moneyCents(totalPremium(slip), currency)}</td>
+            <td className="py-1">Discount ({num(slip.discountPct || 0, 2)}%)</td>
+            <td className="tabular py-1 text-right">({moneyCents(discountAmount(slip), currency)})</td>
           </tr>
-          {slip.discountPct || internal ? (
-            <tr className="border-b">
-              <td className="py-1">Discount ({num(slip.discountPct || 0, 2)}%)</td>
-              <td className="tabular py-1 text-right">({moneyCents(discountAmount(slip), currency)})</td>
-            </tr>
-          ) : null}
-          {internal ? (
-            <tr className="border-b">
-              <td className="py-1">
-                Additional Discount ({num(slip.additionalDiscountPct || 0, 2)}%)
-              </td>
-              <td className="tabular py-1 text-right">
-                (
-                {moneyCents(
-                  additionalDiscountFor(totalPremium(slip), slip.additionalDiscountPct),
-                  currency
-                )}
-                )
-              </td>
-            </tr>
-          ) : null}
-          {slip.adminCost ? (
-            <tr className="border-b">
-              <td className="py-1">Admin Cost</td>
-              <td className="tabular py-1 text-right">{moneyCents(slip.adminCost, currency)}</td>
-            </tr>
-          ) : null}
-          {slip.stampDuty ? (
-            <tr className="border-b">
-              <td className="py-1">Stamp Duty</td>
-              <td className="tabular py-1 text-right">{moneyCents(slip.stampDuty, currency)}</td>
-            </tr>
-          ) : null}
-          {internal && slipChargesPaidByLch(slip) ? (
-            // Polis dibayar penuh LCH (Harry, 26 November 2026).
-            <tr className="border-b">
-              <td className="py-1">Admin Cost + Stamp Duty borne by LCH</td>
-              <td className="tabular py-1 text-right">
-                ({moneyCents(slipChargesPaidByLch(slip), currency)})
-              </td>
-            </tr>
-          ) : null}
-          <tr className="font-bold">
-            <td className="py-1">Total Payable</td>
+        ) : null}
+        {internal ? (
+          <tr className="border-b">
+            <td className="py-1">
+              Additional Discount ({num(slip.additionalDiscountPct || 0, 2)}%)
+            </td>
             <td className="tabular py-1 text-right">
-              {moneyCents(internal ? internalTotalPayable(slip) : totalPayable(slip), currency)}
+              (
+              {moneyCents(
+                additionalDiscountFor(totalPremium(slip), slip.additionalDiscountPct),
+                currency
+              )}
+              )
             </td>
           </tr>
-        </tbody>
-      </table>
-      {isMultiYearMotor(slip) ? (
-        <p className="mt-2 text-[10px] text-muted-foreground">
-          Premi per kendaraan adalah jumlah semua tahun polis; rinciannya di lampiran PERHITUNGAN
-          PREMI PER TAHUN POLIS.
-        </p>
-      ) : null}
-    </section>
+        ) : null}
+        {slip.adminCost ? (
+          <tr className="border-b">
+            <td className="py-1">Admin Cost</td>
+            <td className="tabular py-1 text-right">{moneyCents(slip.adminCost, currency)}</td>
+          </tr>
+        ) : null}
+        {slip.stampDuty ? (
+          <tr className="border-b">
+            <td className="py-1">Stamp Duty</td>
+            <td className="tabular py-1 text-right">{moneyCents(slip.stampDuty, currency)}</td>
+          </tr>
+        ) : null}
+        {internal && slipChargesPaidByLch(slip) ? (
+          // Polis dibayar penuh LCH (Harry, 26 November 2026).
+          <tr className="border-b">
+            <td className="py-1">Admin Cost + Stamp Duty borne by LCH</td>
+            <td className="tabular py-1 text-right">
+              ({moneyCents(slipChargesPaidByLch(slip), currency)})
+            </td>
+          </tr>
+        ) : null}
+        <tr className="font-bold">
+          <td className="py-1">Total Payable</td>
+          <td className="tabular py-1 text-right">
+            {moneyCents(internal ? internalTotalPayable(slip) : totalPayable(slip), currency)}
+          </td>
+        </tr>
+      </tbody>
+    </table>
   )
 }
 
@@ -2233,7 +2261,13 @@ export function VehicleScheduleAppendix({
  * 20 November 2026), seperti lampiran polis MAG PT Diraja Traillindo: per kendaraan, per tahun
  * polis, nilai atau limit × rate = premi.
  */
-export function MultiYearPremiumAppendix({ slip }: { slip: PlacingSlip }) {
+export function MultiYearPremiumAppendix({
+  slip,
+  internal = false,
+}: {
+  slip: PlacingSlip
+  internal?: boolean
+}) {
   const schedules = multiYearSchedule(slip)
   if (!schedules.length) return null
   const currency = slip.currency || "IDR"
@@ -2320,6 +2354,7 @@ export function MultiYearPremiumAppendix({ slip }: { slip: PlacingSlip }) {
           </tr>
         </tbody>
       </table>
+      <SchedulePayableSummary slip={slip} internal={internal} />
     </section>
   )
 }
