@@ -28,6 +28,7 @@ import {
   type HullColumn,
   type HullSchedule,
   type Vessel,
+  usesHullCiLayout,
 } from "@/lib/marine-hull"
 import { sanitizeHtml } from "@/lib/sanitize"
 import { deductibleGroups } from "@/lib/slip-deductibles"
@@ -412,7 +413,7 @@ function HullConditions({ slip }: { slip: PlacingSlip }) {
   const intro = slip.deductibleIntro?.trim()
   const deductibles = deductibleGroups(slip)
   const { beforeDeductible, afterDeductible, remainingGroups } = splitHullConditionsGroups(
-    clauseGroups(slip)
+    conditionGroups(slip)
   )
   const special = slip.specialConditions?.trim()
   return (
@@ -459,12 +460,37 @@ function HullConditions({ slip }: { slip: PlacingSlip }) {
   )
 }
 
+/** Kelompok klausula CONDITIONS: tanpa klausula lampiran, yang dicetak setelah tanda tangan. */
+function conditionGroups(slip: PlacingSlip) {
+  return clauseGroups(slip).filter((g) => !g.attached)
+}
+
 function hasHullConditions(slip: PlacingSlip) {
   return Boolean(
     slip.deductibleIntro?.trim() ||
       deductibleGroups(slip).length ||
-      clauseGroups(slip).length ||
+      conditionGroups(slip).length ||
       slip.specialConditions?.trim()
+  )
+}
+
+/**
+ * Klausula lampiran (AS ATTACHED) di halaman baru setelah tanda tangan, seperti halaman 7 QS Patria
+ * 2026 (Break and Review Clause, Continuity Bonus Clause; Harry, 1 Desember 2026): judul tebal
+ * bergaris bawah lalu wording lengkap, selebar halaman.
+ */
+export function HullAttachedClauses({ slip }: { slip: PlacingSlip }) {
+  if (!usesHullCiLayout(slip)) return null
+  const clauses = clauseGroups(slip)
+    .filter((g) => g.attached)
+    .flatMap((g) => g.clauses)
+  if (!clauses.length) return null
+  return (
+    <section className="print-break flex flex-col gap-5 pt-2 text-[12.5px] leading-snug">
+      {clauses.map((c) => (
+        <CiClause key={c.id} clause={c} />
+      ))}
+    </section>
   )
 }
 

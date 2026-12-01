@@ -10,6 +10,7 @@ import { recordPoliciesFromClosingAction } from "@/app/(app)/placement/actions"
 import { AttachmentContents } from "@/components/documents/attachment-contents"
 import { DocumentShell } from "@/components/documents/document-shell"
 import {
+  HullAttachedClauses,
   HullCiBody,
   HullCiSignature,
   HullInterestBlock,
@@ -386,7 +387,7 @@ export function PlacingSlipDocument(props: DocProps) {
 
       <MultiYearPremiumAppendix slip={slip} />
 
-      {hullCi ? null : <ClauseWordingAppendix slip={slip} />}
+      {hullCi ? <HullAttachedClauses slip={slip} /> : <ClauseWordingAppendix slip={slip} />}
 
       <AttachmentContents slip={slip} prints={props.prints} />
     </DocumentShell>
@@ -465,7 +466,7 @@ export function QuotationSlipDocument({
 
       <MultiYearPremiumAppendix slip={slip} internal={internal} />
 
-      {hullCi ? null : <ClauseWordingAppendix slip={slip} />}
+      {hullCi ? <HullAttachedClauses slip={slip} /> : <ClauseWordingAppendix slip={slip} />}
 
       <AttachmentContents slip={slip} prints={props.prints} />
     </DocumentShell>
@@ -576,7 +577,7 @@ export function CoverNoteDocument(props: DocProps) {
 
       <MultiYearPremiumAppendix slip={slip} />
 
-      {hullCi ? null : <ClauseWordingAppendix slip={slip} />}
+      {hullCi ? <HullAttachedClauses slip={slip} /> : <ClauseWordingAppendix slip={slip} />}
 
       <AttachmentContents slip={slip} prints={props.prints} />
     </DocumentShell>
@@ -691,7 +692,7 @@ export function ClosingInstructionDocument(props: DocProps) {
 
       <MultiYearPremiumAppendix slip={slip} />
 
-      {hullCi ? null : <ClauseWordingAppendix slip={slip} />}
+      {hullCi ? <HullAttachedClauses slip={slip} /> : <ClauseWordingAppendix slip={slip} />}
 
       <AttachmentContents slip={slip} prints={props.prints} />
     </DocumentShell>

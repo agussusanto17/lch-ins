@@ -594,10 +594,12 @@ export function activeHullSections(schedule: HullSchedule): readonly HullSlipSec
 /**
  * Kelompok klausula slip jadwal kapal: per section seperti CONDITIONS di slip contoh, atau General
  * Conditions untuk semua section (Harry, 30 November 2026: "pakai section A / B / C sesuai slip").
+ * "attached": klausula AS ATTACHED yang dicetak lengkap di halaman setelah tanda tangan, misalnya
+ * Break and Review Clause dan Continuity Bonus Clause QS Patria 2026 (Harry, 1 Desember 2026).
  * Disimpan di `clauseGroups` slip sebagai token "hull:iv" dst., jadi judul cetaknya ikut format dan
  * section yang dipakai saat dicetak.
  */
-export type HullClauseGroup = HullSection | "general"
+export type HullClauseGroup = HullSection | "general" | "attached"
 
 const HULL_CLAUSE_TOKEN = "hull:"
 
@@ -618,22 +620,31 @@ export function hullClauseGroupOf(
   if (!t) return isCiFormat(format) ? "hm" : ""
   if (!t.startsWith(HULL_CLAUSE_TOKEN)) return null
   const key = t.slice(HULL_CLAUSE_TOKEN.length)
-  return key === "hm" || key === "iv" || key === "war" || key === "general" ? key : null
+  return key === "hm" || key === "iv" || key === "war" || key === "general" || key === "attached"
+    ? key
+    : null
 }
 
-/** Urutan kelompok di cetak: CI Patria (A), (B), (C), lalu General; signed slip MHL General dulu. */
+/**
+ * Urutan kelompok di cetak: CI Patria (A), (B), (C), lalu General; signed slip MHL General dulu.
+ * Klausula lampiran selalu terakhir.
+ */
 const HULL_CLAUSE_ORDER: Record<HullScheduleFormat, readonly (HullClauseGroup | "")[]> = {
-  patria: ["hm", "iv", "war", "general"],
-  fleet: ["hm", "iv", "war", "general"],
-  mhl: ["", "general", "hm", "war", "iv"],
+  patria: ["hm", "iv", "war", "general", "attached"],
+  fleet: ["hm", "iv", "war", "general", "attached"],
+  mhl: ["", "general", "hm", "war", "iv", "attached"],
 }
 
 const listText = (items: readonly string[]) =>
   items.length > 1 ? `${items.slice(0, -1).join(", ")} & ${items[items.length - 1]}` : (items[0] ?? "")
 
-/** Judul cetak kelompok klausula; null berarti tanpa judul (Patria Section (A)). */
+/**
+ * Judul cetak kelompok klausula; null berarti tanpa judul (Patria Section (A)). Judul klausula
+ * lampiran dipakai daftar CLAUSES (Word Cover Note, MHL); CI mencetaknya setelah tanda tangan.
+ */
 export function hullClauseHeading(group: HullClauseGroup | "", schedule: HullSchedule) {
   if (group === "") return null
+  if (group === "attached") return "ATTACHED CLAUSES"
   if (group === "general") {
     const codes = activeHullSections(schedule).map((s) => s.code)
     return isCiFormat(schedule.format) && codes.length > 1
@@ -654,7 +665,11 @@ export interface HullClauseOption {
   short: string
 }
 
-/** Pilihan kelompok klausula di form: section yang dipakai jadwal, lalu General Conditions. */
+/**
+ * Pilihan kelompok klausula di form: section yang dipakai jadwal, lalu General Conditions. Format
+ * CI (Patria, Fleet) juga punya Lampiran setelah tanda tangan; MHL sudah mencetak semua wording
+ * setelah tanda tangan.
+ */
 export function hullClauseOptions(schedule: HullSchedule): HullClauseOption[] {
   const sections = activeHullSections(schedule).map(
     (s): HullClauseOption => ({
@@ -670,7 +685,13 @@ export function hullClauseOptions(schedule: HullSchedule): HullClauseOption[] {
     title: "General Conditions (semua section)",
     short: "General",
   }
-  return schedule.format === "mhl" ? [general, ...sections] : [...sections, general]
+  const attached: HullClauseOption = {
+    value: hullClauseToken("attached"),
+    label: "Lampiran setelah TTD",
+    title: "Lampiran setelah tanda tangan (AS ATTACHED, judul dan wording lengkap)",
+    short: "Lampiran",
+  }
+  return schedule.format === "mhl" ? [general, ...sections] : [...sections, general, attached]
 }
 
 /**
@@ -692,6 +713,8 @@ export function hullClauseGroupsForForm(
 export interface HullClauseBlock {
   /** Judul cetak; null untuk kelompok tanpa judul. */
   heading: string | null
+  /** Kelompok klausula; null untuk judul bebas dari sebelum jadwal kapal. */
+  group: HullClauseGroup | "" | null
   ids: string[]
 }
 
@@ -712,11 +735,18 @@ export function hullClauseBlocks(
     const key = group ?? `free:${title}`
     let block = blocks.find((b) => b.key === key)
     if (!block) {
-      const rank = group != null && order.includes(group) ? order.indexOf(group) : order.length + blocks.length
+      // Judul bebas lama setelah kelompok section; klausula lampiran selalu paling akhir.
+      const rank =
+        group === "attached"
+          ? Number.MAX_SAFE_INTEGER
+          : group != null && order.includes(group)
+            ? order.indexOf(group)
+            : order.length + blocks.length
       block = {
         key,
         rank,
         heading: group != null ? hullClauseHeading(group, schedule) : title,
+        group,
         ids: [],
       }
       blocks.push(block)
@@ -725,7 +755,7 @@ export function hullClauseBlocks(
   }
   return blocks
     .sort((a, b) => a.rank - b.rank)
-    .map(({ heading, ids: blockIds }) => ({ heading, ids: blockIds }))
+    .map(({ heading, group, ids: blockIds }) => ({ heading, group, ids: blockIds }))
 }
 
 /** Urutan klausula slip jadwal kapal: sekelompok berdampingan, kelompok urut seperti cetak. */

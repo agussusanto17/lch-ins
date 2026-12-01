@@ -785,6 +785,11 @@ function resolveClauses(
 export interface ClauseGroup {
   heading: string | null
   clauses: ResolvedClause[]
+  /**
+   * Klausula lampiran Marine Hull (AS ATTACHED): CI mencetaknya setelah tanda tangan, bukan di
+   * CONDITIONS; daftar CLAUSES lain mencetaknya sebagai kelompok terakhir.
+   */
+  attached?: boolean
 }
 
 /**
@@ -823,6 +828,7 @@ export function clauseGroups(slip: PlacingSlip): ClauseGroup[] {
         hullClauseBlocks(slip.clauseIds, slip.clauseGroups, slip.hullSchedule).map((b) => ({
           heading: b.heading,
           clauses: resolveClauses(b.ids, slip.clauseOverrides, slip.clauseCopies),
+          ...(b.group === "attached" ? { attached: true } : {}),
         }))
       : clauseGroupBlocks(slip.clauseIds, slip.clauseGroups).map((b) => ({
           heading: b.title || null,
