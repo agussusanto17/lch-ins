@@ -100,13 +100,25 @@ function columnTotal(vessels: readonly Vessel[], column: HullColumn) {
  * - MHL (40 kolom, dengan nilai tahun lalu) juga di A4 landscape dengan huruf lebih kecil (Harry,
  *   1 Desember 2026: "kertas cetakan ukurannya A4 ya bro"), seperti lampiran signed slip contoh.
  */
-export function VesselScheduleDocument({ slip, schedule }: { slip: PlacingSlip; schedule: HullSchedule }) {
+export function VesselScheduleDocument({
+  slip,
+  schedule,
+  clientName,
+}: {
+  slip: PlacingSlip
+  schedule: HullSchedule
+  /** Nama klien slip untuk judul jadwal; kosong memakai nama tertanggung. */
+  clientName?: string | null
+}) {
   const { format, vessels } = schedule
   const mhl = format === "mhl"
   const fleet = format === "fleet"
   const columns = hullScheduleColumns(schedule)
   const policyYear = hullPolicyYear(slip.inceptionDate)
-  const insured = slip.insuredName.trim().toUpperCase() || "—"
+  // Judul memakai nama klien, bukan teks ASSURED yang panjang (Harry, 1 Desember 2026: "nama
+  // disini ambil dari kolom klien bro"), seperti "PT SALAM PACIFIC INDONESIA LINES VESSEL SCHEDULE
+  // 2022" dan "PT PATRIA MARITIME" di lampiran contoh.
+  const name = (clientName?.trim() || slip.insuredName.trim()).toUpperCase() || "—"
   const [periodLabel, periodText] = slipPeriodRow(slip)
   const currency = slip.currency || "IDR"
   // 12 + 12 bulan: premi di jadwal premi setahun, berlaku untuk tiap periode polis.
@@ -136,13 +148,24 @@ export function VesselScheduleDocument({ slip, schedule }: { slip: PlacingSlip; 
       {fleet ? (
         // Judul seperti Fleet Schedule PT Trijaya Global Marindo: tertanggung, periode, judul.
         <div className="flex flex-col items-center gap-1 text-center text-[12px] font-bold underline">
-          <p>{insured}</p>
+          <p>{name}</p>
           <p>PERIOD - {fleetPeriodText(slip)}</p>
           <p>FLEET SCHEDULE</p>
         </div>
+      ) : mhl ? (
+        // Judul tengah bergaris bawah seperti lampiran signed slip MHL Salam Pacific 2022.
+        <div className="flex flex-col items-center gap-1 text-center">
+          <h1 className="text-[13px] font-bold underline">
+            {name} VESSEL SCHEDULE {policyYear}
+          </h1>
+          <p className="text-[10px] text-muted-foreground">
+            {slip.slipNo ? `${slip.slipNo} · ` : ""}
+            {periodLabel}: {periodText.split("\n")[0]}
+          </p>
+        </div>
       ) : (
         <div>
-          <h1 className="text-[15px] font-bold">{mhl ? `${insured} VESSEL SCHEDULE ${policyYear}` : insured}</h1>
+          <h1 className="text-[15px] font-bold">{name}</h1>
           <p className="text-[11px] text-muted-foreground">
             {slip.slipNo ? `${slip.slipNo} · ` : ""}
             {periodLabel}: {periodText.split("\n")[0]}

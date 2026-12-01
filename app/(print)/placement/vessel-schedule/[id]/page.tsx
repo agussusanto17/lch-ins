@@ -15,7 +15,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
   if (!slip || !usesHullSchedule(slip)) notFound()
   return (
     <DocumentShell slip wide letterhead={false} backHref={`/placement/edit/${slip.id}`}>
-      <VesselScheduleDocument slip={slip} schedule={slip.hullSchedule} />
+      <VesselScheduleDocument slip={slip} schedule={slip.hullSchedule} clientName={slip.clientName} />
     </DocumentShell>
   )
 }
