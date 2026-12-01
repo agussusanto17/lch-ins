@@ -2,7 +2,7 @@
 
 - **Tanggal:** 2026-12-01
 - **Branch:** `feat/hull-mhl-signed-slip`
-- **PR:** (diisi setelah PR dibuat)
+- **PR:** #340
 - **Dikerjakan oleh:** Agus Susanto dengan Claude Code
 
 ## Latar belakang
