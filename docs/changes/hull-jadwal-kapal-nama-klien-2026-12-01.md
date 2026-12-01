@@ -2,7 +2,7 @@
 
 - **Tanggal:** 2026-12-01
 - **Branch:** `fix/hull-mhl-jadwal-nama-klien`
-- **PR:** (diisi setelah PR dibuat)
+- **PR:** #341
 - **Dikerjakan oleh:** Agus Susanto dengan Claude Code
 
 ## Latar belakang
