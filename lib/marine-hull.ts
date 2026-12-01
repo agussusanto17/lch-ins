@@ -733,6 +733,40 @@ export function hullClauseOrder(
   return hullClauseBlocks(ids, groups, schedule).flatMap((b) => b.ids)
 }
 
+export interface HullConditionGroup<T extends { title: string }> {
+  heading: string | null
+  clauses: readonly T[]
+}
+
+const ITC_CLAUSE_TITLE = /\binstitute\s+time\s+clauses\b/i
+
+/**
+ * Menempatkan blok deductible tepat di bawah klausula Institute Time Clauses pada Section (A)
+ * (kelompok pertama tanpa judul di format CI). Jika tidak ada kelompok tanpa judul atau tidak
+ * ada klausula Institute Time Clauses di dalamnya, deductible tetap dicetak di atas.
+ */
+export function splitHullConditionsGroups<T extends { title: string }>(
+  groups: readonly HullConditionGroup<T>[]
+): {
+  beforeDeductible: readonly T[]
+  afterDeductible: readonly T[]
+  remainingGroups: readonly HullConditionGroup<T>[]
+} {
+  const first = groups[0]
+  if (!first || first.heading) {
+    return { beforeDeductible: [], afterDeductible: [], remainingGroups: groups }
+  }
+  const itcIndex = first.clauses.findIndex((c) => ITC_CLAUSE_TITLE.test(c.title))
+  if (itcIndex === -1) {
+    return { beforeDeductible: [], afterDeductible: [], remainingGroups: groups }
+  }
+  return {
+    beforeDeductible: first.clauses.slice(0, itcIndex + 1),
+    afterDeductible: first.clauses.slice(itcIndex + 1),
+    remainingGroups: groups.slice(1),
+  }
+}
+
 /** Nama cover baris rate per section. Sama di kedua format supaya baris lama tetap dikenali. */
 export const HULL_LINE_LABELS: Record<HullSection, string> = {
   hm: "Hull & Machinery",
