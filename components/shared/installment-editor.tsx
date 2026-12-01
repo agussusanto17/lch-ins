@@ -36,6 +36,7 @@ export function InstallmentEditor({
   hint,
   note,
   charges = 0,
+  extras,
   baseLabel = "premi setelah diskon",
   chargesLabel = "admin cost dan stamp duty",
 }: {
@@ -53,13 +54,21 @@ export function InstallmentEditor({
   note?: string
   /** Admin cost dan stamp duty, otomatis masuk cicilan pertama (Agus, 22 November 2026). */
   charges?: number
+  /**
+   * Tambahan per cicilan di luar persen, misalnya premi IV & War tiap periode polis Marine Hull
+   * 12 + 12 bulan di cicilan awal periodenya. Dijelaskan lewat `note`.
+   */
+  extras?: readonly number[]
   /** Nama dasar persen di keterangan, misalnya "premi H&M setelah diskon" (Marine Hull). */
   baseLabel?: string
   /** Isi tambahan cicilan pertama di keterangan, misalnya premi IV & War (Marine Hull). */
   chargesLabel?: string
 }) {
   const rows = value ?? []
-  const amounts = installmentAmounts(rows, base, charges)
+  const amounts = installmentAmounts(rows, base, charges).map(
+    (amount, i) => Math.round((amount + (extras?.[i] ?? 0)) * 100) / 100
+  )
+  const extraTotal = (extras ?? []).slice(0, rows.length).reduce((sum, v) => sum + v, 0)
   const totalPct = rows.reduce((sum, r) => sum + r.pct, 0)
   const error = installmentsError(rows)
 
@@ -134,7 +143,7 @@ export function InstallmentEditor({
                   Total
                 </td>
                 <td className="px-3 py-2 tabular">{num(totalPct, 0, 4)}%</td>
-                <td className="px-3 py-2 text-right tabular">{num(base + charges, 2)}</td>
+                <td className="px-3 py-2 text-right tabular">{num(base + charges + extraTotal, 2)}</td>
               </tr>
             </tfoot>
           </table>

@@ -18,6 +18,8 @@ import {
   activeHullSections,
   hullCellValue,
   hullColumnTitle,
+  hullPeriodPremiums,
+  hullPolicyPeriods,
   hullPolicyYear,
   hullScheduleColumns,
   hullSectionTotals,
@@ -26,6 +28,7 @@ import {
   vesselNoteText,
   vesselSummaryText,
   type HullColumn,
+  type HullPolicyPeriod,
   type HullSchedule,
   type Vessel,
   usesHullCiLayout,
@@ -99,7 +102,11 @@ export function HullPremiumAttached({
   /** Quotation Slip Internal LCH: total setelah additional discount (MoM poin 7). */
   internal?: boolean
 }) {
-  const { value, premium } = hullSectionTotals(schedule.vessels)
+  const { value } = hullSectionTotals(schedule.vessels)
+  // 12 + 12 bulan: premi section = jumlah semua periode polis, sama dengan Total Premium.
+  const periods = hullPeriodPremiums(slip, schedule)
+  const premium = (section: keyof typeof value) =>
+    Math.round(periods.reduce((s, p) => s + p.premium[section], 0) * 100) / 100
   const currency = slip.currency || "IDR"
   return (
     <>
@@ -120,7 +127,7 @@ export function HullPremiumAttached({
                 Section {s.code} {s.title}
               </td>
               <td className="tabular py-2 text-right whitespace-nowrap">{moneyCents(value[s.key], currency)}</td>
-              <td className="tabular py-2 text-right whitespace-nowrap">{moneyCents(premium[s.key], currency)}</td>
+              <td className="tabular py-2 text-right whitespace-nowrap">{moneyCents(premium(s.key), currency)}</td>
             </tr>
           ))}
           <tr className="border-b bg-muted/60 font-bold">
@@ -130,6 +137,13 @@ export function HullPremiumAttached({
           </tr>
         </tbody>
       </table>
+      {periods.length > 1 ? (
+        <p className="text-[11px] text-muted-foreground">
+          Premium for {periods.length} policy periods (
+          {periods.map((p) => (p.period ? periodLengthText(p.period) : "")).join(" + ")}); schedule
+          premium per 12 months.
+        </p>
+      ) : null}
       <PayableTable slip={slip} internal={internal} />
     </>
   )
@@ -189,6 +203,8 @@ export function VesselScheduleDocument({ slip, schedule }: { slip: PlacingSlip; 
   const insured = slip.insuredName.trim().toUpperCase() || "—"
   const [periodLabel, periodText] = slipPeriodRow(slip)
   const currency = slip.currency || "IDR"
+  // 12 + 12 bulan: premi di jadwal premi setahun, berlaku untuk tiap periode polis.
+  const periods = hullPolicyPeriods(slip)
   const unit = (column: HullColumn) =>
     column.kind === "money" || column.kind === "premium" ? ` (${currency})` : ""
   const th = "border px-1 py-1 text-center align-middle font-semibold"
@@ -226,6 +242,11 @@ export function VesselScheduleDocument({ slip, schedule }: { slip: PlacingSlip; 
           </p>
         </div>
       )}
+      {periods.length > 1 ? (
+        <p className={cn("text-[10px] font-bold", fleet && "text-center")}>
+          PREMIUM PER 12 MONTHS POLICY PERIOD ({periods.length} POLICY PERIODS)
+        </p>
+      ) : null}
       {/* Fleet Schedule 8px: 10 kapal dengan mortgagees panjang muat satu halaman seperti contoh. */}
       <table
         className={cn(
@@ -330,6 +351,35 @@ export function OrdinalDate({ value }: { value: string | null | undefined }) {
       {match[1]}
     </>
   )
+}
+
+const ROMAN = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"]
+
+/** Romawi periode polis: I, II, …. */
+export function periodRoman(no: number) {
+  return ROMAN[no - 1] ?? String(no)
+}
+
+/** Lama periode polis seperti QS Patria 2026: "12 MONTHS", atau hari bila tidak bulat bulan. */
+export function periodLengthText(period: HullPolicyPeriod) {
+  return period.months != null ? `${period.months} MONTHS` : `${period.days} DAYS`
+}
+
+/** "1ST 12 MONTHS POLICY PERIOD" (12 + 12 bulan), akhiran urutan ditulis kecil di atas. */
+function PolicyPeriodName({ period }: { period: HullPolicyPeriod }) {
+  return (
+    <>
+      {period.no}
+      <sup className="text-[0.6em]">{ordinalSuffix(period.no)}</sup> {periodLengthText(period)} POLICY
+      PERIOD
+    </>
+  )
+}
+
+/** Keterangan periode setelah tanggal; diawali koma atau titik ditempel tanpa spasi. */
+function periodNoteText(note: string | undefined) {
+  if (!note) return null
+  return /^[,.;]/.test(note) ? note : ` ${note}`
 }
 
 /** Baris "LABEL : isi" CI Marine Hull; satu baris bisa panjang dan terpotong halaman. */
@@ -502,6 +552,29 @@ function hullPeriodRow(slip: PlacingSlip): CiRow {
   if (slip.periodText?.trim() || slip.periodTba || slip.periodEndText?.trim() || !slip.inceptionDate)
     return { label, value: <p className="whitespace-pre-line">{slipPeriodRow(slip)[1]}</p> }
   const note = slip.periodNote?.trim()
+  // Lebih dari 12 bulan: per periode polis seperti QS Patria 2026, I) … (1ST 12 MONTHS POLICY
+  // PERIOD), II) … (2ND 12 MONTHS POLICY PERIOD).
+  const periods = hullPolicyPeriods(slip)
+  if (periods.length)
+    return {
+      label,
+      value: (
+        <div className="grid grid-cols-[auto_auto_minmax(0,1fr)] gap-x-3 gap-y-1">
+          {periods.map((p) => (
+            <Fragment key={p.no}>
+              <span>{periodRoman(p.no)})</span>
+              <span>:</span>
+              <p>
+                <OrdinalDate value={p.start} />
+                {" TO "}
+                <OrdinalDate value={p.end} />
+                {periodNoteText(note)} (<PolicyPeriodName period={p} />)
+              </p>
+            </Fragment>
+          ))}
+        </div>
+      ),
+    }
   return {
     label,
     value: (
@@ -513,7 +586,7 @@ function hullPeriodRow(slip: PlacingSlip): CiRow {
             <OrdinalDate value={slip.expiryDate} />
           </>
         )}
-        {note ? ` ${note}` : null}
+        {periodNoteText(note)}
       </p>
     ),
   }
@@ -531,17 +604,31 @@ function hullSecurityLines(slip: PlacingSlip) {
 
 /** Premi per section dan total bayar, untuk Quotation Slip dan Cover Note ke tertanggung. */
 function HullPremiumLines({ slip, schedule, internal }: { slip: PlacingSlip; schedule: HullSchedule; internal: boolean }) {
-  const { premium } = hullSectionTotals(schedule.vessels)
+  // 12 + 12 bulan: premi per section tiap periode polis, lalu total semua periode.
+  const periods = hullPeriodPremiums(slip, schedule)
   const currency = slip.currency || "IDR"
   return (
     <div className="max-w-[460px]">
       <table className="w-full">
         <tbody>
-          {activeHullSections(schedule).map((s) => (
-            <tr key={s.key}>
-              <td className="py-0.5 pr-3">SECTION {s.code}</td>
-              <td className="tabular py-0.5 text-right whitespace-nowrap">{moneyCents(premium[s.key], currency)}</td>
-            </tr>
+          {periods.map(({ period, premium }) => (
+            <Fragment key={period?.no ?? 0}>
+              {period ? (
+                <tr>
+                  <td colSpan={2} className={cn("pb-0.5 font-bold", period.no > 1 && "pt-1.5")}>
+                    {periodRoman(period.no)}) <PolicyPeriodName period={period} />
+                  </td>
+                </tr>
+              ) : null}
+              {activeHullSections(schedule).map((s) => (
+                <tr key={s.key}>
+                  <td className={cn("py-0.5 pr-3", period && "pl-4")}>SECTION {s.code}</td>
+                  <td className="tabular py-0.5 text-right whitespace-nowrap">
+                    {moneyCents(premium[s.key], currency)}
+                  </td>
+                </tr>
+              ))}
+            </Fragment>
           ))}
           <tr className="font-bold">
             <td className="py-0.5 pr-3">TOTAL PREMIUM</td>

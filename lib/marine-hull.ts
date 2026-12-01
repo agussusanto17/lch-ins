@@ -10,6 +10,8 @@
  * Patria dan Fleet Schedule dicetak seperti CI Marine Hull LCH Indonesia; MHL seperti signed slip.
  */
 import type { LineItem, PlacingSlip, RateLine } from "./data/types"
+import { addDays, addMonths, daysBetween } from "./date"
+import { MAX_POLICY_YEARS } from "./multi-year"
 
 /** Sama dengan roundCents di calc.ts; calc.ts mengimpor modul ini, jadi tidak diimpor balik. */
 function roundCents(value: number) {
@@ -832,6 +834,107 @@ export function hullSumInsured(vessels: readonly Vessel[]) {
   )
 }
 
+/**
+ * Satu periode polis 12 bulan slip jadwal kapal, misalnya 12 + 12 MONTHS QS Patria 2026: 22 Des
+ * 2026 s/d 21 Des 2028 dicetak I) 22 Des 2026 – 21 Des 2027 dan II) 22 Des 2027 – 21 Des 2028
+ * (Agus, 1 Desember 2026).
+ */
+export interface HullPolicyPeriod {
+  /** Periode ke-, mulai 1. */
+  no: number
+  /** Tanggal mulai dan akhir yang dicetak; keduanya ikut dijamin seperti tanggal slip. */
+  start: string
+  end: string
+  /** Lama periode dalam bulan penuh; null bila tidak bulat bulan (dicetak dalam hari). */
+  months: number | null
+  days: number
+  /** Porsi premi setahun: 1 untuk 12 bulan penuh, periode terakhir yang lebih pendek hari / 365. */
+  factor: number
+}
+
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
+
+function wholeMonths(from: string, to: string) {
+  const months =
+    (Number(to.slice(0, 4)) - Number(from.slice(0, 4))) * 12 +
+    (Number(to.slice(5, 7)) - Number(from.slice(5, 7)))
+  return addMonths(from, months) === to ? months : null
+}
+
+/**
+ * Periode polis per 12 bulan dari periode slip yang lebih dari 12 bulan; periode 12 bulan atau
+ * kurang, TBA, atau tanggal yang belum lengkap menghasilkan daftar kosong. Tanggal akhir slip ikut
+ * dijamin (22 Des s/d 21 Des, both days inclusive), jadi periode berikutnya mulai di tanggal ulang;
+ * tanggal akhir yang sama dengan tanggal mulai (22 Des s/d 22 Des) membuat tiap periode berakhir di
+ * tanggal ulang.
+ */
+export function hullPolicyPeriods(
+  slip: Pick<PlacingSlip, "inceptionDate" | "expiryDate" | "periodTba">
+): HullPolicyPeriod[] {
+  const start = slip.inceptionDate
+  const expiry = slip.expiryDate
+  if (slip.periodTba || !start || !expiry || !ISO_DATE.test(start) || !ISO_DATE.test(expiry)) return []
+  const sameDay = start.slice(8) === expiry.slice(8)
+  const endExclusive = sameDay ? expiry : addDays(expiry, 1)
+  if (endExclusive <= addMonths(start, 12)) return []
+  const periods: HullPolicyPeriod[] = []
+  for (let no = 1; no <= MAX_POLICY_YEARS; no++) {
+    const from = addMonths(start, 12 * (no - 1))
+    if (from >= endExclusive) break
+    const anniversary = addMonths(start, 12 * no)
+    const to = anniversary < endExclusive ? anniversary : endExclusive
+    const days = daysBetween(from, to)
+    periods.push({
+      no,
+      start: from,
+      end: sameDay ? to : addDays(to, -1),
+      months: wholeMonths(from, to),
+      days,
+      factor: to === anniversary ? 1 : days / 365,
+    })
+  }
+  return periods
+}
+
+/** Premi per section satu periode polis, atau setahun bila periode slip 12 bulan atau kurang. */
+export interface HullPeriodPremium {
+  period: HullPolicyPeriod | null
+  premium: Record<HullSection, number>
+  total: number
+}
+
+/**
+ * Premi jadwal kapal per periode polis: premi setahun tiap section dikali porsi periode, dibulatkan
+ * ke sen per periode. "12 + 12 months on agreed rate": rate jadwal berlaku untuk tiap periode.
+ */
+export function hullPeriodPremiums(
+  slip: Pick<PlacingSlip, "inceptionDate" | "expiryDate" | "periodTba">,
+  schedule: HullSchedule
+): HullPeriodPremium[] {
+  const { premium } = hullSectionTotals(schedule.vessels)
+  const periods = hullPolicyPeriods(slip)
+  const of = (period: HullPolicyPeriod | null): HullPeriodPremium => {
+    const factor = period?.factor ?? 1
+    const value = {
+      hm: roundCents(premium.hm * factor),
+      iv: roundCents(premium.iv * factor),
+      war: roundCents(premium.war * factor),
+    }
+    return { period, premium: value, total: roundCents(value.hm + value.iv + value.war) }
+  }
+  return periods.length ? periods.map(of) : [of(null)]
+}
+
+/** Premi slip per section: jumlah semua periode polis. */
+export function hullSlipPremium(
+  slip: Pick<PlacingSlip, "inceptionDate" | "expiryDate" | "periodTba">,
+  schedule: HullSchedule
+): Record<HullSection, number> {
+  const sum = (section: HullSection) =>
+    roundCents(hullPeriodPremiums(slip, schedule).reduce((s, p) => s + p.premium[section], 0))
+  return { hm: sum("hm"), iv: sum("iv"), war: sum("war") }
+}
+
 /** Teks interest slip bila jadwal belum punya kapal bernama. */
 export const HULL_INTEREST_FALLBACK = "VESSELS AS PER SCHEDULE ATTACHED"
 
@@ -842,10 +945,11 @@ export const HULL_INTEREST_FALLBACK = "VESSELS AS PER SCHEDULE ATTACHED"
  * cover yang sama dipertahankan.
  */
 export function hullSlipRows(
-  slip: Pick<PlacingSlip, "interestItems" | "rateLines">,
+  slip: Pick<PlacingSlip, "interestItems" | "rateLines" | "inceptionDate" | "expiryDate" | "periodTba">,
   schedule: HullSchedule
 ): Pick<PlacingSlip, "interestItems" | "rateLines" | "tplLines" | "paLines"> {
-  const { premium } = hullSectionTotals(schedule.vessels)
+  // Periode lebih dari 12 bulan: premi semua periode polis (12 + 12 months), seperti MV multi tahun.
+  const premium = hullSlipPremium(slip, schedule)
   const itemId = slip.interestItems.length === 1 ? slip.interestItems[0].id : "hull-fleet"
   const item: LineItem = {
     id: itemId,
