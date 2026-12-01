@@ -353,14 +353,16 @@ test("klausula jadwal kapal per section: urutan dan judul seperti CI Patria", as
   // Klausula tanpa kelompok (slip lama) = Section (A), dicetak tanpa judul seperti CI.
   const blocks = hullClauseBlocks(["war1", "gen1", "hm1", "iv1", "hm2"], groups, schedule)
   assert.deepEqual(blocks, [
-    { heading: null, ids: ["hm1", "hm2"] },
+    { heading: null, group: "hm", ids: ["hm1", "hm2"] },
     {
       heading: "SECTION (B) – INCREASED VALUE AND/OR DISBURSEMENTS INCLUDING EXCESS LIABILITIES",
+      group: "iv",
       ids: ["iv1"],
     },
-    { heading: "SECTION (C) – WAR", ids: ["war1"] },
+    { heading: "SECTION (C) – WAR", group: "war", ids: ["war1"] },
     {
       heading: "GENERAL CONDITIONS WHICH ARE APPLICABLE TO ALL SECTIONS (A), (B) & (C)",
+      group: "general",
       ids: ["gen1"],
     },
   ])
@@ -378,6 +380,7 @@ test("klausula jadwal kapal per section: urutan dan judul seperti CI Patria", as
       ["hull:iv", "Section (B) IV"],
       ["hull:war", "Section (C) War"],
       ["hull:general", "General Conditions"],
+      ["hull:attached", "Lampiran setelah TTD"],
     ]
   )
   // Form: klausula tanpa kelompok tampil sebagai Section (A).
@@ -392,8 +395,12 @@ test("klausula jadwal kapal per section: urutan dan judul seperti CI Patria", as
     vessels: patria().map((v) => ({ ...v, ivValue: null, ivRate: null })),
   }
   assert.deepEqual(hullClauseBlocks(["x", "g"], { x: "Extensions", g: "hull:general" }, noIv), [
-    { heading: "GENERAL CONDITIONS WHICH ARE APPLICABLE TO ALL SECTIONS (A) & (C)", ids: ["g"] },
-    { heading: "Extensions", ids: ["x"] },
+    {
+      heading: "GENERAL CONDITIONS WHICH ARE APPLICABLE TO ALL SECTIONS (A) & (C)",
+      group: "general",
+      ids: ["g"],
+    },
+    { heading: "Extensions", group: null, ids: ["x"] },
   ])
 })
 
@@ -402,11 +409,11 @@ test("klausula jadwal kapal format MHL: General dulu, lalu SECTION 1, 2, 3", asy
   const schedule = { format: "mhl" as const, vessels: patria() }
   const groups = { a: "hull:iv", b: "hull:hm", c: "hull:general", d: "hull:war" }
   assert.deepEqual(hullClauseBlocks(["a", "b", "c", "d", "e"], groups, schedule), [
-    { heading: null, ids: ["e"] },
-    { heading: "GENERAL CONDITIONS", ids: ["c"] },
-    { heading: "SECTION 1", ids: ["b"] },
-    { heading: "SECTION 2", ids: ["d"] },
-    { heading: "SECTION 3", ids: ["a"] },
+    { heading: null, group: "", ids: ["e"] },
+    { heading: "GENERAL CONDITIONS", group: "general", ids: ["c"] },
+    { heading: "SECTION 1", group: "hm", ids: ["b"] },
+    { heading: "SECTION 2", group: "war", ids: ["d"] },
+    { heading: "SECTION 3", group: "iv", ids: ["a"] },
   ])
   // MHL: klausula tanpa kelompok tetap "tanpa section".
   assert.deepEqual(hullClauseGroupsForForm(["e"], {}, schedule), {})
@@ -589,4 +596,66 @@ test("klausula yang sama di Section (A) dan (B) Patria: dicetak di keduanya, uru
     [VT, "PARTS REMOVED CLAUSE"]
   )
   assert.equal(split.remainingGroups[0]?.clauses[1]?.title, VT)
+})
+
+test("klausula lampiran Patria: tidak di CONDITIONS, dicetak setelah tanda tangan", async () => {
+  const { hullClauseBlocks, hullClauseOptions, splitHullConditionsGroups } = await import(
+    "../lib/marine-hull"
+  )
+  const { clauseGroups } = await import("../components/documents/doc-blocks")
+  const { emptySlip, switchCob } = await import("../components/underwriting/slip-model")
+  const schedule = { format: "patria" as const, vessels: patria() }
+  // QS Patria 2026 (Harry, 1 Desember 2026): Break and Review dan Continuity Bonus AS ATTACHED.
+  const ids = ["br", "itc", "ref", "cb"]
+  const groups = { br: "hull:attached", itc: "hull:hm", ref: "hull:general", cb: "hull:attached" }
+  assert.deepEqual(
+    hullClauseBlocks(ids, groups, schedule).map((b) => [b.group, b.ids]),
+    [
+      ["hm", ["itc"]],
+      ["general", ["ref"]],
+      ["attached", ["br", "cb"]],
+    ]
+  )
+  // MHL sudah mencetak semua wording setelah tanda tangan: tanpa pilihan lampiran.
+  assert.ok(!hullClauseOptions({ format: "mhl", vessels: patria() }).some((o) => o.value === "hull:attached"))
+
+  const copy = (title: string) => ({ title, wording: `<p>${title} WORDING</p>` })
+  const slip = {
+    ...switchCob(emptySlip(), "Marine Hull"),
+    hullSchedule: schedule,
+    clauseIds: ids,
+    clauseGroups: groups,
+    clauseCopies: {
+      br: copy("BREAK AND REVIEW CLAUSE (12 + 12 MONTHS POLICY PERIOD)"),
+      itc: copy("INSTITUTE TIME CLAUSES - HULLS (1.10.83)"),
+      ref: copy("12 + 12 MONTHS BREAK AND REVIEW CLAUSE AND CONTINUITY BONUS CLAUSE AS ATTACHED."),
+      cb: copy("CONTINUITY BONUS CLAUSE APPLICABLE TO ALL INTERESTS"),
+    },
+  }
+  const printed = clauseGroups(slip)
+  assert.deepEqual(
+    printed.map((g) => [g.heading, g.attached ?? false, g.clauses.map((c) => c.title)]),
+    [
+      [null, false, ["INSTITUTE TIME CLAUSES - HULLS (1.10.83)"]],
+      [
+        "GENERAL CONDITIONS WHICH ARE APPLICABLE TO ALL SECTIONS (A), (B) & (C)",
+        false,
+        ["12 + 12 MONTHS BREAK AND REVIEW CLAUSE AND CONTINUITY BONUS CLAUSE AS ATTACHED."],
+      ],
+      [
+        "ATTACHED CLAUSES",
+        true,
+        [
+          "BREAK AND REVIEW CLAUSE (12 + 12 MONTHS POLICY PERIOD)",
+          "CONTINUITY BONUS CLAUSE APPLICABLE TO ALL INTERESTS",
+        ],
+      ],
+    ]
+  )
+  // CONDITIONS tanpa kelompok lampiran: deductible tetap di bawah ITC Section (A).
+  const split = splitHullConditionsGroups(printed.filter((g) => !g.attached))
+  assert.deepEqual(split.beforeDeductible.map((c) => c.title), ["INSTITUTE TIME CLAUSES - HULLS (1.10.83)"])
+  assert.deepEqual(split.remainingGroups.map((g) => g.heading), [
+    "GENERAL CONDITIONS WHICH ARE APPLICABLE TO ALL SECTIONS (A), (B) & (C)",
+  ])
 })
