@@ -481,3 +481,49 @@ test("Fleet Schedule: kolom section yang dipakai saja, dicetak seperti CI, forma
   assert.equal(cleanHullSchedule({ format: "fleet", vessels: hmOnly })?.format, "fleet")
   assert.equal(cleanHullSchedule({ format: "lain", vessels: hmOnly })?.format, "patria")
 })
+
+test("CONDITIONS CI: deductible ditempatkan di bawah Institute Time Clauses Section (A)", async () => {
+  const { splitHullConditionsGroups } = await import("../lib/marine-hull")
+  const itcHm = {
+    id: "itc-hm",
+    title: "INSTITUTE TIME CLAUSES - HULLS (1.10.83) WITH COLLISION LIABILITY UNDER CLAUSE 8 AND CLAUSE 1.2 DELETED",
+  }
+  const violentTheft = { id: "vt", title: "VIOLENT THEFT, PIRACY AND BARRATRY EXCLUSION CLAUSE JH2005/046" }
+  const partsRemoved = { id: "pr", title: "PARTS REMOVED CLAUSE" }
+  const itcIv = {
+    id: "itc-iv",
+    title: "INSTITUTE TIME CLAUSES – HULLS – DISBURSEMENTS AND INCREASED VALUE (TOTAL LOSS ONLY, INCLUDING EXCESS LIABILITIES) (1.10.83)",
+  }
+
+  const normal = splitHullConditionsGroups([
+    { heading: null, clauses: [itcHm, violentTheft, partsRemoved] },
+    { heading: "SECTION (B) – INCREASED VALUE AND/OR DISBURSEMENTS INCLUDING EXCESS LIABILITIES", clauses: [itcIv] },
+  ])
+  assert.deepEqual(
+    normal.beforeDeductible.map((c) => c.id),
+    ["itc-hm"]
+  )
+  assert.deepEqual(
+    normal.afterDeductible.map((c) => c.id),
+    ["vt", "pr"]
+  )
+  assert.deepEqual(
+    normal.remainingGroups.map((g) => g.heading),
+    ["SECTION (B) – INCREASED VALUE AND/OR DISBURSEMENTS INCLUDING EXCESS LIABILITIES"]
+  )
+
+  // Jika hanya SECTION (B) (atau Section A tidak punya ITC), deductible tetap di atas tanpa membelah SECTION (B).
+  const onlySectionB = splitHullConditionsGroups([
+    { heading: "SECTION (B) – INCREASED VALUE AND/OR DISBURSEMENTS INCLUDING EXCESS LIABILITIES", clauses: [itcIv] },
+  ])
+  assert.deepEqual(onlySectionB.beforeDeductible, [])
+  assert.deepEqual(onlySectionB.afterDeductible, [])
+  assert.equal(onlySectionB.remainingGroups.length, 1)
+
+  const withoutItc = splitHullConditionsGroups([
+    { heading: null, clauses: [violentTheft, partsRemoved] },
+  ])
+  assert.deepEqual(withoutItc.beforeDeductible, [])
+  assert.deepEqual(withoutItc.afterDeductible, [])
+  assert.equal(withoutItc.remainingGroups.length, 1)
+})

@@ -22,6 +22,7 @@ import {
   hullScheduleColumns,
   hullSectionTotals,
   isVesselDetailLabel,
+  splitHullConditionsGroups,
   vesselNoteText,
   vesselSummaryText,
   type HullColumn,
@@ -404,16 +405,21 @@ function CiClause({ clause }: { clause: ResolvedClause }) {
 }
 
 /**
- * CONDITIONS CI: deductible, klausula per section (Section (A) tanpa judul, lalu SECTION (B),
- * SECTION (C), GENERAL CONDITIONS), dan special conditions di akhir.
+ * CONDITIONS CI: klausula Section (A) sampai Institute Time Clauses, lalu deductible (Clause 12),
+ * sisa klausula Section (A), SECTION (B)/(C)/GENERAL CONDITIONS, dan special conditions di akhir.
  */
 function HullConditions({ slip }: { slip: PlacingSlip }) {
   const intro = slip.deductibleIntro?.trim()
   const deductibles = deductibleGroups(slip)
-  const groups = clauseGroups(slip)
+  const { beforeDeductible, afterDeductible, remainingGroups } = splitHullConditionsGroups(
+    clauseGroups(slip)
+  )
   const special = slip.specialConditions?.trim()
   return (
     <div className="flex flex-col gap-3">
+      {beforeDeductible.map((c) => (
+        <CiClause key={c.id} clause={c} />
+      ))}
       {intro ? <p className="whitespace-pre-line">{intro}</p> : null}
       {deductibles.map((g, i) => {
         const heading = [g.unit, g.heading].filter(Boolean).join(" – ")
@@ -428,10 +434,18 @@ function HullConditions({ slip }: { slip: PlacingSlip }) {
           </div>
         )
       })}
-      {groups.map((g, gi) => (
+      {afterDeductible.map((c) => (
+        <CiClause key={c.id} clause={c} />
+      ))}
+      {remainingGroups.map((g, gi) => (
         <Fragment key={gi}>
           {g.heading ? (
-            <p className={cn("break-after-avoid font-bold underline", gi > 0 && "mt-2")}>
+            <p
+              className={cn(
+                "break-after-avoid font-bold underline",
+                (gi > 0 || beforeDeductible.length > 0) && "mt-2"
+              )}
+            >
               {g.heading}
             </p>
           ) : null}
