@@ -2,7 +2,7 @@
 
 - **Tanggal:** 2026-12-01
 - **Branch:** `fix/hapus-catatan-daftar-unit-kendaraan`
-- **PR:** (belum dibuat)
+- **PR:** #335 (https://github.com/agussusanto17/lch-ins/pull/335)
 - **Dikerjakan oleh:** Zero dengan Antigravity
 
 ## Latar belakang
