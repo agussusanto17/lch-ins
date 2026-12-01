@@ -350,6 +350,8 @@ export interface SlipParticipant {
   workLocation?: string
   sumInsured: number
   beneficiary?: string
+  /** Hubungan peserta Health dengan karyawan, misalnya Karyawan, Istri, Anak. */
+  relationship?: string
 }
 
 /** Satu baris Detail tambahan slip, dicetak "label : value" di tabel detail. */

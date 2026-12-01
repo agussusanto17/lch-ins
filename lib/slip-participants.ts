@@ -33,20 +33,46 @@ export function requiresSumInsured(slip: { cob: ClassOfBusiness; typeOfCover?: s
  * Daftar orang di slip: peserta PA grup dengan sum insured per orang, atau tertanggung Travel
  * Insurance (keluarga atau rombongan) tanpa sum insured. Null bila slip tidak memakai daftar.
  */
-export type ParticipantMode = "pa" | "travel"
+export type ParticipantMode = "pa" | "travel" | "health"
 
 export function participantMode(slip: {
   cob: ClassOfBusiness
   typeOfCover?: string | null
 }): ParticipantMode | null {
   if (usesParticipants(slip.cob)) return "pa"
+  // Health: nama peserta dan plannya sebagai lampiran slip (1 Desember 2026).
+  if (slip.cob === "Health") return "health"
   return isTravelSlip(slip) ? "travel" : null
 }
 
 /** Kolom daftar tertanggung Travel: tanpa jabatan, lokasi kerja, sum insured, dan ahli waris. */
 export const TRAVEL_PARTICIPANT_KEYS = ["name", "idNumber", "birthDate", "gender"] as const
 
-type TextKey = "name" | "idNumber" | "gender" | "position" | "level" | "workLocation" | "beneficiary"
+/** Kolom daftar peserta Health: hubungan dengan karyawan dan plan (disimpan di kolom level). */
+export const HEALTH_PARTICIPANT_KEYS = ["name", "idNumber", "birthDate", "gender", "relationship", "level"] as const
+
+/** Kolom template dan lampiran PA grup, seperti sebelum ada Travel dan Health. */
+export const PA_PARTICIPANT_KEYS = [
+  "name",
+  "idNumber",
+  "birthDate",
+  "gender",
+  "position",
+  "level",
+  "workLocation",
+  "sumInsured",
+  "beneficiary",
+] as const
+
+type TextKey =
+  | "name"
+  | "idNumber"
+  | "gender"
+  | "position"
+  | "level"
+  | "workLocation"
+  | "beneficiary"
+  | "relationship"
 
 /** Kolom template Excel dan lampiran, urut seperti lampiran contoh LCH. */
 export const PARTICIPANT_COLUMNS: {
@@ -82,6 +108,11 @@ export const PARTICIPANT_COLUMNS: {
   { key: "workLocation", header: "Lokasi Kerja", aliases: ["lokasi", "cabang", "location"] },
   { key: "sumInsured", header: "Sum Insured", aliases: ["uang pertanggungan", "up", "sum insured (idr)", "sum insured (per participant)", "tsi"], required: true },
   { key: "beneficiary", header: "Ahli Waris", aliases: ["beneficiary"] },
+  {
+    key: "relationship",
+    header: "Hubungan",
+    aliases: ["status", "status peserta", "relationship", "hubungan keluarga", "relasi"],
+  },
 ]
 
 const norm = (s: string) => s.toLowerCase().replace(/\s+/g, " ").replace(/[*:]/g, "").trim()
@@ -198,16 +229,20 @@ export function participantsFromRows(
   newId: (index: number) => string,
   mode: ParticipantMode = "pa"
 ) {
-  const travel = mode === "travel"
+  // Travel dan Health tanpa sum insured per orang; Health wajib plan (kolom Plan / Level).
+  const travel = mode !== "pa"
+  const health = mode === "health"
   const errors: string[] = []
   const headerIndex = rows.findIndex((row) => {
     const names = row.map((c) => norm(cellText(c)))
     return names.some((n) => matches(n, "name")) && (travel || names.some((n) => matches(n, "sumInsured")))
   })
   if (headerIndex < 0) {
-    const message = travel
-      ? "Kolom Nama tidak ditemukan. Pakai template tertanggung."
-      : "Kolom Nama dan Sum Insured tidak ditemukan. Pakai template peserta."
+    const message = health
+      ? "Kolom Nama tidak ditemukan. Pakai template peserta Health."
+      : travel
+        ? "Kolom Nama tidak ditemukan. Pakai template tertanggung."
+        : "Kolom Nama dan Sum Insured tidak ditemukan. Pakai template peserta."
     return { participants: [] as SlipParticipant[], errors: [message], fileErrors: [message], read: 0, failed: 0 }
   }
   const header = rows[headerIndex].map((c) => norm(cellText(c)))
@@ -235,6 +270,7 @@ export function participantsFromRows(
     if (!name) errors.push(`Baris ${excelRow}: Nama kosong.`)
     if (!travel && (amount == null || amount <= 0))
       errors.push(`Baris ${excelRow}: Sum Insured harus angka lebih dari 0.`)
+    if (health && !cellText(get("level"))) errors.push(`Baris ${excelRow}: Plan kosong.`)
     if (rawDate != null && rawDate !== "" && !birthDate)
       errors.push(`Baris ${excelRow}: Tanggal lahir "${cellText(rawDate)}" tidak dikenali.`)
     if (errors.length > before) {
@@ -253,6 +289,7 @@ export function participantsFromRows(
       workLocation: text("workLocation"),
       sumInsured: travel ? 0 : (amount ?? 0),
       beneficiary: text("beneficiary"),
+      relationship: text("relationship"),
     })
   })
   // Kesalahan tingkat file menahan seluruh impor; kesalahan per baris hanya menahan baris itu.
@@ -260,7 +297,7 @@ export function participantsFromRows(
   if (participants.length > PARTICIPANT_LIMITS.rows)
     fileErrors.push(`Peserta maksimal ${PARTICIPANT_LIMITS.rows.toLocaleString("id-ID")} orang.`)
   if (!participants.length && !errors.length)
-    fileErrors.push(travel ? "Tidak ada tertanggung di file." : "Tidak ada peserta di file.")
+    fileErrors.push(mode === "travel" ? "Tidak ada tertanggung di file." : "Tidak ada peserta di file.")
   return {
     participants: fileErrors.length ? [] : participants,
     /** Kesalahan per baris ("Baris N: ...") lalu kesalahan tingkat file. */
@@ -324,12 +361,18 @@ export function participantPidText(p: SlipParticipant) {
 export function participantIssues(slip: {
   cob: ClassOfBusiness
   typeOfCover?: string | null
-  participants?: readonly Pick<SlipParticipant, "name" | "sumInsured">[]
+  participants?: readonly Pick<SlipParticipant, "name" | "sumInsured" | "level">[]
 }): string[] {
   const mode = participantMode(slip)
   if (!mode || !slip.participants?.length) return []
   const missing = slip.participants
-    .map((p, i) => (!p.name.trim() || (mode === "pa" && !(p.sumInsured > 0)) ? i + 1 : 0))
+    .map((p, i) =>
+      !p.name.trim() ||
+      (mode === "pa" && !(p.sumInsured > 0)) ||
+      (mode === "health" && !p.level?.trim())
+        ? i + 1
+        : 0
+    )
     .filter(Boolean)
   if (!missing.length) return []
   const shown = missing.slice(0, 5).join(", ")
@@ -337,8 +380,27 @@ export function participantIssues(slip: {
   return [
     mode === "travel"
       ? `Isi nama tertanggung nomor ${shown}${more}.`
-      : `Isi nama dan sum insured peserta nomor ${shown}${more}.`,
+      : mode === "health"
+        ? `Isi nama dan plan peserta nomor ${shown}${more}.`
+        : `Isi nama dan sum insured peserta nomor ${shown}${more}.`,
   ]
+}
+
+/** Jumlah peserta per plan (kolom level), urut kemunculan; plan kosong ditulis "Tanpa plan". */
+export function participantsPerPlan(list: readonly Pick<SlipParticipant, "level">[]) {
+  const counts: { plan: string; count: number }[] = []
+  for (const p of list) {
+    const plan = p.level?.trim() || "Tanpa plan"
+    const found = counts.find((c) => c.plan.toLowerCase() === plan.toLowerCase())
+    if (found) found.count += 1
+    else counts.push({ plan, count: 1 })
+  }
+  return counts
+}
+
+/** Baris "Participants" slip Health: jumlah peserta merujuk lampiran DAFTAR PESERTA. */
+export function healthParticipantsText(list: readonly SlipParticipant[]) {
+  return `${list.length.toLocaleString("en-US")} participants, as per list attached`
 }
 
 /**

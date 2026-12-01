@@ -175,3 +175,40 @@ test("release dan simpan: baris premi wajib lengkap, tabel kosong disimpan null"
     { rows: [{ id: "a", product: "Rawat Gigi", plan: "P1", category: "Per Peserta", unitPremium: 336_000, loadingPct: null, count: 2 }] }
   )
 })
+
+test("daftar peserta Health: nama dan plan wajib, hubungan dibaca, jumlah per plan", async () => {
+  const { participantIssues, participantMode, participantsFromRows, participantsPerPlan, healthParticipantsText } =
+    await import("../lib/slip-participants")
+  const health = { cob: "Health", typeOfCover: "Health Insurance" }
+  assert.equal(participantMode(health), "health")
+  const rows: unknown[][] = [
+    ["Nama*", "No. Identitas", "Tanggal Lahir", "Jenis Kelamin", "Hubungan", "Plan*"],
+    ["BUDI SANTOSO", "3578010101800001", "01/01/1980", "L", "Karyawan", "PLAN 2"],
+    ["SITI AMINAH", "3578014101820002", "01/01/1982", "P", "Istri", "PLAN 2"],
+    ["ANDI SANTOSO", "", "15/08/2012", "L", "Anak", "PLAN 2"],
+    ["RINA WATI", "", "02/02/1990", "P", "Karyawan", "plan 3"],
+    ["TANPA PLAN", "", "", "", "Karyawan", ""],
+  ]
+  const result = participantsFromRows(rows, (i) => `p${i + 1}`, "health")
+  assert.deepEqual(result.errors, ["Baris 6: Plan kosong."])
+  assert.equal(result.failed, 1)
+  assert.deepEqual(
+    result.participants.map((p) => [p.name, p.gender, p.relationship, p.level, p.sumInsured]),
+    [
+      ["BUDI SANTOSO", "Pria", "Karyawan", "PLAN 2", 0],
+      ["SITI AMINAH", "Wanita", "Istri", "PLAN 2", 0],
+      ["ANDI SANTOSO", "Pria", "Anak", "PLAN 2", 0],
+      ["RINA WATI", "Wanita", "Karyawan", "plan 3", 0],
+    ]
+  )
+  assert.deepEqual(participantsPerPlan(result.participants), [
+    { plan: "PLAN 2", count: 3 },
+    { plan: "plan 3", count: 1 },
+  ])
+  assert.equal(healthParticipantsText(result.participants), "4 participants, as per list attached")
+  assert.deepEqual(
+    participantIssues({ ...health, participants: [{ ...result.participants[0], level: " " }] }),
+    ["Isi nama dan plan peserta nomor 1."]
+  )
+  assert.deepEqual(participantIssues({ ...health, participants: result.participants }), [])
+})

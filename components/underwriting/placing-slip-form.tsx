@@ -2123,6 +2123,45 @@ function SlipEditor({
                 />
               </div>
             </SectionCard>
+          ) : participantMode(slip) === "health" ? (
+            /*
+             * Health (1 Desember 2026): nama peserta dan plannya dicetak sebagai lampiran DAFTAR
+             * PESERTA. Premi tetap dari Perhitungan Premi Peserta.
+             */
+            <SectionCard
+              title="Daftar Peserta"
+              {...sectionProps("participants")}
+              summary={
+                slip.participants?.length
+                  ? `${slip.participants.length.toLocaleString("id-ID")} peserta`
+                  : undefined
+              }
+            >
+              <div className="flex flex-col gap-3">
+                <p className="text-sm text-muted-foreground">
+                  Nama peserta dan plannya (karyawan dan keluarga), dicetak sebagai lampiran DAFTAR
+                  PESERTA beserta jumlah peserta per plan. Premi tetap dihitung di Perhitungan Premi
+                  Peserta.
+                </p>
+                {slip.participants?.length &&
+                slip.healthPremium?.rows.length &&
+                slip.participants.length !== healthParticipantCount(slip.healthPremium) ? (
+                  <p className="rounded-lg bg-warning/10 px-3 py-2 text-xs text-warning">
+                    Daftar peserta berisi {slip.participants.length.toLocaleString("id-ID")} orang,
+                    sedangkan Perhitungan Premi Peserta menghitung{" "}
+                    {healthParticipantCount(slip.healthPremium).toLocaleString("id-ID")} peserta. Cek
+                    lagi salah satunya.
+                  </p>
+                ) : null}
+                <SlipParticipants
+                  mode="health"
+                  participants={slip.participants ?? []}
+                  currency={slip.currency}
+                  locked={locked}
+                  onChange={(list) => set({ participants: list })}
+                />
+              </div>
+            </SectionCard>
           ) : null}
 
           {usesBenefitSchedule(slip) ? (

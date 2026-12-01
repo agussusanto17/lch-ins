@@ -81,8 +81,10 @@ import {
 import {
   participantAge,
   participantDateText,
+  healthParticipantsText,
   participantMode,
   participantPidText,
+  participantsPerPlan,
   participantsTotal,
   requiresSumInsured,
   travelInsuredText,
@@ -201,6 +203,9 @@ export function DetailTable({ slip }: { slip: PlacingSlip }) {
       slip.participants.length === 1 ? "Insured Person" : "Insured Persons",
       travelInsuredText(slip.participants),
     ])
+  // Health: nama peserta dan plannya di lampiran DAFTAR PESERTA (1 Desember 2026).
+  if (participantMode(slip) === "health" && slip.participants?.length)
+    rows.push(["Participants", healthParticipantsText(slip.participants)])
   if (isMultiLocation(slip)) {
     rows.push(...attachedLocationRows(slip))
   } else if (isFloatingSumInsured(slip) && locationGroups(slip).length > 1) {
@@ -925,10 +930,13 @@ export function AttachmentList({ slip }: { slip: PlacingSlip }) {
  */
 export function ParticipantAppendix({ slip }: { slip: PlacingSlip }) {
   const list = slip.participants ?? []
-  // Satu peserta sudah tercetak di baris PID / Insured Name (Travel: Insured Person).
-  if (list.length < 2) return null
-  // Tertanggung Travel tanpa sum insured per orang (Agus, 30 November 2026).
-  const travel = participantMode(slip) === "travel"
+  const mode = participantMode(slip)
+  // Satu peserta sudah tercetak di baris PID / Insured Name (Travel: Insured Person). Health selalu
+  // dicetak sebagai lampiran beserta plannya.
+  if (list.length < (mode === "health" ? 1 : 2)) return null
+  // Tertanggung Travel dan peserta Health tanpa sum insured per orang (Agus, 30 November 2026).
+  const travel = mode === "travel"
+  const health = mode === "health"
   const has = (key: keyof SlipParticipant) => list.some((p) => Boolean(p[key]))
   const ages = list.map((p) => participantAge(p.birthDate, slip.inceptionDate))
   const columns: { header: string; cell: (p: SlipParticipant, i: number) => React.ReactNode; right?: boolean }[] = [
@@ -938,7 +946,10 @@ export function ParticipantAppendix({ slip }: { slip: PlacingSlip }) {
       : []),
     ...(has("workLocation") ? [{ header: "Lokasi Kerja", cell: (p: SlipParticipant) => p.workLocation }] : []),
     ...(has("position") ? [{ header: "Jabatan", cell: (p: SlipParticipant) => p.position }] : []),
-    ...(has("level") ? [{ header: "Level Jabatan", cell: (p: SlipParticipant) => p.level }] : []),
+    ...(has("relationship") ? [{ header: "Hubungan", cell: (p: SlipParticipant) => p.relationship }] : []),
+    ...(has("level")
+      ? [{ header: health ? "Plan" : "Level Jabatan", cell: (p: SlipParticipant) => p.level }]
+      : []),
     ...(has("birthDate")
       ? [{ header: "Tgl Lahir", cell: (p: SlipParticipant) => participantDateText(p.birthDate) }]
       : []),
@@ -947,7 +958,7 @@ export function ParticipantAppendix({ slip }: { slip: PlacingSlip }) {
       ? [{ header: "Usia", cell: (_: SlipParticipant, i: number) => ages[i] ?? "", right: true }]
       : []),
     ...(has("beneficiary") ? [{ header: "Ahli Waris", cell: (p: SlipParticipant) => p.beneficiary }] : []),
-    ...(travel
+    ...(travel || health
       ? []
       : [
           {
@@ -961,6 +972,14 @@ export function ParticipantAppendix({ slip }: { slip: PlacingSlip }) {
   return (
     <section className="print-break">
       <SectionHeading>{travel ? "DAFTAR TERTANGGUNG" : "DAFTAR PESERTA"}</SectionHeading>
+      {health ? (
+        // Ringkasan jumlah peserta per plan, seperti kalkulasi premi proposal health.
+        <p className="mb-2 text-[11px]">
+          {participantsPerPlan(list)
+            .map((c) => `${c.plan}: ${c.count.toLocaleString("id-ID")} peserta`)
+            .join(" · ")}
+        </p>
+      ) : null}
       <table className="w-full text-[11px]">
         <thead>
           <tr className="border-b text-left text-muted-foreground">
@@ -983,10 +1002,10 @@ export function ParticipantAppendix({ slip }: { slip: PlacingSlip }) {
               ))}
             </tr>
           ))}
-          {travel ? (
+          {travel || health ? (
             <tr className="avoid-break bg-muted/60 font-bold">
               <td colSpan={columns.length + 1} className="px-2 py-1.5">
-                Total {list.length.toLocaleString("id-ID")} tertanggung
+                Total {list.length.toLocaleString("id-ID")} {travel ? "tertanggung" : "peserta"}
               </td>
             </tr>
           ) : (

@@ -1451,6 +1451,8 @@ model SlipParticipant {
   workLocation String?   @map("work_location")
   sumInsured   Decimal   @default(0) @map("sum_insured") @db.Decimal(18, 2)
   beneficiary  String?
+  /// Hubungan peserta Health dengan karyawan: Karyawan, Istri, Suami, Anak (1 Desember 2026).
+  relationship String?
   sortOrder    Int       @default(0) @map("sort_order")
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
