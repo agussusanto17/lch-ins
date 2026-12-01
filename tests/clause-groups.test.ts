@@ -2,8 +2,14 @@ import assert from "node:assert/strict"
 import test from "node:test"
 
 import {
+  addClauseToGroup,
   cleanClauseGroups,
+  clauseCopyKey,
   clauseGroupBlocks,
+  clauseGroupsOfMaster,
+  clauseKeyInGroup,
+  clauseMasterId,
+  slipClauseKeys,
   installPackage,
   packageToInstall,
   groupedClauseOrder,
@@ -82,4 +88,63 @@ test("paket klausul: urut paket lalu judul, tanpa yang sudah terpasang", () => {
   assert.deepEqual(grouped.groups, { x: "Extensions", a: "General Conditions", b: "General Conditions" })
   // Slip ber-section: tanpa kelompok, ditambah di akhir.
   assert.deepEqual(installPackage(["s"], undefined, picked, false), { ids: ["s", "x", "a", "b"], groups: undefined })
+})
+
+// Slip Marine Hull Patria (Harry, 1 Desember 2026): VIOLENT THEFT di Section (A) dan (B).
+test("klausula master yang sama di beberapa kelompok: kunci <id>#n", () => {
+  assert.equal(clauseMasterId("vt"), "vt")
+  assert.equal(clauseMasterId("vt#2"), "vt")
+  assert.equal(clauseCopyKey("vt", []), "vt")
+  assert.equal(clauseCopyKey("vt", ["vt"]), "vt#2")
+  assert.equal(clauseCopyKey("vt", ["vt", "vt#2"]), "vt#3")
+  // Kunci pertama yang sudah dilepas dipakai lagi.
+  assert.equal(clauseCopyKey("vt", ["vt#2"]), "vt")
+  // Baris tersimpan satu section, urut sort order: pemasangan kedua dapat kunci baru.
+  assert.deepEqual(slipClauseKeys(["itc", "vt", "pr", "itciv", "vt", "incl"]), [
+    "itc",
+    "vt",
+    "pr",
+    "itciv",
+    "vt#2",
+    "incl",
+  ])
+})
+
+test("pasang klausula yang sama di section lain: di akhir section itu, wording editan ikut", () => {
+  const ids = ["itc", "vt", "pr", "itciv"]
+  const groups = { itc: "hull:hm", vt: "hull:hm", pr: "hull:hm", itciv: "hull:iv" }
+  const overrides = { vt: { title: "VIOLENT THEFT", wording: "<p>diedit</p>" } }
+  const next = addClauseToGroup(ids, groups, overrides, "vt", "hull:iv")
+  assert.deepEqual(next.ids, ["itc", "vt", "pr", "itciv", "vt#2"])
+  assert.equal(next.groups["vt#2"], "hull:iv")
+  assert.equal(next.groups.vt, "hull:hm")
+  assert.deepEqual(next.overrides["vt#2"], overrides.vt)
+  assert.equal(clauseKeyInGroup(next.ids, next.groups, "vt", "hull:iv"), "vt#2")
+  assert.equal(clauseKeyInGroup(next.ids, next.groups, "vt", "hull:war"), undefined)
+  assert.deepEqual(clauseGroupsOfMaster(next.ids, next.groups, "vt"), ["hull:hm", "hull:iv"])
+
+  // Sudah terpasang di section itu: tidak dobel.
+  const again = addClauseToGroup(next.ids, next.groups, next.overrides, "vt", "hull:iv")
+  assert.deepEqual(again.ids, next.ids)
+  // Wording belum diedit: tidak ada override baru.
+  assert.equal(addClauseToGroup(ids, groups, {}, "pr", "hull:iv").overrides["pr#2"], undefined)
+})
+
+test("klausula slip berkunci <id>#n diambil dari master yang sama, override per kunci", async () => {
+  const { resolveSlipClauses } = await import("../lib/data/clauses")
+  const pool = [{ id: "vt", title: "VIOLENT THEFT", wording: "<p>master</p>" }]
+  const resolved = resolveSlipClauses(
+    {
+      clauseIds: ["vt", "vt#2"],
+      clauseOverrides: { "vt#2": { title: "VIOLENT THEFT (IV)", wording: "<p>khusus IV</p>" } },
+    },
+    pool
+  )
+  assert.deepEqual(
+    resolved.map((c) => [c.id, c.title, c.wording, c.overridden]),
+    [
+      ["vt", "VIOLENT THEFT", "<p>master</p>", false],
+      ["vt#2", "VIOLENT THEFT (IV)", "<p>khusus IV</p>", true],
+    ]
+  )
 })

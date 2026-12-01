@@ -44,8 +44,12 @@ import { clauseFitsSlip } from "@/lib/clause-filter"
 import {
   CLAUSE_GROUP_SUGGESTIONS,
   CLAUSE_GROUP_TITLE_MAX,
+  addClauseToGroup,
   clauseGroupBlocks,
   clauseGroupOf,
+  clauseGroupsOfMaster,
+  clauseKeyInGroup,
+  clauseMasterId,
   groupedClauseOrder,
   installPackage,
   moveClause,
@@ -102,9 +106,12 @@ function GroupTitleInput({
   )
 }
 
-/** Pilihan kelompok tetap: nilai di `groups`, label pilihan, dan judul kelompok di daftar. */
+/**
+ * Pilihan kelompok tetap: nilai di `groups`, label pilihan, judul kelompok di daftar, dan label
+ * pendek penanda di daftar master. Klausula yang sama boleh dipasang di beberapa kelompok tetap.
+ */
 export interface FixedClauseGroups {
-  options: { value: string; label: string; title: string }[]
+  options: { value: string; label: string; title: string; short?: string }[]
   /** Urutan klausula setelah pilihan atau kelompok berubah, misalnya urutan section cetak. */
   order: (ids: string[], groups: ClauseGroups) => string[]
   /** Petunjuk di atas daftar klausula terpilih. */
@@ -174,6 +181,8 @@ export function ClausePicker({
   /** Editor hanya membaca isi awalnya, jadi reset ke master perlu remount. */
   const [resetTick, setResetTick] = React.useState(0)
   const [fetchedClauses, setFetchedClauses] = React.useState<ClausePickerItem[]>([])
+  /** Kelompok tetap tujuan klik di daftar master. */
+  const [target, setTarget] = React.useState("")
 
   React.useEffect(() => {
     if (propMasterClauses && propMasterClauses.length > 0) return
@@ -227,15 +236,17 @@ export function ClausePicker({
     )
   }, [fitting, plainWording, query])
 
+  const selectedMasters = React.useMemo(() => new Set(selected.map(clauseMasterId)), [selected])
+
   // Paket klausul bawaan type of cover (Master Clauses) yang belum terpasang
   // di kelompok mana pun slip ini.
   const packageItems = typeOfCover
-    ? packageToInstall(fitting, [...selected, ...(taken ?? [])])
+    ? packageToInstall(fitting, [...selected, ...(taken ?? [])].map(clauseMasterId))
     : []
 
   const selectedClauses = React.useMemo(() => {
     const inactive = Object.entries(copies ?? {})
-      .filter(([id]) => !pool.some((c) => c.id === id))
+      .filter(([id]) => !pool.some((c) => c.id === clauseMasterId(id)))
       .map(([id, c]) => ({ id, title: c.title, wording: c.wording }))
     return resolveSlipClauses(
       {
@@ -252,33 +263,55 @@ export function ClausePicker({
   const ordered = (ids: string[], next: ClauseGroups | undefined) =>
     fixed ? fixed.order(ids, next ?? {}) : ids
   const emit = (ids: string[]) => onChange(ordered(ids, groups))
+  /** Kelompok tetap tujuan klik di daftar master; bawaannya pilihan pertama. */
+  const targetGroup = fixed
+    ? (fixed.options.find((o) => o.value === target) ?? fixed.options[0])?.value ?? ""
+    : ""
+  const fixedShort = (title: string) => {
+    const option = fixed?.options.find((o) => o.value === title)
+    return option?.short ?? option?.label ?? (title || "Tanpa section")
+  }
+
+  /** Lepas klausula terpilih (per kunci) beserta override dan kelompoknya. */
+  function remove(keys: string[]) {
+    if (!keys.length) return
+    onChange(selected.filter((s) => !keys.includes(s)))
+    // Klausula yang dilepas tidak menyimpan override dan kelompok lagi.
+    if (keys.some((k) => overrides[k])) {
+      const next = { ...overrides }
+      for (const k of keys) delete next[k]
+      onOverridesChange(next)
+    }
+    if (onGroupsChange && keys.some((k) => groups?.[k] !== undefined)) {
+      const next = { ...groups }
+      for (const k of keys) delete next[k]
+      onGroupsChange(next)
+    }
+    if (editing && keys.includes(editing)) setEditing(null)
+  }
 
   function toggle(id: string) {
-    if (selected.includes(id)) {
-      onChange(selected.filter((s) => s !== id))
-      // Klausula yang dilepas tidak menyimpan override dan kelompok lagi.
-      if (overrides[id]) {
-        const next = { ...overrides }
-        delete next[id]
-        onOverridesChange(next)
-      }
-      if (groups?.[id] !== undefined && onGroupsChange) {
-        const next = { ...groups }
-        delete next[id]
-        onGroupsChange(next)
-      }
-      if (editing === id) setEditing(null)
+    // Kelompok tetap: klik di daftar master memasang atau melepas klausula di kelompok tujuan saja,
+    // jadi klausula yang sama bisa dipasang di beberapa section (Harry, 1 Desember 2026).
+    if (fixed && onGroupsChange) {
+      const key = clauseKeyInGroup(selected, groups, id, targetGroup)
+      if (key !== undefined) return remove([key])
+      const next = addClauseToGroup(selected, groups, overrides, id, targetGroup)
+      onGroupsChange(next.groups)
+      if (next.overrides !== overrides) onOverridesChange(next.overrides)
+      onChange(ordered(next.ids, next.groups))
       return
     }
+    const keys = selected.filter((k) => clauseMasterId(k) === id)
+    if (keys.length) return remove(keys)
     // Klausula baru masuk kelompok klausula terakhir, jadi daftar bisa diisi
-    // kelompok demi kelompok. Kelompok tetap: klausula pertama masuk pilihan pertama.
+    // kelompok demi kelompok.
     const last = selected[selected.length - 1]
-    const title =
-      grouping && last ? clauseGroupOf(groups, last) : (fixed?.options[0]?.value ?? "")
+    const title = grouping && last ? clauseGroupOf(groups, last) : ""
     if (title && onGroupsChange) {
       const next = { ...(groups ?? {}), [id]: title }
       onGroupsChange(next)
-      onChange(ordered(groupedClauseOrder([...selected, id], next), next))
+      onChange(groupedClauseOrder([...selected, id], next))
       return
     }
     onChange([...selected, id])
@@ -305,8 +338,15 @@ export function ClausePicker({
     fixed?.options.find((o) => o.value === title)?.title ?? (title || "Tanpa section")
   const suggestionsId = `${pickerId}-group-titles`
 
+  /** Klausula master yang sama sudah terpasang di kelompok tetap ini dengan kunci lain. */
+  const placedElsewhere = (id: string, value: string) => {
+    if (!fixed) return false
+    const key = clauseKeyInGroup(selected, groups, clauseMasterId(id), value === NO_GROUP ? "" : value)
+    return key !== undefined && key !== id
+  }
+
   function setGroup(id: string, value: string) {
-    if (!onGroupsChange) return
+    if (!onGroupsChange || placedElsewhere(id, value)) return
     let title = value === NO_GROUP ? "" : value
     if (value === NEW_GROUP) {
       title = "Kelompok baru"
@@ -326,7 +366,8 @@ export function ClausePicker({
   }
 
   function patchOverride(id: string, patch: Partial<ClauseOverride>) {
-    const master = pool.find((c) => c.id === id) ?? CLAUSES.find((c) => c.id === id)
+    const masterId = clauseMasterId(id)
+    const master = pool.find((c) => c.id === masterId) ?? CLAUSES.find((c) => c.id === masterId)
     if (!master) return
     const base = overrides[id] ?? {
       title: master.title,
@@ -366,11 +407,10 @@ export function ClausePicker({
             size="sm"
             onClick={() => {
               if (fixed && onGroupsChange) {
-                // Kelompok tetap: judul kelompok paket tidak dipakai, klausula masuk pilihan pertama.
-                const added = packageItems.map((c) => c.id).filter((id) => !selected.includes(id))
-                const first = fixed.options[0]?.value ?? ""
+                // Kelompok tetap: judul kelompok paket tidak dipakai, klausula masuk kelompok tujuan.
+                const added = packageItems.map((c) => c.id).filter((id) => !selectedMasters.has(id))
                 const next = { ...(groups ?? {}) }
-                if (first) for (const id of added) next[id] = first
+                if (targetGroup) for (const id of added) next[id] = targetGroup
                 onGroupsChange(next)
                 onChange(ordered([...selected, ...added], next))
                 return
@@ -386,6 +426,36 @@ export function ClausePicker({
         ) : null}
       </div>
 
+      {fixed ? (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+          <div className="flex items-center gap-2">
+            <span className="text-xs text-muted-foreground">Pasang ke</span>
+            <Select
+              items={fixed.options.map((o) => ({ label: o.label, value: o.value }))}
+              value={targetGroup}
+              onValueChange={(v) => setTarget(String(v))}
+            >
+              <SelectTrigger size="sm" className="h-9 w-56" aria-label="Section tujuan klausula">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectGroup>
+                  {fixed.options.map((o) => (
+                    <SelectItem key={o.value} value={o.value}>
+                      {o.label}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+          </div>
+          <p className="text-[11px] text-muted-foreground">
+            Klik klausula untuk memasang atau melepasnya di section ini. Klausula yang sama
+            boleh dipasang di beberapa section; labelnya menandai section lain yang sudah memakainya.
+          </p>
+        </div>
+      ) : null}
+
       {!typeOfCover ? (
         <p className="rounded-xl bg-warning/10 px-3 py-2 text-xs text-warning">
           Isi <strong>Type of Cover</strong> di Informasi Dasar agar klausula
@@ -396,7 +466,12 @@ export function ClausePicker({
       <ScrollArea className="h-[280px] rounded-lg border">
         <div className="divide-y">
           {available.map((c) => {
-            const active = selected.includes(c.id)
+            const active = fixed
+              ? clauseKeyInGroup(selected, groups, c.id, targetGroup) !== undefined
+              : selectedMasters.has(c.id)
+            const elsewhere = fixed
+              ? clauseGroupsOfMaster(selected, groups, c.id).filter((g) => g !== targetGroup)
+              : []
             return (
               <button
                 key={c.id}
@@ -425,6 +500,11 @@ export function ClausePicker({
                     <Badge variant="outline" className="shrink-0">
                       {c.sourceGroup || c.cobName || "Umum"}
                     </Badge>
+                    {elsewhere.map((g) => (
+                      <Badge key={g || "tanpa-section"} variant="secondary" className="shrink-0">
+                        {fixedShort(g)}
+                      </Badge>
+                    ))}
                   </span>
                   <span className="mt-1 line-clamp-2 block text-xs text-muted-foreground">
                     {plainWording.get(c.id)}
@@ -545,7 +625,11 @@ export function ClausePicker({
                             <SelectContent>
                               <SelectGroup>
                                 {groupItems.map((g) => (
-                                  <SelectItem key={g.value} value={g.value}>
+                                  <SelectItem
+                                    key={g.value}
+                                    value={g.value}
+                                    disabled={placedElsewhere(c.id, g.value)}
+                                  >
                                     {g.label}
                                   </SelectItem>
                                 ))}
@@ -602,7 +686,7 @@ export function ClausePicker({
                           size="icon-xs"
                           aria-label="Lepas klausula"
                           className="text-muted-foreground hover:text-destructive"
-                          onClick={() => toggle(c.id)}
+                          onClick={() => remove([c.id])}
                         >
                           <X />
                         </Button>

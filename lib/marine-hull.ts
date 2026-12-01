@@ -650,6 +650,8 @@ export interface HullClauseOption {
   label: string
   /** Judul kelompok di form. */
   title: string
+  /** Penanda pendek di daftar master untuk klausula yang sudah terpasang di kelompok ini. */
+  short: string
 }
 
 /** Pilihan kelompok klausula di form: section yang dipakai jadwal, lalu General Conditions. */
@@ -659,12 +661,14 @@ export function hullClauseOptions(schedule: HullSchedule): HullClauseOption[] {
       value: hullClauseToken(s.key),
       label: `Section ${s.code} ${HULL_SECTION_LABELS[s.key]}`,
       title: `Section ${s.code} – ${s.title}`,
+      short: `Section ${s.code}`,
     })
   )
   const general: HullClauseOption = {
     value: hullClauseToken("general"),
     label: "General Conditions",
     title: "General Conditions (semua section)",
+    short: "General",
   }
   return schedule.format === "mhl" ? [general, ...sections] : [...sections, general]
 }

@@ -527,3 +527,66 @@ test("CONDITIONS CI: deductible ditempatkan di bawah Institute Time Clauses Sect
   assert.deepEqual(withoutItc.afterDeductible, [])
   assert.equal(withoutItc.remainingGroups.length, 1)
 })
+
+test("klausula yang sama di Section (A) dan (B) Patria: dicetak di keduanya, urut per section", async () => {
+  const { hullClauseBlocks, splitHullConditionsGroups } = await import("../lib/marine-hull")
+  const { clauseGroups } = await import("../components/documents/doc-blocks")
+  const { emptySlip, switchCob } = await import("../components/underwriting/slip-model")
+  const schedule = { format: "patria" as const, vessels: patria() }
+  // Urutan CI Patria (Harry, 1 Desember 2026): VIOLENT THEFT setelah ITC di (A) maupun (B).
+  const ids = ["itc", "vt", "pr", "itciv", "vt#2", "incl"]
+  const groups = {
+    itc: "hull:hm",
+    vt: "hull:hm",
+    pr: "hull:hm",
+    itciv: "hull:iv",
+    "vt#2": "hull:iv",
+    incl: "hull:iv",
+  }
+  assert.deepEqual(
+    hullClauseBlocks(ids, groups, schedule).map((b) => b.ids),
+    [
+      ["itc", "vt", "pr"],
+      ["itciv", "vt#2", "incl"],
+    ]
+  )
+
+  const copy = (title: string) => ({ title, wording: `<p>${title}</p>` })
+  const VT = "VIOLENT THEFT, PIRACY AND BARRATRY EXCLUSION CLAUSE JH2005/046"
+  const slip = {
+    ...switchCob(emptySlip(), "Marine Hull"),
+    hullSchedule: schedule,
+    clauseIds: ids,
+    clauseGroups: groups,
+    clauseCopies: {
+      itc: copy("INSTITUTE TIME CLAUSES – HULLS (1.10.83)"),
+      vt: copy(VT),
+      pr: copy("PARTS REMOVED CLAUSE"),
+      itciv: copy("INSTITUTE TIME CLAUSES – HULLS – DISBURSEMENTS AND INCREASED VALUE (1.10.83)"),
+      "vt#2": copy(VT),
+      incl: copy("INCLUDING ALL OTHER CLAUSES AS PER HULL & MACHINERY POLICY"),
+    },
+  }
+  const printed = clauseGroups(slip)
+  assert.deepEqual(
+    printed.map((g) => [g.heading, g.clauses.map((c) => c.title)]),
+    [
+      [null, ["INSTITUTE TIME CLAUSES – HULLS (1.10.83)", VT, "PARTS REMOVED CLAUSE"]],
+      [
+        "SECTION (B) – INCREASED VALUE AND/OR DISBURSEMENTS INCLUDING EXCESS LIABILITIES",
+        [
+          "INSTITUTE TIME CLAUSES – HULLS – DISBURSEMENTS AND INCREASED VALUE (1.10.83)",
+          VT,
+          "INCLUDING ALL OTHER CLAUSES AS PER HULL & MACHINERY POLICY",
+        ],
+      ],
+    ]
+  )
+  // Deductible tetap tepat di bawah ITC Section (A); Section (B) utuh.
+  const split = splitHullConditionsGroups(printed)
+  assert.deepEqual(
+    split.afterDeductible.map((c) => c.title),
+    [VT, "PARTS REMOVED CLAUSE"]
+  )
+  assert.equal(split.remainingGroups[0]?.clauses[1]?.title, VT)
+})

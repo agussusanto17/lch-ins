@@ -194,3 +194,76 @@ export function installPackage(
   }
   return { ids: groupedClauseOrder([...ids, ...added], next), groups: next }
 }
+
+/**
+ * Klausula master yang sama boleh dipasang di beberapa kelompok tetap, misalnya VIOLENT THEFT,
+ * PIRACY AND BARRATRY EXCLUSION CLAUSE di Section (A) Hull & Machinery dan Section (B) Increased
+ * Value slip Marine Hull (Harry, 1 Desember 2026). Pemasangan kedua dan seterusnya memakai kunci
+ * `<id master>#<n>`, jadi urutan dan wording yang diedit tersimpan per kelompok.
+ */
+const COPY_MARK = "#"
+
+/** Id master clause dari kunci klausula slip. */
+export function clauseMasterId(key: string) {
+  const i = key.indexOf(COPY_MARK)
+  return i < 0 ? key : key.slice(0, i)
+}
+
+/** Kunci untuk satu pemasangan lagi klausula master: id master, atau `<id>#2` dst. bila terpakai. */
+export function clauseCopyKey(masterId: string, taken: readonly string[]) {
+  if (!taken.includes(masterId)) return masterId
+  for (let n = 2; ; n++) {
+    const key = `${masterId}${COPY_MARK}${n}`
+    if (!taken.includes(key)) return key
+  }
+}
+
+/** Kunci klausula slip dari baris tersimpan satu section, urut sort order. */
+export function slipClauseKeys(masterIds: readonly string[]) {
+  const keys: string[] = []
+  for (const id of masterIds) keys.push(clauseCopyKey(id, keys))
+  return keys
+}
+
+/** Kunci klausula master ini di satu kelompok, bila sudah terpasang di sana. */
+export function clauseKeyInGroup(
+  ids: readonly string[],
+  groups: ClauseGroups | undefined,
+  masterId: string,
+  title: string
+) {
+  return ids.find((k) => clauseMasterId(k) === masterId && clauseGroupOf(groups, k) === title)
+}
+
+/** Kelompok tempat klausula master ini terpasang, urut daftar. */
+export function clauseGroupsOfMaster(
+  ids: readonly string[],
+  groups: ClauseGroups | undefined,
+  masterId: string
+) {
+  return [
+    ...new Set(ids.filter((k) => clauseMasterId(k) === masterId).map((k) => clauseGroupOf(groups, k))),
+  ]
+}
+
+/**
+ * Pasang klausula master di satu kelompok tetap, di akhir kelompok itu. Wording yang sudah diedit
+ * di kelompok lain ikut disalin, karena klausulanya sama. Tidak berubah bila sudah terpasang di sana.
+ */
+export function addClauseToGroup<T>(
+  ids: string[],
+  groups: ClauseGroups | undefined,
+  overrides: Record<string, T>,
+  masterId: string,
+  title: string
+): { ids: string[]; groups: ClauseGroups; overrides: Record<string, T> } {
+  if (clauseKeyInGroup(ids, groups, masterId, title) !== undefined)
+    return { ids, groups: { ...(groups ?? {}) }, overrides }
+  const key = clauseCopyKey(masterId, ids)
+  const edited = ids.find((k) => clauseMasterId(k) === masterId && overrides[k] !== undefined)
+  const next = moveClauseToGroup([...ids, key], groups, key, title)
+  return {
+    ...next,
+    overrides: edited !== undefined ? { ...overrides, [key]: overrides[edited] } : overrides,
+  }
+}
