@@ -1,37 +1,40 @@
-import { Fragment } from "react"
+import { Fragment, type ReactNode } from "react"
 
-import {
-  HangingIndentText,
-  InfoTable,
-  PayableTable,
-  SectionHeading,
-  clauseGroups,
-} from "@/components/documents/doc-blocks"
+import { HangingIndentText, PayableTable, clauseGroups } from "@/components/documents/doc-blocks"
 import { SignatureSlot } from "@/components/documents/signature"
-import { totalPremium, totalSumInsured } from "@/lib/calc"
+import { totalPremium } from "@/lib/calc"
 import { wordingText, type ResolvedClause } from "@/lib/data"
 import type { PlacingSlip } from "@/lib/data/types"
 import { hangNumberedWording } from "@/lib/document-format"
 import { moneyCents, num } from "@/lib/format"
+import { clauseMasterId } from "@/lib/clause-groups"
 import {
+  HULL_LINE_LABELS,
   HULL_PRINT_TEXT,
+  HULL_SLIP_SECTIONS,
   activeHullSections,
   hullCellValue,
+  hullClauseSection,
   hullColumnTitle,
+  hullMhlPart,
   hullPeriodPremiums,
   hullPolicyPeriods,
   hullPolicyYear,
   hullScheduleColumns,
-  hullSectionTotals,
   isVesselDetailLabel,
+  mergeSectionWordings,
+  mhlSectionsHeading,
   splitHullConditionsGroups,
   vesselNoteText,
   vesselSummaryText,
   type HullColumn,
+  type HullMhlPart,
   type HullPolicyPeriod,
   type HullSchedule,
+  type HullSection,
   type Vessel,
   usesHullCiLayout,
+  usesHullMhlLayout,
 } from "@/lib/marine-hull"
 import { sanitizeHtml } from "@/lib/sanitize"
 import { deductibleGroups } from "@/lib/slip-deductibles"
@@ -49,104 +52,6 @@ const countText = (n: number) => `${n.toLocaleString("en-US")} ${n === 1 ? "vess
 function hullVesselNote(slip: PlacingSlip, schedule: HullSchedule) {
   const note = printedDetailRows(slip.detailRows).find((r) => isVesselDetailLabel(r.label))?.value
   return vesselNoteText(note, schedule)
-}
-
-/**
- * INTEREST, VESSEL, dan INSURED VALUE slip Marine Hull dengan jadwal kapal. Kata-katanya mengikuti
- * format: CI Patria (section (A)/(B)/(C), "AS PER SCHEDULE ATTACHED") atau signed slip MHL (section
- * 1/2/3, "100% AS PER SCHEDULE ATTACHED FOR ALL SECTIONS."). Rincian kapal di dokumen Jadwal Kapal.
- */
-export function HullInterestBlock({ slip, schedule }: { slip: PlacingSlip; schedule: HullSchedule }) {
-  const text = HULL_PRINT_TEXT[schedule.format]
-  // Baris Detail Tambahan "Vessels" (misalnya "INCLUDING NEW AND/OR ACQUIRED VESSELS ...") ikut di
-  // bawah teks kapal, seperti contoh CI, tanpa baris yang mengulang teks kapal.
-  const vesselText = [vesselSummaryText(schedule.vessels, schedule.format) || "—", hullVesselNote(slip, schedule)]
-    .filter(Boolean)
-    .join("\n")
-  return (
-    <>
-      <SectionHeading>INTEREST INSURED</SectionHeading>
-      <InfoTable
-        rows={[
-          [
-            text.interest,
-            <div key="sections" className="flex flex-col gap-1.5">
-              {activeHullSections(schedule).map((s) => (
-                <div key={s.key} className="flex gap-2">
-                  <span className="shrink-0 whitespace-nowrap font-semibold">SECTION {s.code}</span>
-                  <span className="whitespace-pre-line">{s.wording}</span>
-                </div>
-              ))}
-            </div>,
-          ],
-          [text.vessel, vesselText],
-          ["Insured Value", text.insuredValue],
-        ]}
-      />
-      <p className="mt-3 flex justify-between rounded bg-primary/8 px-3 py-2 text-[13px] font-semibold text-primary">
-        <span>Total Sum Insured ({countText(schedule.vessels.length)})</span>
-        <span className="tabular">{moneyCents(totalSumInsured(slip), slip.currency)}</span>
-      </p>
-    </>
-  )
-}
-
-/** RATE "as per schedule attached", premi per section dari total jadwal, lalu diskon dan biaya. */
-export function HullPremiumAttached({
-  slip,
-  schedule,
-  internal = false,
-}: {
-  slip: PlacingSlip
-  schedule: HullSchedule
-  /** Quotation Slip Internal LCH: total setelah additional discount (MoM poin 7). */
-  internal?: boolean
-}) {
-  const { value } = hullSectionTotals(schedule.vessels)
-  // 12 + 12 bulan: premi section = jumlah semua periode polis, sama dengan Total Premium.
-  const periods = hullPeriodPremiums(slip, schedule)
-  const premium = (section: keyof typeof value) =>
-    Math.round(periods.reduce((s, p) => s + p.premium[section], 0) * 100) / 100
-  const currency = slip.currency || "IDR"
-  return (
-    <>
-      <SectionHeading>RATE &amp; PREMIUM</SectionHeading>
-      <InfoTable rows={[["Rate", HULL_PRINT_TEXT[schedule.format].rate]]} />
-      <table className="w-full text-[12.5px]">
-        <thead>
-          <tr className="border-b text-left text-muted-foreground">
-            <th className="py-2 font-semibold">Section</th>
-            <th className="w-48 py-2 text-right font-semibold">Insured Value</th>
-            <th className="w-40 py-2 text-right font-semibold">Premium</th>
-          </tr>
-        </thead>
-        <tbody>
-          {activeHullSections(schedule).map((s) => (
-            <tr key={s.key} className="border-b">
-              <td className="py-2 pr-2">
-                Section {s.code} {s.title}
-              </td>
-              <td className="tabular py-2 text-right whitespace-nowrap">{moneyCents(value[s.key], currency)}</td>
-              <td className="tabular py-2 text-right whitespace-nowrap">{moneyCents(premium(s.key), currency)}</td>
-            </tr>
-          ))}
-          <tr className="border-b bg-muted/60 font-bold">
-            <td className="py-2 pr-2">Total Premium</td>
-            <td />
-            <td className="tabular py-2 text-right whitespace-nowrap">{moneyCents(totalPremium(slip), currency)}</td>
-          </tr>
-        </tbody>
-      </table>
-      {periods.length > 1 ? (
-        <p className="text-[11px] text-muted-foreground">
-          Premium for {periods.length} policy periods (
-          {periods.map((p) => (p.period ? periodLengthText(p.period) : "")).join(" + ")}); schedule
-          premium per 12 months.
-        </p>
-      ) : null}
-      <PayableTable slip={slip} internal={internal} />
-    </>
-  )
 }
 
 /** Tanggal dd/mm/yyyy seperti judul Fleet Schedule contoh ("PERIOD - 29/06/2026 TO 28/06/2028"). */
@@ -192,7 +97,8 @@ function columnTotal(vessels: readonly Vessel[], column: HullColumn) {
  * Dokumen Jadwal Kapal (lampiran slip), landscape, kolomnya persis lampiran contoh:
  * - Patria (16 kolom) di A4;
  * - Fleet Schedule (judul tengah, section yang dipakai saja, total di bawah tabel) di A4;
- * - MHL (40 kolom, dengan nilai tahun lalu) di A3 supaya angka tetap terbaca.
+ * - MHL (40 kolom, dengan nilai tahun lalu) juga di A4 landscape dengan huruf lebih kecil (Harry,
+ *   1 Desember 2026: "kertas cetakan ukurannya A4 ya bro"), seperti lampiran signed slip contoh.
  */
 export function VesselScheduleDocument({ slip, schedule }: { slip: PlacingSlip; schedule: HullSchedule }) {
   const { format, vessels } = schedule
@@ -207,8 +113,9 @@ export function VesselScheduleDocument({ slip, schedule }: { slip: PlacingSlip; 
   const periods = hullPolicyPeriods(slip)
   const unit = (column: HullColumn) =>
     column.kind === "money" || column.kind === "premium" ? ` (${currency})` : ""
-  const th = "border px-1 py-1 text-center align-middle font-semibold"
-  const td = "border px-1 py-0.5 align-top"
+  // MHL 40 kolom di A4 landscape: jarak sel 1px supaya tabel muat selebar halaman.
+  const th = cn("border py-1 text-center align-middle font-semibold", mhl ? "px-px" : "px-1")
+  const td = cn("border py-0.5 align-top", mhl ? "px-px" : "px-1")
   const right = "text-right tabular whitespace-nowrap"
   const vesselCells = (v: Vessel, i: number) =>
     columns.map((c, j) => {
@@ -225,7 +132,7 @@ export function VesselScheduleDocument({ slip, schedule }: { slip: PlacingSlip; 
     })
   return (
     <div className="flex flex-col gap-3">
-      <style>{`@page { size: ${mhl ? "A3" : "A4"} landscape; margin: 0; }`}</style>
+      <style>{`@page { size: A4 landscape; margin: 0; }`}</style>
       {fleet ? (
         // Judul seperti Fleet Schedule PT Trijaya Global Marindo: tertanggung, periode, judul.
         <div className="flex flex-col items-center gap-1 text-center text-[12px] font-bold underline">
@@ -251,7 +158,7 @@ export function VesselScheduleDocument({ slip, schedule }: { slip: PlacingSlip; 
       <table
         className={cn(
           "w-full border-collapse leading-snug",
-          mhl ? "text-[6.5px]" : fleet ? "text-[8px]" : "text-[9px]"
+          mhl ? "text-[4.5px]" : fleet ? "text-[8px]" : "text-[9px]"
         )}
       >
         <thead className="bg-muted/60">
@@ -406,16 +313,17 @@ function CiTable({ rows }: { rows: CiRow[] }) {
  * Isi baris Detail Tambahan seperti CI: baris "APPLICABLE TO SECTION …" (Trading Limits) dicetak
  * tebal bergaris bawah, baris lain apa adanya.
  */
-function CiText({ text }: { text: string }) {
+function CiText({ text, plain = false }: { text: string; plain?: boolean }) {
   const lines = text.split("\n")
   return (
     <div className="flex flex-col">
       {lines.map((line, i) => {
         const t = line.trim()
         if (!t) return <div key={i} className="h-2" />
+        // Signed slip MHL: judul "APPLICABLE TO …" bergaris bawah tanpa huruf tebal.
         if (/^APPLICABLE TO\b/i.test(t))
           return (
-            <p key={i} className={cn("break-after-avoid font-bold underline", i > 0 && "mt-3")}>
+            <p key={i} className={cn("break-after-avoid underline", !plain && "font-bold", i > 0 && "mt-3")}>
               {t}
             </p>
           )
@@ -762,6 +670,351 @@ export function HullCiBody({
       ) : null}
       <CiTable rows={rows} />
     </>
+  )
+}
+
+const ITC_TITLE = /\binstitute\s+time\s+clauses\b/i
+
+/** Satu baris daftar klausula signed slip MHL; "APPLICABLE TO …" menjadi sub judul bergaris bawah. */
+function MhlLine({ text, first }: { text: string; first: boolean }) {
+  if (/^APPLICABLE TO\b/i.test(text.trim()))
+    return <p className={cn("break-after-avoid underline", !first && "mt-3")}>{text}</p>
+  return <p className="text-justify">{text}</p>
+}
+
+/** Sub judul SECTION di MAIN/ADDITIONAL CONDITIONS dan CLAUSE WORDINGS signed slip MHL. */
+function MhlSectionHeading({ children, first }: { children: ReactNode; first: boolean }) {
+  return <p className={cn("break-after-avoid underline", !first && "mt-3")}>{children}</p>
+}
+
+/** Deductible per cover satu section (baris rate H&M, IV, atau War), tanpa yang dobel. */
+function sectionDeductibles(slip: PlacingSlip, key: HullSection) {
+  const line = slip.rateLines.find((l) => l.label === HULL_LINE_LABELS[key])
+  return [...new Set((line?.deductibles ?? []).map((t) => t.trim()).filter(Boolean))]
+}
+
+/**
+ * Baris GENERAL CONDITIONS, MAIN CONDITIONS, ADDITIONAL CONDITIONS, dan WARRANTIES signed slip MHL.
+ * Daftar berisi judul klausula; wording-nya di CLAUSE WORDINGS. Deductible per cover dicetak di
+ * MAIN CONDITIONS section-nya setelah Institute Time Clauses terakhir, seperti Clause 12 di contoh;
+ * special conditions di akhir GENERAL CONDITIONS.
+ */
+function mhlConditionRows(slip: PlacingSlip, schedule: HullSchedule): CiRow[] {
+  const groups = clauseGroups(slip)
+  const part = (name: HullMhlPart) => groups.filter((g) => hullMhlPart(g.hullGroup ?? null) === name)
+  const inSection = (name: "main" | "additional", key: HullSection) =>
+    part(name)
+      .filter((g) => hullClauseSection(g.hullGroup ?? null) === key)
+      .flatMap((g) => g.clauses)
+  const lines = (clauses: readonly ResolvedClause[]) =>
+    clauses.map((c, i) => <MhlLine key={c.id} text={c.title} first={i === 0} />)
+  const sections = activeHullSections(schedule)
+  const rows: CiRow[] = []
+
+  const general = part("general").flatMap((g) => g.clauses)
+  const special = (slip.specialConditions ?? "")
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean)
+  if (general.length || special.length)
+    rows.push({
+      label: "General Conditions",
+      value: (
+        <div className="flex flex-col">
+          {lines(general)}
+          {special.map((l, i) => (
+            <MhlLine key={`special-${i}`} text={l} first={false} />
+          ))}
+        </div>
+      ),
+    })
+
+  const intro = slip.deductibleIntro?.trim()
+  let introShown = false
+  const main = sections.flatMap((s) => {
+    const clauses = inSection("main", s.key)
+    const deductibles = sectionDeductibles(slip, s.key)
+    if (!clauses.length && !deductibles.length) return []
+    const lastItc = clauses.map((c) => ITC_TITLE.test(c.title)).lastIndexOf(true)
+    const at = lastItc >= 0 ? lastItc + 1 : clauses.length
+    const showIntro = Boolean(intro) && deductibles.length > 0 && !introShown
+    if (showIntro) introShown = true
+    return [{ section: s, before: clauses.slice(0, at), after: clauses.slice(at), deductibles, showIntro }]
+  })
+  if (main.length)
+    rows.push({
+      label: "Main Conditions",
+      value: (
+        <div className="flex flex-col">
+          {main.map((b, bi) => (
+            <Fragment key={b.section.key}>
+              <MhlSectionHeading first={bi === 0}>SECTION {b.section.code}</MhlSectionHeading>
+              {lines(b.before)}
+              {b.showIntro ? <p className="whitespace-pre-line">{intro}</p> : null}
+              {b.deductibles.map((text) => (
+                <p key={text} className="text-justify whitespace-pre-line">
+                  {text}
+                </p>
+              ))}
+              {b.after.map((c) => (
+                <MhlLine key={c.id} text={c.title} first={false} />
+              ))}
+            </Fragment>
+          ))}
+        </div>
+      ),
+    })
+
+  const additional = sections.flatMap((s) => {
+    const clauses = inSection("additional", s.key)
+    return clauses.length ? [{ section: s, clauses }] : []
+  })
+  if (additional.length)
+    rows.push({
+      label: "Additional Conditions",
+      value: (
+        <div className="flex flex-col">
+          {additional.map((b, bi) => (
+            <Fragment key={b.section.key}>
+              <MhlSectionHeading first={bi === 0}>SECTION {b.section.code}</MhlSectionHeading>
+              {lines(b.clauses)}
+            </Fragment>
+          ))}
+        </div>
+      ),
+    })
+
+  const warranties = part("warranty").flatMap((g) => g.clauses)
+  if (warranties.length)
+    rows.push({ label: "Warranties", value: <div className="flex flex-col">{lines(warranties)}</div> })
+  // Judul kelompok bebas dari sebelum jadwal kapal: baris sendiri dengan judulnya.
+  for (const g of part("other"))
+    rows.push({ label: g.heading || "Clauses", value: <div className="flex flex-col">{lines(g.clauses)}</div> })
+  return rows
+}
+
+/**
+ * Badan signed slip MHL (LCH Singapore), seperti contoh PT Salam Pacific Indonesia Lines 2022:
+ * ASSURED, PERIOD, INTERESTS, VESSELS, INSURED VALUE, Detail Tambahan (TRADING LIMITS), GENERAL/
+ * MAIN/ADDITIONAL CONDITIONS, WARRANTIES, SHARE; lalu halaman RATE / DEDUCTIONS AND ADDRESS
+ * SECTION (RATE, premi untuk QS dan CN, BROKERAGE untuk PS dan CI, ASSURED'S ADDRESS). Tanda tangan
+ * dokumen menyusul di halaman itu, dan wording klausula di CLAUSE WORDINGS setelahnya.
+ */
+export function HullMhlBody({
+  slip,
+  doc,
+  internal = false,
+}: {
+  slip: PlacingSlip
+  doc: HullCiDocument
+  /** Quotation Slip Internal LCH: premi dengan additional discount (MoM poin 7). */
+  internal?: boolean
+}) {
+  const schedule = slip.hullSchedule
+  if (!schedule) return null
+  const text = HULL_PRINT_TEXT.mhl
+  const details = printedDetailRows(slip.detailRows)
+  const existing = details.find((r) => isExistingPolicyLabel(r.label))
+  const vessel = vesselSummaryText(schedule.vessels, schedule.format) || "—"
+  const note = hullVesselNote(slip, schedule)
+  const toInsurer = doc === "placing" || doc === "closing"
+  const security = doc === "placing" ? [] : hullSecurityLines(slip)
+  const share = (slip.securityPanel ?? [])
+    .filter((p) => p.insurer)
+    .reduce((sum, p) => sum + (p.share || 0), 0)
+  const wordingForms = slip.wordingForms.filter(Boolean)
+  const address = slip.correspondenceAddress?.trim()
+
+  const rows: CiRow[] = [
+    {
+      label: "Assured",
+      value: (
+        <p className="whitespace-pre-line">
+          {[slip.insuredName.trim() || "—", slip.insuredDescription?.trim()].filter(Boolean).join("\n")}
+        </p>
+      ),
+    },
+    hullPeriodRow(slip),
+    {
+      label: text.interest,
+      value: (
+        <div className="flex flex-col gap-3">
+          {activeHullSections(schedule).map((s) => (
+            <div key={s.key}>
+              <p className="break-after-avoid underline">SECTION {s.code}</p>
+              <HangingIndentText text={s.wording} className="gap-0" />
+            </div>
+          ))}
+        </div>
+      ),
+    },
+    {
+      label: text.vessel,
+      value: (
+        <div className="flex flex-col">
+          <p className="whitespace-pre-line">{vessel}</p>
+          {note ? <HangingIndentText text={note} className="gap-0" /> : null}
+        </div>
+      ),
+    },
+    { label: "Insured Value", value: <p>{text.insuredValue}</p> },
+    ...(wordingForms.length
+      ? [{ label: "Wording", value: <CiText text={wordingForms.join("\n")} plain /> }]
+      : []),
+    // Detail Tambahan selain Vessel(s), misalnya TRADING LIMITS, sesuai urutan di form.
+    ...details
+      .filter((r) => r !== existing && !isVesselDetailLabel(r.label))
+      .map((r): CiRow => ({ label: r.label || "—", value: <CiText text={r.value} plain /> })),
+    ...mhlConditionRows(slip, schedule),
+  ]
+  if (slip.exclusions?.trim())
+    rows.push({ label: "Exclusions", value: <CiText text={slip.exclusions} plain /> })
+  if (share > 0)
+    rows.push({
+      label: "Share",
+      value: <p>{num(share, 0, 2)}% OF 100% SHARE ACROSS ALL INTERESTS.</p>,
+    })
+
+  const rateRows: CiRow[] = [
+    {
+      label: "Rate",
+      value: (
+        <div className="flex flex-col gap-3">
+          {text.rate.split("\n").map((line) => (
+            <p key={line}>{line}</p>
+          ))}
+        </div>
+      ),
+    },
+  ]
+  if (!toInsurer)
+    rateRows.push({
+      label: "Premium",
+      value: <HullPremiumLines slip={slip} schedule={schedule} internal={internal} />,
+    })
+  if (toInsurer)
+    rateRows.push({
+      label: "Brokerage",
+      value: (
+        <p>
+          {slip.brokeragePct > 0
+            ? `${num(slip.brokeragePct, 0, 2)}% (${slip.includeVat ? "INCL. VAT" : "EXCL. VAT"}).`
+            : "NIL."}
+        </p>
+      ),
+    })
+  if (address)
+    rateRows.push({ label: "Assured’s Address", value: <p className="whitespace-pre-line">{address}</p> })
+  if (doc !== "placing" && slip.subjectivity?.trim())
+    rateRows.push({ label: "Subjectivity", value: <CiText text={slip.subjectivity} plain /> })
+  if (security.length)
+    rateRows.push({
+      label: "Security",
+      value: (
+        <div className="flex flex-col gap-1">
+          {security.map((line) => (
+            <p key={line}>{line}</p>
+          ))}
+        </div>
+      ),
+    })
+  if (doc === "closing" && slip.closingInstruction?.trim())
+    rateRows.push({ label: "Instruction", value: <CiText text={slip.closingInstruction} plain /> })
+  if (doc === "coverNote" && slip.coverNoteRemarks?.trim())
+    rateRows.push({ label: "Remarks", value: <CiText text={slip.coverNoteRemarks} plain /> })
+
+  return (
+    <>
+      {existing ? (
+        <p className="-mt-2 mb-5 text-right text-[12.5px] font-bold whitespace-pre-line">
+          {existing.label.toUpperCase()}: {existing.value}
+        </p>
+      ) : null}
+      <CiTable rows={rows} />
+      <section className="print-break pt-2">
+        <p className="mt-8 mb-5 text-center text-[12.5px] underline print:mt-0">
+          RATE / DEDUCTIONS AND ADDRESS SECTION
+        </p>
+        <CiTable rows={rateRows} />
+      </section>
+    </>
+  )
+}
+
+/** Wording klausula signed slip MHL: judul bergaris bawah lalu wording, tanpa nomor. */
+function MhlWordings({ clauses }: { clauses: readonly ResolvedClause[] }) {
+  return (
+    <div className="flex flex-col gap-4">
+      {clauses.map((c) => (
+        <div key={c.id}>
+          <p className="break-after-avoid underline">{c.title}</p>
+          <div
+            className="rte-prose text-[12.5px] leading-snug [&_li]:text-justify [&_p]:text-justify"
+            dangerouslySetInnerHTML={{ __html: hangNumberedWording(sanitizeHtml(c.wording)) }}
+          />
+        </div>
+      ))}
+    </div>
+  )
+}
+
+/**
+ * CLAUSE WORDINGS signed slip MHL di halaman baru setelah tanda tangan: wording klausula per
+ * GENERAL/MAIN/ADDITIONAL CONDITIONS dan WARRANTIES. Klausula tanpa wording tidak diulang. Klausula
+ * yang sama di beberapa section dicetak sekali, misalnya "SECTIONS 1 AND 3".
+ */
+export function HullMhlClauseWordings({ slip }: { slip: PlacingSlip }) {
+  if (!usesHullMhlLayout(slip)) return null
+  const schedule = slip.hullSchedule
+  const groups = clauseGroups(slip)
+  const worded = (c: ResolvedClause) => Boolean(wordingText(c.wording))
+  const part = (name: HullMhlPart) => groups.filter((g) => hullMhlPart(g.hullGroup ?? null) === name)
+  const order = activeHullSections(schedule).map((s) => s.key)
+  const code = (key: HullSection) => HULL_SLIP_SECTIONS.mhl.find((s) => s.key === key)?.code ?? ""
+  const bySection = (name: "main" | "additional") =>
+    mergeSectionWordings(
+      part(name).flatMap((g) => {
+        const section = hullClauseSection(g.hullGroup ?? null)
+        return section ? g.clauses.filter(worded).map((clause) => ({ section, clause })) : []
+      }),
+      (c) => `${clauseMasterId(c.id)}\n${c.title}\n${c.wording}`,
+      order
+    )
+  const rows: CiRow[] = []
+  const general = part("general").flatMap((g) => g.clauses).filter(worded)
+  if (general.length) rows.push({ label: "General Conditions", value: <MhlWordings clauses={general} /> })
+  for (const [name, label] of [
+    ["main", "Main Conditions"],
+    ["additional", "Additional Conditions"],
+  ] as const) {
+    const blocks = bySection(name)
+    if (!blocks.length) continue
+    rows.push({
+      label,
+      value: (
+        <div className="flex flex-col">
+          {blocks.map((b, i) => (
+            <Fragment key={b.sections.join("+")}>
+              <MhlSectionHeading first={i === 0}>{mhlSectionsHeading(b.sections.map(code))}</MhlSectionHeading>
+              <MhlWordings clauses={b.clauses} />
+            </Fragment>
+          ))}
+        </div>
+      ),
+    })
+  }
+  const warranties = part("warranty").flatMap((g) => g.clauses).filter(worded)
+  if (warranties.length) rows.push({ label: "Warranties", value: <MhlWordings clauses={warranties} /> })
+  for (const g of part("other")) {
+    const clauses = g.clauses.filter(worded)
+    if (clauses.length) rows.push({ label: g.heading || "Clauses", value: <MhlWordings clauses={clauses} /> })
+  }
+  if (!rows.length) return null
+  return (
+    <section className="print-break pt-2">
+      <p className="mt-8 mb-5 text-center text-[12.5px] underline print:mt-0">CLAUSE WORDINGS</p>
+      <CiTable rows={rows} />
+    </section>
   )
 }
 

@@ -404,19 +404,70 @@ test("klausula jadwal kapal per section: urutan dan judul seperti CI Patria", as
   ])
 })
 
-test("klausula jadwal kapal format MHL: General dulu, lalu SECTION 1, 2, 3", async () => {
-  const { hullClauseBlocks, hullClauseGroupsForForm } = await import("../lib/marine-hull")
+test("klausula jadwal kapal format MHL: General, Main 1-2-3, Additional 1-2-3, Warranties", async () => {
+  const { hullClauseBlocks, hullClauseGroupsForForm, hullClauseOptions, hullMhlPart } = await import(
+    "../lib/marine-hull"
+  )
   const schedule = { format: "mhl" as const, vessels: patria() }
-  const groups = { a: "hull:iv", b: "hull:hm", c: "hull:general", d: "hull:war" }
-  assert.deepEqual(hullClauseBlocks(["a", "b", "c", "d", "e"], groups, schedule), [
+  const groups = {
+    a: "hull:iv",
+    b: "hull:hm",
+    c: "hull:general",
+    d: "hull:war",
+    f: "hull:warranty",
+    g: "hull:add-war",
+    h: "hull:add-hm",
+  }
+  assert.deepEqual(hullClauseBlocks(["f", "g", "a", "b", "h", "c", "d", "e"], groups, schedule), [
     { heading: null, group: "", ids: ["e"] },
     { heading: "GENERAL CONDITIONS", group: "general", ids: ["c"] },
-    { heading: "SECTION 1", group: "hm", ids: ["b"] },
-    { heading: "SECTION 2", group: "war", ids: ["d"] },
-    { heading: "SECTION 3", group: "iv", ids: ["a"] },
+    { heading: "MAIN CONDITIONS – SECTION 1", group: "hm", ids: ["b"] },
+    { heading: "MAIN CONDITIONS – SECTION 2", group: "war", ids: ["d"] },
+    { heading: "MAIN CONDITIONS – SECTION 3", group: "iv", ids: ["a"] },
+    { heading: "ADDITIONAL CONDITIONS – SECTION 1", group: "add-hm", ids: ["h"] },
+    { heading: "ADDITIONAL CONDITIONS – SECTION 2", group: "add-war", ids: ["g"] },
+    { heading: "WARRANTIES", group: "warranty", ids: ["f"] },
   ])
-  // MHL: klausula tanpa kelompok tetap "tanpa section".
-  assert.deepEqual(hullClauseGroupsForForm(["e"], {}, schedule), {})
+  // Signed slip MHL: klausula tanpa kelompok dicetak di GENERAL CONDITIONS, form ikut.
+  assert.deepEqual(hullClauseGroupsForForm(["e"], {}, schedule), { e: "hull:general" })
+  assert.deepEqual(
+    [null, "", "general", "hm", "add-iv", "warranty"].map((g) =>
+      hullMhlPart(g as Parameters<typeof hullMhlPart>[0])
+    ),
+    ["other", "general", "general", "main", "additional", "warranty"]
+  )
+  assert.deepEqual(
+    hullClauseOptions(schedule).map((o) => [o.value, o.label]),
+    [
+      ["hull:general", "General Conditions"],
+      ["hull:hm", "Main Section 1 H&M"],
+      ["hull:war", "Main Section 2 War"],
+      ["hull:iv", "Main Section 3 IV"],
+      ["hull:add-hm", "Additional Section 1 H&M"],
+      ["hull:add-war", "Additional Section 2 War"],
+      ["hull:add-iv", "Additional Section 3 IV"],
+      ["hull:warranty", "Warranties"],
+    ]
+  )
+})
+
+test("CLAUSE WORDINGS MHL: klausula yang sama di Section 1 dan 3 dicetak sekali", async () => {
+  const { mergeSectionWordings, mhlSectionsHeading } = await import("../lib/marine-hull")
+  // Contoh signed slip Salam Pacific 2022: VIOLENT THEFT … JH2005/046 di Main Conditions 1 dan 3.
+  const items = [
+    { section: "hm" as const, clause: "vt" },
+    { section: "hm" as const, clause: "towage" },
+    { section: "war" as const, clause: "lpo444" },
+    { section: "iv" as const, clause: "vt" },
+  ]
+  assert.deepEqual(mergeSectionWordings(items, (c) => c, ["hm", "war", "iv"]), [
+    { sections: ["hm"], clauses: ["towage"] },
+    { sections: ["hm", "iv"], clauses: ["vt"] },
+    { sections: ["war"], clauses: ["lpo444"] },
+  ])
+  assert.equal(mhlSectionsHeading(["2"]), "SECTION 2")
+  assert.equal(mhlSectionsHeading(["1", "3"]), "SECTIONS 1 AND 3")
+  assert.equal(mhlSectionsHeading(["1", "2", "3"]), "SECTIONS 1, 2 AND 3")
 })
 
 /** Fleet Schedule PT TRIJAYA GLOBAL MARINDO 29/06/2026–28/06/2028 (gambar Harry, 30 November 2026). */

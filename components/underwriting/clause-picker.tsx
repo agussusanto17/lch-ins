@@ -617,7 +617,7 @@ export function ClausePicker({
                           >
                             <SelectTrigger
                               size="sm"
-                              className="h-8 w-48 shrink-0"
+                              className={cn("h-8 shrink-0", fixed ? "w-56" : "w-48")}
                               aria-label={`Kelompok ${c.title}`}
                             >
                               <SelectValue />

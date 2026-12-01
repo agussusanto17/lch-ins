@@ -425,6 +425,18 @@ export function usesHullCiLayout(
   return usesHullSchedule(slip) && isCiFormat(slip.hullSchedule.format)
 }
 
+/**
+ * Slip jadwal kapal format MHL, dicetak seperti signed slip LCH Singapore (contoh PT Salam Pacific
+ * Indonesia Lines 2022; Harry, 1 Desember 2026: "ikutin format ini bro, soalnya ini bisnis
+ * singapore"): GENERAL/MAIN/ADDITIONAL CONDITIONS dan WARRANTIES, halaman RATE / DEDUCTIONS AND
+ * ADDRESS SECTION, lalu CLAUSE WORDINGS.
+ */
+export function usesHullMhlLayout(
+  slip: Pick<PlacingSlip, "cob" | "hullSchedule">
+): slip is Pick<PlacingSlip, "cob"> & { hullSchedule: HullSchedule } {
+  return usesHullSchedule(slip) && slip.hullSchedule.format === "mhl"
+}
+
 /** Tahun polis untuk judul kolom bertahun (MHL): tahun inception slip, atau tahun ini. */
 export function hullPolicyYear(inceptionDate: string | null | undefined) {
   const year = Number(inceptionDate?.slice(0, 4))
@@ -598,10 +610,30 @@ export function activeHullSections(schedule: HullSchedule): readonly HullSlipSec
  * Conditions untuk semua section (Harry, 30 November 2026: "pakai section A / B / C sesuai slip").
  * "attached": klausula AS ATTACHED yang dicetak lengkap di halaman setelah tanda tangan, misalnya
  * Break and Review Clause dan Continuity Bonus Clause QS Patria 2026 (Harry, 1 Desember 2026).
+ * Signed slip MHL (LCH Singapore, contoh PT Salam Pacific Indonesia Lines 2022; Harry, 1 Desember
+ * 2026) membagi klausula menjadi GENERAL CONDITIONS, MAIN CONDITIONS per section (token section),
+ * ADDITIONAL CONDITIONS per section ("add-hm" dst.), dan WARRANTIES ("warranty").
  * Disimpan di `clauseGroups` slip sebagai token "hull:iv" dst., jadi judul cetaknya ikut format dan
  * section yang dipakai saat dicetak.
  */
-export type HullClauseGroup = HullSection | "general" | "attached"
+export type HullClauseGroup =
+  | HullSection
+  | "general"
+  | "attached"
+  | `add-${HullSection}`
+  | "warranty"
+
+const HULL_CLAUSE_KEYS: readonly HullClauseGroup[] = [
+  "hm",
+  "iv",
+  "war",
+  "general",
+  "attached",
+  "add-hm",
+  "add-iv",
+  "add-war",
+  "warranty",
+]
 
 const HULL_CLAUSE_TOKEN = "hull:"
 
@@ -622,19 +654,25 @@ export function hullClauseGroupOf(
   if (!t) return isCiFormat(format) ? "hm" : ""
   if (!t.startsWith(HULL_CLAUSE_TOKEN)) return null
   const key = t.slice(HULL_CLAUSE_TOKEN.length)
-  return key === "hm" || key === "iv" || key === "war" || key === "general" || key === "attached"
-    ? key
-    : null
+  return HULL_CLAUSE_KEYS.find((k) => k === key) ?? null
 }
 
 /**
- * Urutan kelompok di cetak: CI Patria (A), (B), (C), lalu General; signed slip MHL General dulu.
- * Klausula lampiran selalu terakhir.
+ * Urutan kelompok di cetak: CI Patria (A), (B), (C), lalu General; signed slip MHL General, Main
+ * Conditions 1-2-3, Additional Conditions 1-2-3, lalu Warranties. Klausula lampiran selalu terakhir.
  */
 const HULL_CLAUSE_ORDER: Record<HullScheduleFormat, readonly (HullClauseGroup | "")[]> = {
-  patria: ["hm", "iv", "war", "general", "attached"],
-  fleet: ["hm", "iv", "war", "general", "attached"],
-  mhl: ["", "general", "hm", "war", "iv", "attached"],
+  patria: ["hm", "iv", "war", "general", "add-hm", "add-iv", "add-war", "warranty", "attached"],
+  fleet: ["hm", "iv", "war", "general", "add-hm", "add-iv", "add-war", "warranty", "attached"],
+  mhl: ["", "general", "hm", "war", "iv", "add-hm", "add-war", "add-iv", "warranty", "attached"],
+}
+
+/** Section kelompok Main atau Additional Conditions; null untuk General, Warranties, dan lainnya. */
+export function hullClauseSection(group: HullClauseGroup | "" | null): HullSection | null {
+  if (group === "hm" || group === "iv" || group === "war") return group
+  if (group === "add-hm" || group === "add-iv" || group === "add-war")
+    return group.slice(4) as HullSection
+  return null
 }
 
 const listText = (items: readonly string[]) =>
@@ -647,13 +685,21 @@ const listText = (items: readonly string[]) =>
 export function hullClauseHeading(group: HullClauseGroup | "", schedule: HullSchedule) {
   if (group === "") return null
   if (group === "attached") return "ATTACHED CLAUSES"
+  if (group === "warranty") return "WARRANTIES"
   if (group === "general") {
     const codes = activeHullSections(schedule).map((s) => s.code)
     return isCiFormat(schedule.format) && codes.length > 1
       ? `GENERAL CONDITIONS WHICH ARE APPLICABLE TO ALL SECTIONS ${listText(codes)}`
       : "GENERAL CONDITIONS"
   }
-  return HULL_SLIP_SECTIONS[schedule.format].find((s) => s.key === group)?.clauseHeading ?? null
+  const key = hullClauseSection(group)
+  const section = HULL_SLIP_SECTIONS[schedule.format].find((s) => s.key === key)
+  if (!section) return null
+  const additional = group.startsWith("add-")
+  // Signed slip MHL: MAIN CONDITIONS dan ADDITIONAL CONDITIONS per section.
+  if (schedule.format === "mhl")
+    return `${additional ? "ADDITIONAL" : "MAIN"} CONDITIONS – SECTION ${section.code}`
+  return additional ? `ADDITIONAL CONDITIONS – SECTION ${section.code}` : section.clauseHeading
 }
 
 export interface HullClauseOption {
@@ -669,10 +715,12 @@ export interface HullClauseOption {
 
 /**
  * Pilihan kelompok klausula di form: section yang dipakai jadwal, lalu General Conditions. Format
- * CI (Patria, Fleet) juga punya Lampiran setelah tanda tangan; MHL sudah mencetak semua wording
- * setelah tanda tangan.
+ * CI (Patria, Fleet) juga punya Lampiran setelah tanda tangan. Signed slip MHL: General, Main
+ * Conditions per section, Additional Conditions per section, dan Warranties; wording semua klausula
+ * sudah dicetak di CLAUSE WORDINGS setelah tanda tangan.
  */
 export function hullClauseOptions(schedule: HullSchedule): HullClauseOption[] {
+  if (schedule.format === "mhl") return mhlClauseOptions(schedule)
   const sections = activeHullSections(schedule).map(
     (s): HullClauseOption => ({
       value: hullClauseToken(s.key),
@@ -693,12 +741,39 @@ export function hullClauseOptions(schedule: HullSchedule): HullClauseOption[] {
     title: "Lampiran setelah tanda tangan (AS ATTACHED, judul dan wording lengkap)",
     short: "Lampiran",
   }
-  return schedule.format === "mhl" ? [general, ...sections] : [...sections, general, attached]
+  return [...sections, general, attached]
+}
+
+function mhlClauseOptions(schedule: HullSchedule): HullClauseOption[] {
+  const active = activeHullSections(schedule)
+  const of = (kind: "Main" | "Additional", s: HullSlipSection): HullClauseOption => ({
+    value: hullClauseToken(kind === "Main" ? s.key : `add-${s.key}`),
+    label: `${kind} Section ${s.code} ${HULL_SECTION_LABELS[s.key]}`,
+    title: `${kind} Conditions – Section ${s.code} (${s.title})`,
+    short: `${kind} ${s.code}`,
+  })
+  return [
+    {
+      value: hullClauseToken("general"),
+      label: "General Conditions",
+      title: "General Conditions",
+      short: "General",
+    },
+    ...active.map((s) => of("Main", s)),
+    ...active.map((s) => of("Additional", s)),
+    {
+      value: hullClauseToken("warranty"),
+      label: "Warranties",
+      title: "Warranties",
+      short: "Warranties",
+    },
+  ]
 }
 
 /**
  * Peta kelompok untuk form: Patria dan Fleet menampilkan klausula tanpa kelompok sebagai Section
- * (A), sama seperti cetaknya. MHL tidak diubah.
+ * (A), sama seperti cetaknya. Signed slip MHL mencetak klausula tanpa kelompok di GENERAL
+ * CONDITIONS, jadi form menampilkannya di General Conditions.
  */
 export function hullClauseGroupsForForm(
   ids: readonly string[],
@@ -706,10 +781,68 @@ export function hullClauseGroupsForForm(
   schedule: HullSchedule
 ): Record<string, string> {
   const next = { ...(groups ?? {}) }
-  if (!isCiFormat(schedule.format) || !activeHullSections(schedule).some((s) => s.key === "hm"))
-    return next
-  for (const id of ids) if (!next[id]?.trim()) next[id] = hullClauseToken("hm")
+  const fallback =
+    schedule.format === "mhl"
+      ? hullClauseToken("general")
+      : activeHullSections(schedule).some((s) => s.key === "hm")
+        ? hullClauseToken("hm")
+        : null
+  if (!fallback) return next
+  for (const id of ids) if (!next[id]?.trim()) next[id] = fallback
   return next
+}
+
+/** Bagian signed slip MHL tempat sebuah kelompok klausula dicetak. */
+export type HullMhlPart = "general" | "main" | "additional" | "warranty" | "other"
+
+/**
+ * Bagian signed slip MHL untuk kelompok klausula: tanpa kelompok dan General ke GENERAL CONDITIONS,
+ * token section ke MAIN CONDITIONS, "add-…" ke ADDITIONAL CONDITIONS, Warranties ke WARRANTIES.
+ * Lampiran ikut General karena signed slip MHL sudah mencetak semua wording setelah tanda tangan;
+ * judul bebas lama dicetak sebagai baris sendiri.
+ */
+export function hullMhlPart(group: HullClauseGroup | "" | null): HullMhlPart {
+  if (group === "" || group === "general" || group === "attached") return "general"
+  if (group === "warranty") return "warranty"
+  if (group == null) return "other"
+  return group.startsWith("add-") ? "additional" : "main"
+}
+
+/** "SECTION 2", "SECTIONS 1 AND 3", "SECTIONS 1, 2 AND 3" seperti CLAUSE WORDINGS signed slip MHL. */
+export function mhlSectionsHeading(codes: readonly string[]) {
+  if (codes.length <= 1) return `SECTION ${codes[0] ?? ""}`.trim()
+  return `SECTIONS ${codes.slice(0, -1).join(", ")} AND ${codes[codes.length - 1]}`
+}
+
+/**
+ * Klausula yang sama di beberapa section dicetak sekali di CLAUSE WORDINGS dengan judul gabungan,
+ * misalnya VIOLENT THEFT … JH2005/046 di "SECTIONS 1 AND 3" (signed slip MHL Salam Pacific 2022).
+ * Kelompok urut section pertamanya; klausula urut kemunculan pertama.
+ */
+export function mergeSectionWordings<T>(
+  items: readonly { section: HullSection; clause: T }[],
+  identity: (clause: T) => string,
+  order: readonly HullSection[]
+): { sections: HullSection[]; clauses: T[] }[] {
+  const entries = new Map<string, { clause: T; sections: HullSection[]; first: number }>()
+  items.forEach(({ section, clause }, i) => {
+    const key = identity(clause)
+    const entry = entries.get(key)
+    if (!entry) entries.set(key, { clause, sections: [section], first: i })
+    else if (!entry.sections.includes(section)) entry.sections.push(section)
+  })
+  const rank = (s: HullSection) => order.indexOf(s)
+  const groups = new Map<string, { sections: HullSection[]; clauses: T[]; first: number }>()
+  for (const entry of [...entries.values()].sort((a, b) => a.first - b.first)) {
+    const sections = [...entry.sections].sort((a, b) => rank(a) - rank(b))
+    const key = sections.join("+")
+    const group = groups.get(key)
+    if (group) group.clauses.push(entry.clause)
+    else groups.set(key, { sections, clauses: [entry.clause], first: rank(sections[0]) })
+  }
+  return [...groups.values()]
+    .sort((a, b) => a.first - b.first || a.sections.length - b.sections.length)
+    .map(({ sections, clauses }) => ({ sections, clauses }))
 }
 
 export interface HullClauseBlock {

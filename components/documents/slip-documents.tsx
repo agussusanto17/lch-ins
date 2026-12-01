@@ -12,9 +12,9 @@ import { DocumentShell } from "@/components/documents/document-shell"
 import {
   HullAttachedClauses,
   HullCiBody,
+  HullMhlBody,
+  HullMhlClauseWordings,
   HullCiSignature,
-  HullInterestBlock,
-  HullPremiumAttached,
   OrdinalDate,
 } from "@/components/documents/hull-documents"
 import {
@@ -57,7 +57,7 @@ import { Button } from "@/components/ui/button"
 import { rateUnitFor } from "@/lib/calc"
 import type { AttachmentPrints } from "@/lib/attachment-print"
 import type { PlacingSlip } from "@/lib/data"
-import { usesHullCiLayout, usesHullSchedule } from "@/lib/marine-hull"
+import { usesHullCiLayout, usesHullMhlLayout, usesHullSchedule } from "@/lib/marine-hull"
 import type { DocumentSignatory } from "@/lib/document-signatories"
 import {
   LETTERHEAD_COMPANY,
@@ -245,9 +245,6 @@ function SlipPremiumCalculation({
 }) {
   // Open cover: rate per kategori, premi per deklarasi.
   if (usesOpenCover(slip)) return <OpenCoverRateBlock slip={slip} />
-  // Marine Hull jadwal kapal: rate "as per schedule attached", premi per section.
-  if (usesHullSchedule(slip))
-    return <HullPremiumAttached slip={slip} schedule={slip.hullSchedule} internal={internal} />
   // Multi lokasi atau kendaraan: badan dokumen menulis "As Attached" (Opsi B), jadwal premi
   // dicetak di lampiran DAFTAR LOKASI atau DAFTAR UNIT KENDARAAN.
   if (isMultiLocation(slip)) return <LocationPremiumAttached slip={slip} internal={internal} />
@@ -289,7 +286,7 @@ function SlipPremiumCalculation({
 
 /** Tempat dan tanggal tanda tangan; slip Marine Hull gaya CI: "JAKARTA, 22ND DECEMBER 2025". */
 function signaturePlace(slip: PlacingSlip, date: string) {
-  return usesHullCiLayout(slip) ? (
+  return usesHullCiLayout(slip) || usesHullMhlLayout(slip) ? (
     <>
       JAKARTA, <OrdinalDate value={date} />
     </>
@@ -298,9 +295,8 @@ function signaturePlace(slip: PlacingSlip, date: string) {
   )
 }
 
-/** Interest slip; Marine Hull dengan jadwal kapal memakai kata-kata format Patria atau MHL. */
+/** Interest slip. Marine Hull dengan jadwal kapal memakai layout CI atau signed slip MHL. */
 function SlipInterest({ slip }: { slip: PlacingSlip }) {
-  if (usesHullSchedule(slip)) return <HullInterestBlock slip={slip} schedule={slip.hullSchedule} />
   return <InterestBlock slip={slip} />
 }
 
@@ -328,6 +324,8 @@ export function PlacingSlipDocument(props: DocProps) {
   const kop = letterheadFor(date)
   // Marine Hull jadwal kapal format Patria: badan dokumen seperti CI contoh, wording di CONDITIONS.
   const hullCi = usesHullCiLayout(slip)
+  // Marine Hull format MHL: badan seperti signed slip LCH Singapore (Harry, 1 Desember 2026).
+  const hullMhl = usesHullMhlLayout(slip)
   return (
     <DocumentShell
       slip
@@ -348,7 +346,9 @@ export function PlacingSlipDocument(props: DocProps) {
         }
         muted={!slip.slipNo || slip.status === "Cancelled"}
       />
-      {hullCi ? (
+      {hullMhl ? (
+        <HullMhlBody slip={slip} doc="placing" />
+      ) : hullCi ? (
         <HullCiBody slip={slip} doc="placing" />
       ) : (
         <>
@@ -387,7 +387,13 @@ export function PlacingSlipDocument(props: DocProps) {
 
       <MultiYearPremiumAppendix slip={slip} />
 
-      {hullCi ? <HullAttachedClauses slip={slip} /> : <ClauseWordingAppendix slip={slip} />}
+      {hullMhl ? (
+        <HullMhlClauseWordings slip={slip} />
+      ) : hullCi ? (
+        <HullAttachedClauses slip={slip} />
+      ) : (
+        <ClauseWordingAppendix slip={slip} />
+      )}
 
       <AttachmentContents slip={slip} prints={props.prints} />
     </DocumentShell>
@@ -409,6 +415,8 @@ export function QuotationSlipDocument({
   const date = slipDocumentDate(slip, "quotation")
   const kop = letterheadFor(date)
   const hullCi = usesHullCiLayout(slip)
+  // Marine Hull format MHL: badan seperti signed slip LCH Singapore (Harry, 1 Desember 2026).
+  const hullMhl = usesHullMhlLayout(slip)
 
   return (
     <DocumentShell
@@ -424,7 +432,9 @@ export function QuotationSlipDocument({
         number={number ? `No. ${number}` : "DRAFT"}
         muted={!number}
       />
-      {hullCi ? (
+      {hullMhl ? (
+        <HullMhlBody slip={slip} doc="quotation" internal={internal} />
+      ) : hullCi ? (
         <HullCiBody slip={slip} doc="quotation" internal={internal} />
       ) : (
         <>
@@ -466,7 +476,13 @@ export function QuotationSlipDocument({
 
       <MultiYearPremiumAppendix slip={slip} internal={internal} />
 
-      {hullCi ? <HullAttachedClauses slip={slip} /> : <ClauseWordingAppendix slip={slip} />}
+      {hullMhl ? (
+        <HullMhlClauseWordings slip={slip} />
+      ) : hullCi ? (
+        <HullAttachedClauses slip={slip} />
+      ) : (
+        <ClauseWordingAppendix slip={slip} />
+      )}
 
       <AttachmentContents slip={slip} prints={props.prints} />
     </DocumentShell>
@@ -514,6 +530,8 @@ export function CoverNoteDocument(props: DocProps) {
   // kop pada tanggal itu.
   const date = slipDocumentDate(slip, "coverNote")
   const hullCi = usesHullCiLayout(slip)
+  // Marine Hull format MHL: badan seperti signed slip LCH Singapore (Harry, 1 Desember 2026).
+  const hullMhl = usesHullMhlLayout(slip)
   return (
     // Draft cover note prints without the LCH letterhead and number (sample of 6 Nov 2026).
     // Isinya Closing Instruction tanpa brokerage dan instruksi ke asuransi (LCH, 10 November 2026).
@@ -530,7 +548,9 @@ export function CoverNoteDocument(props: DocProps) {
       }
     >
       <DocTitle title="COVER NOTE" />
-      {hullCi ? (
+      {hullMhl ? (
+        <HullMhlBody slip={slip} doc="coverNote" />
+      ) : hullCi ? (
         <HullCiBody slip={slip} doc="coverNote" />
       ) : (
         <>
@@ -577,7 +597,13 @@ export function CoverNoteDocument(props: DocProps) {
 
       <MultiYearPremiumAppendix slip={slip} />
 
-      {hullCi ? <HullAttachedClauses slip={slip} /> : <ClauseWordingAppendix slip={slip} />}
+      {hullMhl ? (
+        <HullMhlClauseWordings slip={slip} />
+      ) : hullCi ? (
+        <HullAttachedClauses slip={slip} />
+      ) : (
+        <ClauseWordingAppendix slip={slip} />
+      )}
 
       <AttachmentContents slip={slip} prints={props.prints} />
     </DocumentShell>
@@ -591,6 +617,8 @@ export function ClosingInstructionDocument(props: DocProps) {
   const date = slipDocumentDate(slip, "closing")
   const kop = letterheadFor(date)
   const hullCi = usesHullCiLayout(slip)
+  // Marine Hull format MHL: badan seperti signed slip LCH Singapore (Harry, 1 Desember 2026).
+  const hullMhl = usesHullMhlLayout(slip)
 
   return (
     <DocumentShell
@@ -616,9 +644,9 @@ export function ClosingInstructionDocument(props: DocProps) {
         number={number ? `No. ${number}` : "DRAFT"}
         muted={!number}
       />
-      {hullCi ? (
+      {hullCi || hullMhl ? (
         <>
-          <HullCiBody slip={slip} doc="closing" />
+          {hullMhl ? <HullMhlBody slip={slip} doc="closing" /> : <HullCiBody slip={slip} doc="closing" />}
           <HullCiSignature date={date} company={LETTERHEAD_COMPANY[kop]} />
         </>
       ) : (
@@ -692,7 +720,13 @@ export function ClosingInstructionDocument(props: DocProps) {
 
       <MultiYearPremiumAppendix slip={slip} />
 
-      {hullCi ? <HullAttachedClauses slip={slip} /> : <ClauseWordingAppendix slip={slip} />}
+      {hullMhl ? (
+        <HullMhlClauseWordings slip={slip} />
+      ) : hullCi ? (
+        <HullAttachedClauses slip={slip} />
+      ) : (
+        <ClauseWordingAppendix slip={slip} />
+      )}
 
       <AttachmentContents slip={slip} prints={props.prints} />
     </DocumentShell>

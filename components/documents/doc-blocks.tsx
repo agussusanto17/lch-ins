@@ -1,7 +1,12 @@
 import { Fragment } from "react"
 
 import { SignatureSlot } from "@/components/documents/signature"
-import { hullClauseBlocks, isVesselDetailLabel, usesHullSchedule } from "@/lib/marine-hull"
+import {
+  hullClauseBlocks,
+  isVesselDetailLabel,
+  usesHullSchedule,
+  type HullClauseGroup,
+} from "@/lib/marine-hull"
 import {
   coverLabel,
   exclusionItems,
@@ -790,6 +795,8 @@ export interface ClauseGroup {
    * CONDITIONS; daftar CLAUSES lain mencetaknya sebagai kelompok terakhir.
    */
   attached?: boolean
+  /** Kelompok klausula slip jadwal kapal Marine Hull; null untuk judul bebas lama. */
+  hullGroup?: HullClauseGroup | "" | null
 }
 
 /**
@@ -828,6 +835,7 @@ export function clauseGroups(slip: PlacingSlip): ClauseGroup[] {
         hullClauseBlocks(slip.clauseIds, slip.clauseGroups, slip.hullSchedule).map((b) => ({
           heading: b.heading,
           clauses: resolveClauses(b.ids, slip.clauseOverrides, slip.clauseCopies),
+          hullGroup: b.group,
           ...(b.group === "attached" ? { attached: true } : {}),
         }))
       : clauseGroupBlocks(slip.clauseIds, slip.clauseGroups).map((b) => ({

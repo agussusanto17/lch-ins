@@ -2363,7 +2363,7 @@ function SlipEditor({
                             hint:
                               hullSchedule.format !== "mhl"
                                 ? "Urutan cetak seperti CONDITIONS di slip: Section (A) langsung tanpa judul, lalu SECTION (B), SECTION (C), dan GENERAL CONDITIONS untuk semua section. Klausula yang dipakai dua section, misalnya VIOLENT THEFT di (A) dan (B), dipasang di keduanya tanpa membuat clause baru di Master Clauses. Lampiran setelah TTD dicetak lengkap (judul dan wording) di halaman sesudah tanda tangan, misalnya Break and Review Clause; sebutkan di General Conditions dengan teks AS ATTACHED."
-                                : "Urutan cetak: GENERAL CONDITIONS dulu, lalu SECTION 1, 2, dan 3. Klausula yang dipakai beberapa section dipasang di tiap section tanpa membuat clause baru di Master Clauses.",
+                                : "Cetak seperti signed slip MHL: GENERAL CONDITIONS, MAIN CONDITIONS per section, ADDITIONAL CONDITIONS per section, lalu WARRANTIES; wording lengkap di CLAUSE WORDINGS setelah tanda tangan. Judul yang diawali APPLICABLE TO dicetak sebagai sub judul bergaris bawah. Klausula yang dipakai beberapa section dipasang di tiap section tanpa membuat clause baru di Master Clauses.",
                           },
                         }
                       : {
