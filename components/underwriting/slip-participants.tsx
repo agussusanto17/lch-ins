@@ -35,10 +35,13 @@ import {
 import type { SlipParticipant } from "@/lib/data/types"
 import { money } from "@/lib/format"
 import {
+  HEALTH_PARTICIPANT_KEYS,
   PARTICIPANT_COLUMNS,
   PARTICIPANT_LIMITS,
+  PA_PARTICIPANT_KEYS,
   TRAVEL_PARTICIPANT_KEYS,
   participantsFromRows,
+  participantsPerPlan,
   participantsTotal,
   type ParticipantMode,
 } from "@/lib/slip-participants"
@@ -74,12 +77,23 @@ async function downloadWorkbook(
   setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
-/** Kolom sheet per mode: PA semua kolom; Travel nama, identitas, tanggal lahir, jenis kelamin. */
+/** Judul kolom yang berbeda per mode: paspor untuk Travel, plan untuk Health. */
+const HEADER_OVERRIDES: Partial<Record<ParticipantMode, Partial<Record<string, string>>>> = {
+  travel: { idNumber: "No. Identitas / Paspor" },
+  health: { level: "Plan" },
+}
+
+/**
+ * Kolom sheet per mode: PA kolom peserta PA; Travel nama, identitas, tanggal lahir, jenis kelamin;
+ * Health ditambah hubungan dan plan.
+ */
 function sheetColumns(mode: ParticipantMode) {
-  if (mode === "pa") return PARTICIPANT_COLUMNS
-  return TRAVEL_PARTICIPANT_KEYS.map((key) => {
+  const keys: readonly string[] =
+    mode === "pa" ? PA_PARTICIPANT_KEYS : mode === "travel" ? TRAVEL_PARTICIPANT_KEYS : HEALTH_PARTICIPANT_KEYS
+  return keys.map((key) => {
     const col = PARTICIPANT_COLUMNS.find((c) => c.key === key)!
-    return key === "idNumber" ? { ...col, header: "No. Identitas / Paspor" } : col
+    const header = HEADER_OVERRIDES[mode]?.[key]
+    return header ? { ...col, header, required: col.required || (mode === "health" && key === "level") } : col
   })
 }
 
@@ -91,7 +105,10 @@ function participantsSheet(
   const columns = sheetColumns(mode)
   const ws = wb.addWorksheet(mode === "travel" ? "Tertanggung" : "Peserta")
   ws.columns = columns.map((c) => ({
-    header: c.required && (mode === "pa" || c.key === "name") ? `${c.header}*` : c.header,
+    header:
+      c.required && (mode === "pa" || c.key === "name" || (mode === "health" && c.key === "level"))
+        ? `${c.header}*`
+        : c.header,
     key: c.key,
     width: c.key === "name" ? 28 : c.key === "sumInsured" ? 18 : 20,
   }))
@@ -114,6 +131,11 @@ const WORDS: Record<ParticipantMode, { one: string; template: string; list: stri
     template: "template-tertanggung-travel.xlsx",
     list: "daftar-tertanggung-travel.xlsx",
   },
+  health: {
+    one: "peserta",
+    template: "template-peserta-health.xlsx",
+    list: "daftar-peserta-health.xlsx",
+  },
 }
 
 const HELP: Record<ParticipantMode, string[]> = {
@@ -123,6 +145,13 @@ const HELP: Record<ParticipantMode, string[]> = {
     "Jenis Kelamin: Pria atau Wanita (L/P juga dikenali).",
     "Sum Insured: angka tanpa mata uang, misalnya 75000000.",
     "Judul kolom boleh dari lampiran lama, misalnya Tgl Lahir atau Lokasi Kerja.",
+  ],
+  health: [
+    "Isi satu peserta per baris di sheet Peserta, mulai baris 2. Nama dan Plan wajib diisi.",
+    "Plan: sesuai tabel manfaat, misalnya PLAN 1 atau PLAN 2.",
+    "Hubungan: Karyawan, Istri, Suami, atau Anak.",
+    "Tanggal Lahir: DD/MM/YYYY, misalnya 30/06/1993, atau format tanggal Excel. Usia dihitung pada tanggal mulai polis.",
+    "Jenis Kelamin: Pria atau Wanita (L/P juga dikenali).",
   ],
   travel: [
     "Isi satu tertanggung per baris di sheet Tertanggung, mulai baris 2. Nama wajib diisi.",
@@ -151,6 +180,9 @@ export function SlipParticipants({
   mode?: ParticipantMode
 }) {
   const travel = mode === "travel"
+  const health = mode === "health"
+  /** Kolom PA (jabatan, level, lokasi kerja, sum insured, ahli waris) hanya untuk PA grup. */
+  const pa = mode === "pa"
   const word = WORDS[mode]
   const fileRef = React.useRef<HTMLInputElement>(null)
   const [query, setQuery] = React.useState("")
@@ -175,7 +207,7 @@ export function SlipParticipants({
         .filter(
           ({ p }) =>
             !q ||
-            [p.name, p.idNumber, p.position, p.level, p.workLocation]
+            [p.name, p.idNumber, p.position, p.level, p.workLocation, p.relationship]
               .filter(Boolean)
               .some((v) => v!.toLowerCase().includes(q))
         ),
@@ -246,12 +278,21 @@ export function SlipParticipants({
           <span className="font-medium">
             {participants.length.toLocaleString("id-ID")} {word.one}
           </span>
-          {travel ? null : (
+          {pa ? (
             <span className="text-muted-foreground">
               {" "}
               · total UP {money(total, currency)}
             </span>
-          )}
+          ) : null}
+          {health && participants.length ? (
+            <span className="text-muted-foreground">
+              {" "}
+              ·{" "}
+              {participantsPerPlan(participants)
+                .map((c) => `${c.plan}: ${c.count.toLocaleString("id-ID")}`)
+                .join(" · ")}
+            </span>
+          ) : null}
         </p>
         <input
           ref={fileRef}
@@ -344,7 +385,13 @@ export function SlipParticipants({
           </InputGroupAddon>
           <InputGroupInput
             value={query}
-            placeholder={travel ? "Cari nama atau no. identitas…" : "Cari nama, identitas, jabatan, atau lokasi…"}
+            placeholder={
+              travel
+                ? "Cari nama atau no. identitas…"
+                : health
+                  ? "Cari nama, identitas, hubungan, atau plan…"
+                  : "Cari nama, identitas, jabatan, atau lokasi…"
+            }
             onChange={(e) => {
               setQuery(e.target.value)
               setPage(1)
@@ -355,7 +402,7 @@ export function SlipParticipants({
 
       {participants.length ? (
         <div className="overflow-x-auto rounded-lg border">
-          <Table className={travel ? "min-w-[720px]" : "min-w-[1180px]"}>
+          <Table className={travel ? "min-w-[720px]" : health ? "min-w-[920px]" : "min-w-[1180px]"}>
             <TableHeader>
               <TableRow className="hover:bg-transparent">
                 <TableHead className="w-12">No</TableHead>
@@ -363,7 +410,13 @@ export function SlipParticipants({
                 <TableHead className="w-36">{travel ? "No. Identitas / Paspor" : "No. Identitas"}</TableHead>
                 <TableHead className="w-36">Tanggal Lahir</TableHead>
                 <TableHead className="w-28">Jenis Kelamin</TableHead>
-                {travel ? null : (
+                {health ? (
+                  <>
+                    <TableHead className="w-36">Hubungan</TableHead>
+                    <TableHead className="w-32">Plan *</TableHead>
+                  </>
+                ) : null}
+                {!pa ? null : (
                   <>
                     <TableHead className="w-40">Jabatan</TableHead>
                     <TableHead className="w-32">Level</TableHead>
@@ -407,7 +460,13 @@ export function SlipParticipants({
                       />
                     </TableCell>
                     <TableCell>{text("gender", "peserta-gender")}</TableCell>
-                    {travel ? null : (
+                    {health ? (
+                      <>
+                        <TableCell>{text("relationship", "peserta-hubungan")}</TableCell>
+                        <TableCell>{text("level")}</TableCell>
+                      </>
+                    ) : null}
+                    {!pa ? null : (
                       <>
                         <TableCell>{text("position")}</TableCell>
                         <TableCell>{text("level")}</TableCell>
@@ -453,6 +512,12 @@ export function SlipParticipants({
           <datalist id="peserta-gender">
             <option value="Pria" />
             <option value="Wanita" />
+          </datalist>
+          <datalist id="peserta-hubungan">
+            <option value="Karyawan" />
+            <option value="Istri" />
+            <option value="Suami" />
+            <option value="Anak" />
           </datalist>
         </div>
       ) : (
@@ -543,7 +608,7 @@ export function SlipParticipants({
             <AlertDialogDescription>
               {participants.length.toLocaleString("id-ID")} {word.one} dihapus dari slip
               ini setelah disimpan.
-              {travel ? "" : " Interest Insured dari daftar peserta ikut dikosongkan."}
+              {pa ? " Interest Insured dari daftar peserta ikut dikosongkan." : ""}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

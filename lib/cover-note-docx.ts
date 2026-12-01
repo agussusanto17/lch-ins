@@ -50,6 +50,7 @@ import {
   slipLocations,
 } from "@/lib/slip-locations"
 import {
+  healthParticipantsText,
   participantDateText,
   participantMode,
   participantPidText,
@@ -216,6 +217,10 @@ function createDetailTable(slip: PlacingSlip): Table {
       label: "PID / Insured Name",
       value: participantPidText(slip.participants[0]),
     })
+  }
+  // Health: jumlah peserta; daftar nama dan plan ada di lampiran cetak DAFTAR PESERTA.
+  if (participantMode(slip) === "health" && slip.participants?.length) {
+    rows.push({ label: "Participants", value: healthParticipantsText(slip.participants) })
   }
   // Travel Insurance: Word tanpa lampiran, jadi semua tertanggung ditulis di baris ini.
   if (participantMode(slip) === "travel" && slip.participants?.length) {

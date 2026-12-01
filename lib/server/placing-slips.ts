@@ -526,6 +526,7 @@ function toParticipant(p: ParticipantRow): SlipParticipant {
     workLocation: p.workLocation ?? undefined,
     sumInsured: Number(p.sumInsured),
     beneficiary: p.beneficiary ?? undefined,
+    relationship: p.relationship ?? undefined,
   }
 }
 
@@ -1408,6 +1409,7 @@ async function replaceParticipants(
       workLocation: text(p.workLocation),
       sumInsured: new Prisma.Decimal(Math.max(0, p.sumInsured || 0)),
       beneficiary: text(p.beneficiary),
+      relationship: text(p.relationship),
       sortOrder: i,
     })),
   })

@@ -28,6 +28,7 @@ export const participantSchema = z.object({
   workLocation: text,
   sumInsured: z.coerce.number().min(0, "Sum insured peserta tidak boleh negatif"),
   beneficiary: text,
+  relationship: text,
 })
 
 export const participantListSchema = z
