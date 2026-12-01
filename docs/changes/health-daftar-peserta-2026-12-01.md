@@ -2,7 +2,7 @@
 
 - **Tanggal:** 2026-12-01
 - **Branch:** `feat/health-daftar-peserta`
-- **PR:** (diisi setelah PR dibuka)
+- **PR:** #334
 - **Dikerjakan oleh:** Agus Susanto dengan Claude Code
 
 ## Latar belakang
