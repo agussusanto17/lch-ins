@@ -3,12 +3,14 @@
  * rincian installment aja bro untuk premi"). Jadwal slip tetap disimpan sebagai persen dari premi
  * setelah diskon, supaya polis dan report memakai cara yang sama dengan slip lain. Dengan pola CI
  * Patria "H&M payable quarterly in advance, IV & War in advance", persen di editor berlaku untuk
- * H&M, sedangkan IV dan War masuk cicilan pertama.
+ * H&M, sedangkan IV dan War masuk cicilan pertama. Periode 12 + 12 bulan: IV dan War tiap periode
+ * polis masuk cicilan pertama periodenya (Agus, 1 Desember 2026).
  */
 import { recalcSlip, roundCents, totalPremium } from "./calc"
 import type { PlacingSlip, PremiumInstallment } from "./data/types"
+import { daysBetween } from "./date"
 import {
-  hullSectionTotals,
+  hullPeriodPremiums,
   usesHullSchedule,
   type HullSchedule,
   type HullSection,
@@ -22,6 +24,11 @@ export interface HullInstallmentParts {
   total: number
   /** Admin cost dan stamp duty, masuk cicilan pertama. */
   charges: number
+  /**
+   * Periode polis: tanggal mulai dan porsi premi. Satu periode untuk polis 12 bulan atau kurang;
+   * 12 + 12 bulan dua periode, masing-masing membayar IV & War di muka.
+   */
+  periods: { start: string | null; share: number }[]
 }
 
 export function hullInstallmentParts(slip: PlacingSlip): HullInstallmentParts | null {
@@ -29,12 +36,84 @@ export function hullInstallmentParts(slip: PlacingSlip): HullInstallmentParts | 
   const gross = totalPremium(slip)
   const total = slipInstallmentBase(slip)
   const ratio = gross ? total / gross : 0
-  const { premium } = hullSectionTotals(slip.hullSchedule.vessels)
-  const hm = roundCents(premium.hm * ratio)
-  const iv = roundCents(premium.iv * ratio)
+  const byPeriod = hullPeriodPremiums(slip, slip.hullSchedule)
+  const sum = (section: HullSection) =>
+    byPeriod.reduce((s, p) => s + p.premium[section], 0)
+  const hm = roundCents(sum("hm") * ratio)
+  const iv = roundCents(sum("iv") * ratio)
   // War menampung selisih pembulatan supaya jumlah ketiganya sama dengan premi setelah diskon.
   const war = roundCents(total - hm - iv)
-  return { net: { hm, iv, war }, total, charges: slipInstallmentCharges(slip) }
+  const grand = byPeriod.reduce((s, p) => s + p.total, 0)
+  const periods = byPeriod.map((p) => ({
+    start: p.period?.start ?? slip.inceptionDate ?? null,
+    share: grand ? p.total / grand : 1 / byPeriod.length,
+  }))
+  return { net: { hm, iv, war }, total, charges: slipInstallmentCharges(slip), periods }
+}
+
+/**
+ * Cicilan tempat IV & War tiap periode polis dibayar: periode pertama di cicilan 1, periode
+ * berikutnya di cicilan dengan jatuh tempo terdekat ke tanggal mulai periodenya (jatuh tempo H−1
+ * kuartal tetap kena). Tanpa jatuh tempo, menurut porsi periode dari jumlah cicilan.
+ */
+export function hullPeriodInstallmentRows(
+  rows: readonly PremiumInstallment[],
+  parts: HullInstallmentParts
+): number[] {
+  const n = rows.length
+  let prev = 0
+  let before = 0
+  return parts.periods.map((p, k) => {
+    if (k > 0) before += parts.periods[k - 1].share
+    if (k === 0 || n === 0) return 0
+    let best = -1
+    let bestGap = Infinity
+    for (let i = prev + 1; p.start && i < n; i++) {
+      const due = rows[i].dueDate
+      if (!due) continue
+      const gap = Math.abs(daysBetween(p.start, due))
+      if (gap < bestGap) {
+        bestGap = gap
+        best = i
+      }
+    }
+    if (best < 0) best = Math.max(prev + 1, Math.round(n * before))
+    prev = Math.min(best, n - 1)
+    return prev
+  })
+}
+
+/** Bagi satu nominal per periode menurut porsinya; periode terakhir menampung selisih pembulatan. */
+function splitByPeriod(amount: number, parts: HullInstallmentParts) {
+  let used = 0
+  return parts.periods.map((p, k) => {
+    if (k === parts.periods.length - 1) return roundCents(amount - used)
+    const value = roundCents(amount * p.share)
+    used = roundCents(used + value)
+    return value
+  })
+}
+
+/** Premi IV atau War per cicilan dengan pola di muka: tiap periode di cicilan awal periodenya. */
+function advanceRows(
+  rows: readonly PremiumInstallment[],
+  parts: HullInstallmentParts,
+  section: Exclude<HullSection, "hm">
+) {
+  const index = hullPeriodInstallmentRows(rows, parts)
+  const amounts = splitByPeriod(parts.net[section], parts)
+  const out = rows.map(() => 0)
+  index.forEach((i, k) => {
+    if (i < out.length) out[i] = roundCents(out[i] + amounts[k])
+  })
+  return out
+}
+
+/** Premi IV & War yang dibayar di muka per cicilan. */
+export function hullAdvanceByRow(rows: readonly PremiumInstallment[], parts: HullInstallmentParts) {
+  const iv = advanceRows(rows, parts, "iv")
+  const war = advanceRows(rows, parts, "war")
+  return iv.map((v, i) => roundCents(v + war[i]))
 }
 
 /** Pola IV & War di cicilan 1 berlaku bila dinyalakan dan premi H&M ada. */
@@ -42,17 +121,16 @@ export function usesIvWarInAdvance(slip: PlacingSlip, parts = hullInstallmentPar
   return Boolean(parts && slip.hullSchedule?.ivWarInAdvance && parts.net.hm > 0)
 }
 
-const inAdvance = (parts: HullInstallmentParts) => roundCents(parts.net.iv + parts.net.war)
-
 /** Persen tersimpan (dari premi total) menjadi persen dari H&M untuk editor cicilan. */
 export function toHmInstallments(
   rows: readonly PremiumInstallment[] | undefined,
   parts: HullInstallmentParts
 ): PremiumInstallment[] {
-  const advance = inAdvance(parts)
-  return (rows ?? []).map((r, i) => ({
+  const list = rows ?? []
+  const advance = hullAdvanceByRow(list, parts)
+  return list.map((r, i) => ({
     ...r,
-    pct: (((parts.total * r.pct) / 100 - (i === 0 ? advance : 0)) / parts.net.hm) * 100,
+    pct: (((parts.total * r.pct) / 100 - advance[i]) / parts.net.hm) * 100,
   }))
 }
 
@@ -61,11 +139,11 @@ export function fromHmInstallments(
   rows: readonly PremiumInstallment[],
   parts: HullInstallmentParts
 ): PremiumInstallment[] {
-  const advance = inAdvance(parts)
   if (!parts.total) return rows.map((r) => ({ ...r }))
+  const advance = hullAdvanceByRow(rows, parts)
   return rows.map((r, i) => ({
     ...r,
-    pct: (((parts.net.hm * r.pct) / 100 + (i === 0 ? advance : 0)) / parts.total) * 100,
+    pct: (((parts.net.hm * r.pct) / 100 + advance[i]) / parts.total) * 100,
   }))
 }
 
@@ -81,7 +159,8 @@ export interface HullInstallmentRow {
 
 /**
  * Rincian tiap cicilan per section. Pola IV & War di muka: H&M dibagi persen H&M, IV dan War di
- * cicilan 1. Tanpa pola itu, tiap section dibagi dengan persen yang sama.
+ * cicilan 1 (12 + 12 bulan: cicilan awal tiap periode polis). Tanpa pola itu, tiap section dibagi
+ * dengan persen yang sama.
  */
 export function hullInstallmentBreakdown(slip: PlacingSlip): HullInstallmentRow[] {
   const parts = hullInstallmentParts(slip)
@@ -90,7 +169,7 @@ export function hullInstallmentBreakdown(slip: PlacingSlip): HullInstallmentRow[
   const advance = usesIvWarInAdvance(slip, parts)
   const split = (section: HullSection) =>
     advance && section !== "hm"
-      ? rows.map((_, i) => (i === 0 ? parts.net[section] : 0))
+      ? advanceRows(rows, parts, section)
       : installmentAmounts(advance ? toHmInstallments(rows, parts) : rows, parts.net[section])
   const hm = split("hm")
   const iv = split("iv")

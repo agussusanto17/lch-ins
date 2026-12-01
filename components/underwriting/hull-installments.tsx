@@ -8,8 +8,10 @@ import type { PlacingSlip } from "@/lib/data"
 import { dateShort, num } from "@/lib/format"
 import {
   fromHmInstallments,
+  hullAdvanceByRow,
   hullInstallmentBreakdown,
   hullInstallmentParts,
+  hullPeriodInstallmentRows,
   toHmInstallments,
   usesIvWarInAdvance,
 } from "@/lib/hull-installments"
@@ -37,6 +39,10 @@ export function HullInstallments({
   const breakdown = hullInstallmentBreakdown(slip)
   const sections = activeHullSections(schedule)
   const currency = slip.currency || "IDR"
+  // Periode 12 + 12 bulan: IV & War tiap periode polis di cicilan awal periodenya.
+  const multi = parts.periods.length > 1
+  const periodRows = multi ? hullPeriodInstallmentRows(rows, parts) : []
+  const ROMAN = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"]
 
   // Ganti pola: jumlah cicilan dan jatuh tempo tetap, persennya dibagi rata pada dasar yang baru.
   function setAdvance(on: boolean) {
@@ -58,8 +64,11 @@ export function HullInstallments({
           onCheckedChange={setAdvance}
         />
         <FieldLabel htmlFor="hull-iv-war-advance" className="font-normal">
-          IV &amp; War dibayar penuh di cicilan 1, persen cicilan untuk premi H&amp;M (H&amp;M payable
-          quarterly in advance, IV &amp; War in advance)
+          {multi
+            ? "IV & War dibayar penuh di cicilan pertama tiap periode polis"
+            : "IV & War dibayar penuh di cicilan 1"}
+          , persen cicilan untuk premi H&amp;M (H&amp;M payable quarterly in advance, IV &amp; War
+          in advance)
         </FieldLabel>
       </Field>
       <InstallmentEditor
@@ -68,7 +77,17 @@ export function HullInstallments({
           onChange({ premiumInstallments: advance ? fromHmInstallments(next, parts) : next })
         }
         base={advance ? parts.net.hm : parts.total}
-        charges={advance ? roundCents(parts.net.iv + parts.net.war + parts.charges) : parts.charges}
+        charges={
+          advance && !multi ? roundCents(parts.net.iv + parts.net.war + parts.charges) : parts.charges
+        }
+        extras={advance && multi ? hullAdvanceByRow(rows, parts) : undefined}
+        note={
+          advance && multi && rows.length
+            ? `Premi IV & War dibayar di muka per periode polis: ${periodRows
+                .map((row, k) => `periode ${ROMAN[k] ?? k + 1} di cicilan ke-${row + 1}`)
+                .join(", ")}.`
+            : undefined
+        }
         currency={currency}
         inceptionDate={slip.periodTba ? null : slip.inceptionDate}
         expiryDate={slip.periodTba ? null : slip.expiryDate}
@@ -76,7 +95,7 @@ export function HullInstallments({
         hint="Tidak dicetak di slip; jadwalnya ikut ke Policy Database saat polis dicatat dari CI."
         baseLabel={advance ? "premi H&M setelah diskon" : undefined}
         chargesLabel={
-          advance
+          advance && !multi
             ? parts.charges > 0
               ? "premi IV & War, admin cost, dan stamp duty"
               : "premi IV & War"

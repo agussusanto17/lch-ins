@@ -1133,7 +1133,13 @@ function withHullRows(input: PlacingSlipInput, cobName: string): PlacingSlipInpu
   const schedule = normalizeCob(cobName) === HULL_COB ? cleanHullSchedule(input.hullSchedule) : null
   if (!schedule) return input
   const rows = hullSlipRows(
-    { interestItems: input.interestItems ?? [], rateLines: input.rateLines ?? [] },
+    {
+      interestItems: input.interestItems ?? [],
+      rateLines: input.rateLines ?? [],
+      inceptionDate: input.inceptionDate ?? null,
+      expiryDate: input.expiryDate ?? null,
+      periodTba: input.periodTba ?? false,
+    },
     schedule
   )
   return { ...input, hullSchedule: schedule, ...rows }

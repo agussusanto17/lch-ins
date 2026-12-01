@@ -86,7 +86,8 @@ import {
   hullClauseGroupsForForm,
   hullClauseOptions,
   hullClauseOrder,
-  hullSectionTotals,
+  hullPolicyPeriods,
+  hullSlipPremium,
   isVesselDetailLabel,
   usesHullSchedule,
   vesselSummaryText,
@@ -734,7 +735,9 @@ function SlipEditor({
   const hull = usesHullSchedule(slip)
   /** Jadwal kapal slip Marine Hull yang memakainya, untuk kelompok klausula dan baris Vessel(s). */
   const hullSchedule = usesHullSchedule(slip) ? slip.hullSchedule : null
-  const hullPremiums = slip.hullSchedule ? hullSectionTotals(slip.hullSchedule.vessels).premium : null
+  // Periode lebih dari 12 bulan (12 + 12 months): premi semua periode polis.
+  const hullPremiums = slip.hullSchedule ? hullSlipPremium(slip, slip.hullSchedule) : null
+  const hullPeriods = hullSchedule ? hullPolicyPeriods(slip) : []
   // Polis multi tahun Motor Vehicle: premi per tahun polis (contoh polis MAG PT Diraja Traillindo).
   const multiYears = isMotor ? policyYears(slip) : []
   const lastYear = multiYears[multiYears.length - 1]
@@ -2490,6 +2493,16 @@ function SlipEditor({
                     Premi dihitung dari jadwal kapal di Interest Insured: nilai × rate per kapal per
                     section.
                   </p>
+                  {hullPeriods.length > 1 ? (
+                    <p className="text-xs text-muted-foreground">
+                      Periode slip dibagi {hullPeriods.length} periode polis (
+                      {hullPeriods
+                        .map((p) => `${dateShort(p.start)} – ${dateShort(p.end)}`)
+                        .join("; ")}
+                      ). Premi jadwal kapal berlaku per 12 bulan, jadi premi di bawah adalah jumlah
+                      semua periode. Cetak PERIOD per periode seperti QS Patria 12 + 12 months.
+                    </p>
+                  ) : null}
                   <ul className="flex flex-col gap-1">
                     {activeHullSections(slip.hullSchedule).map((section) => (
                       <li key={section.key} className="flex justify-between gap-3">

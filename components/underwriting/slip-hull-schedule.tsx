@@ -35,6 +35,7 @@ import {
   hullSectionPremium,
   hullSectionRate,
   hullSectionValue,
+  hullPolicyPeriods,
   hullTotals,
   premiumChangePct,
   vesselPremium,
@@ -86,6 +87,7 @@ export function SlipHullSchedule({
   const sections = HULL_SLIP_SECTIONS[format]
   const currency = slip.currency || "IDR"
   const totals = hullTotals(vessels)
+  const periods = hullPolicyPeriods(slip)
   const policyYear = hullPolicyYear(slip.inceptionDate)
   const hasPrevious = format === "mhl" && vessels.some((v) => v.previous)
   const previous = hasPrevious ? hullTotals(vessels, true) : null
@@ -282,6 +284,9 @@ export function SlipHullSchedule({
               Klik nama kapal untuk mengubah atau menghapusnya. Premi per section = nilai × rate. TSI per
               kapal = H&amp;M + IV{format === "mhl" ? " (+AOI)" : ""}, atau nilai War bila lebih besar; War
               tidak dijumlahkan lagi karena menjamin nilai kapal yang sama.
+              {periods.length > 1
+                ? ` Premi di jadwal per 12 bulan; slip ini ${periods.length} periode polis, jadi premi slip dihitung per periode lalu dijumlah.`
+                : ""}
             </span>
           )}
         </div>
