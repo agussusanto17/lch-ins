@@ -2,7 +2,7 @@
 
 - **Tanggal:** 2026-12-01
 - **Branch:** `feat/hull-klausula-beberapa-section`
-- **PR:** (diisi setelah PR dibuat)
+- **PR:** #337
 - **Dikerjakan oleh:** Agus Susanto dengan Claude Code
 
 ## Latar belakang
