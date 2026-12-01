@@ -352,6 +352,35 @@ export function OrdinalDate({ value }: { value: string | null | undefined }) {
   )
 }
 
+const ROMAN = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"]
+
+/** Romawi periode polis: I, II, …. */
+export function periodRoman(no: number) {
+  return ROMAN[no - 1] ?? String(no)
+}
+
+/** Lama periode polis seperti QS Patria 2026: "12 MONTHS", atau hari bila tidak bulat bulan. */
+export function periodLengthText(period: HullPolicyPeriod) {
+  return period.months != null ? `${period.months} MONTHS` : `${period.days} DAYS`
+}
+
+/** "1ST 12 MONTHS POLICY PERIOD" (12 + 12 bulan), akhiran urutan ditulis kecil di atas. */
+function PolicyPeriodName({ period }: { period: HullPolicyPeriod }) {
+  return (
+    <>
+      {period.no}
+      <sup className="text-[0.6em]">{ordinalSuffix(period.no)}</sup> {periodLengthText(period)} POLICY
+      PERIOD
+    </>
+  )
+}
+
+/** Keterangan periode setelah tanggal; diawali koma atau titik ditempel tanpa spasi. */
+function periodNoteText(note: string | undefined) {
+  if (!note) return null
+  return /^[,.;]/.test(note) ? note : ` ${note}`
+}
+
 /** Baris "LABEL : isi" CI Marine Hull; satu baris bisa panjang dan terpotong halaman. */
 interface CiRow {
   label: string
@@ -489,40 +518,7 @@ function hasHullConditions(slip: PlacingSlip) {
   )
 }
 
-const ROMAN = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"]
-
-/** Romawi periode polis: I, II, …. */
-export function periodRoman(no: number) {
-  return ROMAN[no - 1] ?? String(no)
-}
-
-/** Lama periode polis seperti QS Patria 2026: "12 MONTHS", atau hari bila tidak bulat bulan. */
-export function periodLengthText(period: HullPolicyPeriod) {
-  return period.months != null ? `${period.months} MONTHS` : `${period.days} DAYS`
-}
-
-/** "1ST 12 MONTHS POLICY PERIOD", akhiran urutan ditulis kecil di atas. */
-function PolicyPeriodName({ period }: { period: HullPolicyPeriod }) {
-  return (
-    <>
-      {period.no}
-      <sup className="text-[0.6em]">{ordinalSuffix(period.no)}</sup> {periodLengthText(period)} POLICY
-      PERIOD
-    </>
-  )
-}
-
-/** Keterangan periode setelah tanggal; diawali koma atau titik ditempel tanpa spasi. */
-function periodNoteText(note: string | undefined) {
-  if (!note) return null
-  return /^[,.;]/.test(note) ? note : ` ${note}`
-}
-
-/**
- * PERIOD seperti CI: 22ND DECEMBER 2025 TO 21ST DECEMBER 2026 BOTH DAYS INCLUSIVE, …. Periode lebih
- * dari 12 bulan dicetak per periode polis seperti QS Patria 2026: I) … (1ST 12 MONTHS POLICY
- * PERIOD), II) … (2ND 12 MONTHS POLICY PERIOD).
- */
+/** PERIOD seperti CI: 22ND DECEMBER 2025 TO 21ST DECEMBER 2026 BOTH DAYS INCLUSIVE, …. */
 function hullPeriodRow(slip: PlacingSlip): CiRow {
   const custom = slip.periodLabel?.trim()
   const label = custom && custom !== DEFAULT_PERIOD_LABEL ? custom : "Period"
@@ -530,6 +526,8 @@ function hullPeriodRow(slip: PlacingSlip): CiRow {
   if (slip.periodText?.trim() || slip.periodTba || slip.periodEndText?.trim() || !slip.inceptionDate)
     return { label, value: <p className="whitespace-pre-line">{slipPeriodRow(slip)[1]}</p> }
   const note = slip.periodNote?.trim()
+  // Lebih dari 12 bulan: per periode polis seperti QS Patria 2026, I) … (1ST 12 MONTHS POLICY
+  // PERIOD), II) … (2ND 12 MONTHS POLICY PERIOD).
   const periods = hullPolicyPeriods(slip)
   if (periods.length)
     return {
