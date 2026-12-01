@@ -2,6 +2,7 @@
 
 - **Tanggal:** 2026-12-01
 - **Branch:** `fix/marine-hull-deductible-clause-12`
+- **PR:** #336
 - **Dikerjakan oleh:** Zero bersama Antigravity
 
 ## Latar belakang
