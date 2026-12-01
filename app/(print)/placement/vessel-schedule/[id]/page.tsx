@@ -8,7 +8,7 @@ import { getPlacingSlipById } from "@/lib/server/placing-slips"
 
 export const metadata: Metadata = { title: "Jadwal Kapal — LCH Insurance Brokers" }
 
-/** Lampiran jadwal kapal slip Marine Hull, landscape (format Patria A4, MHL A3). */
+/** Lampiran jadwal kapal slip Marine Hull, A4 landscape untuk semua format. */
 export default async function Page({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
   const slip = await getPlacingSlipById(id)
