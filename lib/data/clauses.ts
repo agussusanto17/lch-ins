@@ -1,3 +1,4 @@
+import { clauseMasterId } from "@/lib/clause-groups"
 import type { Clause, ClauseOverride } from "./types"
 
 /**
@@ -263,7 +264,8 @@ export interface ResolvedClause {
 
 /**
  * Klausula satu slip: isi master (`pool` dari database, fallback CLAUSES), ditimpa override slip.
- * Dipakai form maupun dokumen cetak supaya hasilnya selalu sama.
+ * Dipakai form maupun dokumen cetak supaya hasilnya selalu sama. `id` tetap kunci klausula slip;
+ * pemasangan kedua klausula master (`<id>#2`) mengambil isi masternya.
  */
 export function resolveSlipClauses(
   slip: {
@@ -273,7 +275,11 @@ export function resolveSlipClauses(
   pool?: { id: string; title: string; wording: string }[]
 ): ResolvedClause[] {
   return slip.clauseIds.flatMap((id) => {
-    const master = pool?.find((c) => c.id === id) ?? CLAUSES.find((c) => c.id === id)
+    const masterId = clauseMasterId(id)
+    const master =
+      pool?.find((c) => c.id === id) ??
+      pool?.find((c) => c.id === masterId) ??
+      CLAUSES.find((c) => c.id === masterId)
     const override = slip.clauseOverrides?.[id]
     if (!master && !override) return []
     return [

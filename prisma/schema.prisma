@@ -1420,7 +1420,9 @@ model SlipClause {
   /// berlaku untuk keduanya punya satu baris per section. COB lain selalu 1.
   section     Int     @default(1) @db.SmallInt
   /// Judul kelompok klausul di slip tanpa section, misalnya "Extensions" atau
-  /// "General Conditions". Kosong berarti kelompok tanpa judul.
+  /// "General Conditions". Kosong berarti kelompok tanpa judul. Klausula yang
+  /// sama boleh di beberapa kelompok, satu baris per kelompok (section Marine
+  /// Hull jadwal kapal, token "hull:iv" dst.).
   groupTitle  String? @map("group_title")
   sortOrder   Int     @default(0) @map("sort_order")
 
@@ -1430,7 +1432,7 @@ model SlipClause {
   slip   PlacingSlip @relation(fields: [slipId], references: [id], onDelete: Cascade)
   clause Clause      @relation(fields: [clauseId], references: [id])
 
-  @@unique([slipId, section, clauseId])
+  @@unique([slipId, section, clauseId, groupTitle])
   @@index([slipId, sortOrder])
   @@map("slip_clauses")
 }

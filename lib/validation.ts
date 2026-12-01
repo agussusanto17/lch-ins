@@ -1,5 +1,6 @@
 import * as z from "zod"
 
+import { clauseMasterId } from "@/lib/clause-groups"
 import type { PlacingSlip } from "@/lib/data/types"
 
 export type FieldErrors = Record<string, string>
@@ -88,10 +89,11 @@ export function validateClauseUniquenessAcrossSections(
   titleLookup?: (id: string) => string | undefined
 ): string[] {
   const issues: string[] = []
+  const masters = (ids: string[] | undefined) => new Set((ids ?? []).map(clauseMasterId))
   const groups = [
-    new Set(slip.clauseIdsGeneral ?? []),
-    new Set(slip.clauseIds ?? []),
-    new Set(slip.clauseIdsSection2 ?? []),
+    masters(slip.clauseIdsGeneral),
+    masters(slip.clauseIds),
+    masters(slip.clauseIdsSection2),
   ]
   const seen = new Map<string, number>()
   for (const group of groups) {

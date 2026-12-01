@@ -47,7 +47,12 @@ import { deleteStoredFiles } from "@/lib/server/stored-files"
 import { PARTICIPANT_LIMITS } from "@/lib/slip-participants"
 import { cleanBenefitSchedule, type BenefitSchedule } from "@/lib/benefit-schedule"
 import { cleanHealthPremium, healthSlipRows, type HealthPremium } from "@/lib/health-premium"
-import { cleanClauseGroups, groupedClauseOrder } from "@/lib/clause-groups"
+import {
+  clauseCopyKey,
+  clauseMasterId,
+  cleanClauseGroups,
+  groupedClauseOrder,
+} from "@/lib/clause-groups"
 import { usesItemRates } from "@/lib/slip-items"
 import { slipRiskLocationText } from "@/lib/slip-locations"
 import { cobLookupKeys } from "@/lib/server/cob"
@@ -634,7 +639,8 @@ function toPlacingSlipRecord(
   }))
 
   // Clauses & Overrides, per section. Section 0 (tanpa section) dan 2 hanya
-  // dipakai slip Property.
+  // dipakai slip Property. Klausula master yang sama di kelompok lain (section
+  // Marine Hull) mendapat kunci `<id>#2` dst.
   const clauseSet = (section: number) => {
     const ids: string[] = []
     const overrides: Record<string, ClauseOverride> = {}
@@ -642,11 +648,12 @@ function toPlacingSlipRecord(
     const groups: Record<string, string> = {}
     for (const cl of raw.clauses) {
       if (cl.section !== section) continue
-      ids.push(cl.clauseId)
-      copies[cl.clauseId] = { title: cl.title, wording: cl.wordingHtml }
-      if (cl.groupTitle) groups[cl.clauseId] = cl.groupTitle
+      const key = clauseCopyKey(cl.clauseId, ids)
+      ids.push(key)
+      copies[key] = { title: cl.title, wording: cl.wordingHtml }
+      if (cl.groupTitle) groups[key] = cl.groupTitle
       if (cl.isEdited) {
-        overrides[cl.clauseId] = {
+        overrides[key] = {
           title: cl.title,
           wording: cl.wordingHtml,
         }
@@ -1356,16 +1363,22 @@ async function insertSlipClauses(
   const saved: SlipClauseTitle[] = []
   for (const { section, ids, overrides } of sections) {
     let clIdx = 0
-    for (const clId of new Set(ids ?? [])) {
+    // Satu baris per klausula per kelompok: klausula master yang sama boleh di beberapa kelompok
+    // (section Marine Hull, Harry 1 Desember 2026), tidak dua kali di kelompok yang sama.
+    const placed = new Set<string>()
+    for (const key of new Set(ids ?? [])) {
+      const groupTitle = section === 1 ? (groups?.[key] ?? null) : null
+      const slot = `${clauseMasterId(key)}\n${groupTitle ?? ""}`
+      if (placed.has(slot)) continue
       const clause = await tx.clause.findUnique({
-        where: { id: clId },
+        where: { id: clauseMasterId(key) },
         select: { id: true, title: true, wordingHtml: true },
       })
 
       if (clause) {
-        const override = overrides?.[clId]
+        placed.add(slot)
+        const override = overrides?.[key]
         const title = override?.title || clause.title
-        const groupTitle = section === 1 ? (groups?.[clause.id] ?? null) : null
         await tx.slipClause.create({
           data: {
             slipId,
