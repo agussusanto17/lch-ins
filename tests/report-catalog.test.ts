@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 
+import { canAccess } from "../lib/access"
 import {
   defaultReportPeriod,
   REPORTS,
@@ -35,6 +36,22 @@ test("report klaim hanya untuk role yang melihat bagian Klaim di Report Operatio
     "reserve-basis",
     "laporan-mom",
   ])
+})
+
+test("Finance dan Accounting mengambil report Produksi dan Finance, tanpa report klaim", () => {
+  // Agus, 2 Desember 2026: menu Report dibuka untuk Finance dan Accounting (Reserve Basis, MOM).
+  for (const role of ["finance", "accounting"]) {
+    const groups = visibleReports((path) => canAccess([role], path), [role])
+    assert.deepEqual(
+      groups.map((g) => [g.division, g.reports.map((r) => r.id)]),
+      [
+        ["Produksi", ["rekap-produksi", "produksi-ojk"]],
+        ["Finance", ["reserve-basis", "laporan-mom"]],
+      ],
+      role
+    )
+  }
+  assert.deepEqual(visibleReports((path) => canAccess(["policy_admin"], path), ["policy_admin"]), [])
 })
 
 test("setiap report punya menu hak akses", () => {

@@ -42,7 +42,7 @@ test("only admin can access Master Data and Master Clauses", () => {
   }
 })
 
-test("ACCESS_MATRIX restricts master menus to admin and opens reports read-only to marketing, claim, and direksi", () => {
+test("ACCESS_MATRIX restricts master menus to admin and opens reports read-only to the other roles except policy admin", () => {
   const adminOnly = [
     "kelola",
     "tidak",
@@ -56,16 +56,19 @@ test("ACCESS_MATRIX restricts master menus to admin and opens reports read-only 
   for (const path of ["/master-data", "/placement/master-clauses"]) {
     assert.deepEqual(ACCESS_MATRIX[path], adminOnly)
   }
-  assert.deepEqual(ACCESS_MATRIX["/reports"], [
-    "kelola", // admin
-    "lihat", // marketing
-    "kelola", // placement
-    "lihat", // claim
-    "tidak", // finance
-    "tidak", // accounting
-    "lihat", // direksi
-    "tidak", // policy_admin
-  ])
+  // Report Operational dan menu Report sama (Finance dan Accounting Lihat sejak 2 Desember 2026).
+  for (const path of ["/reports", "/report-excel"]) {
+    assert.deepEqual(ACCESS_MATRIX[path], [
+      "kelola", // admin
+      "lihat", // marketing
+      "kelola", // placement
+      "lihat", // claim
+      "lihat", // finance
+      "lihat", // accounting
+      "lihat", // direksi
+      "tidak", // policy_admin
+    ])
+  }
 })
 
 test("placement can manage the reports menu", () => {
@@ -73,14 +76,17 @@ test("placement can manage the reports menu", () => {
   assert.equal(canAccess(["placement"], "/reports/export"), true)
 })
 
-test("marketing, claim, and direksi can view Report Operational but not manage it", () => {
-  for (const role of ["marketing", "claim", "direksi"]) {
-    assert.equal(canAccess([role], "/reports"), true, `${role} should open /reports`)
-    assert.equal(canManage([role], "/reports"), false, `${role} should not manage /reports`)
+test("marketing, claim, finance, accounting, and direksi can view the reports but not manage them", () => {
+  for (const path of ["/reports", "/report-excel"]) {
+    for (const role of ["marketing", "claim", "finance", "accounting", "direksi"]) {
+      assert.equal(canAccess([role], path), true, `${role} should open ${path}`)
+      assert.equal(canManage([role], path), false, `${role} should not manage ${path}`)
+    }
+    assert.equal(canAccess(["policy_admin"], path), false, `policy_admin should not open ${path}`)
   }
-  for (const role of ["finance", "accounting", "policy_admin"]) {
-    assert.equal(canAccess([role], "/reports"), false, `${role} should not open /reports`)
-  }
+  // Finance dan Accounting tidak termasuk role yang melihat data klaim di report.
+  assert.equal(canSeeReportClaims(["finance"]), false)
+  assert.equal(canSeeReportClaims(["accounting"]), false)
 })
 
 test("Report Operational hides claims only from placement without a claim-visible role", () => {
