@@ -18,6 +18,7 @@ import {
   hullColumnTitle,
   hullMhlPart,
   hullPeriodPremiums,
+  hullPeriodRoman,
   hullPolicyPeriods,
   hullPolicyYear,
   hullScheduleColumns,
@@ -283,13 +284,6 @@ export function OrdinalDate({ value }: { value: string | null | undefined }) {
   )
 }
 
-const ROMAN = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"]
-
-/** Romawi periode polis: I, II, …. */
-export function periodRoman(no: number) {
-  return ROMAN[no - 1] ?? String(no)
-}
-
 /** Lama periode polis seperti QS Patria 2026: "12 MONTHS", atau hari bila tidak bulat bulan. */
 export function periodLengthText(period: HullPolicyPeriod) {
   return period.months != null ? `${period.months} MONTHS` : `${period.days} DAYS`
@@ -493,7 +487,7 @@ function hullPeriodRow(slip: PlacingSlip): CiRow {
         <div className="grid grid-cols-[auto_auto_minmax(0,1fr)] gap-x-3 gap-y-1">
           {periods.map((p) => (
             <Fragment key={p.no}>
-              <span>{periodRoman(p.no)})</span>
+              <span>{hullPeriodRoman(p.no)})</span>
               <span>:</span>
               <p>
                 <OrdinalDate value={p.start} />
@@ -547,7 +541,7 @@ function HullPremiumLines({ slip, schedule, internal }: { slip: PlacingSlip; sch
               {period ? (
                 <tr>
                   <td colSpan={2} className={cn("pb-0.5 font-bold", period.no > 1 && "pt-1.5")}>
-                    {periodRoman(period.no)}) <PolicyPeriodName period={period} />
+                    {hullPeriodRoman(period.no)}) <PolicyPeriodName period={period} />
                   </td>
                 </tr>
               ) : null}

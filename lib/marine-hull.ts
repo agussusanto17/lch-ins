@@ -1029,6 +1029,13 @@ export function hullPolicyPeriods(
   return periods
 }
 
+const ROMAN = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"]
+
+/** Romawi periode polis seperti PERIOD QS Patria 2026: I, II, …. */
+export function hullPeriodRoman(no: number) {
+  return ROMAN[no - 1] ?? String(no)
+}
+
 /** Premi per section satu periode polis, atau setahun bila periode slip 12 bulan atau kurang. */
 export interface HullPeriodPremium {
   period: HullPolicyPeriod | null
