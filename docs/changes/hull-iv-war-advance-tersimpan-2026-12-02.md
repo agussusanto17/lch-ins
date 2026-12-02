@@ -2,7 +2,7 @@
 
 - **Tanggal:** 2026-12-02
 - **Branch:** `fix/hull-iv-war-advance-tersimpan`
-- **PR:** (diisi setelah PR dibuat)
+- **PR:** #344
 - **Dikerjakan oleh:** Agus Susanto dengan Claude Code
 
 ## Latar belakang
