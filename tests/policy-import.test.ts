@@ -1,0 +1,439 @@
+import assert from "node:assert/strict"
+import test from "node:test"
+
+import ExcelJS from "exceljs"
+
+import type { CobOption } from "../lib/form-options"
+import { momReport } from "../lib/mom-report"
+import {
+  draftForSave,
+  fillPolicyImportTemplate,
+  matchCob,
+  matchInsurer,
+  parseRecapDate,
+  policiesFromRows,
+  POLICY_TEMPLATE_EXTRA,
+  stripCode,
+  type ExistingPolicy,
+  type PolicyImportContext,
+  type PolicyImportDraft,
+} from "../lib/policy-import"
+import {
+  RECAP_POLICY_HEADERS,
+  recapPolicyRows,
+  recapRows,
+  type RecapPolicy,
+} from "../lib/production-recap"
+import { reserveBasis } from "../lib/reserve-basis"
+
+/** Upload polis format Per Polis (Agus dan Harry, 2 Desember 2026). */
+
+const MAG = "PT Asuransi Multi Artha Guna Tbk"
+const ASTRA = "PT Asuransi Astra Buana"
+
+const COBS = [
+  {
+    id: "cob-01",
+    code: "01",
+    label: "Property",
+    covers: [{ id: "cv-0101", code: "0101", name: "Property All Risk" }],
+    deductibles: [],
+  },
+  {
+    id: "cob-03",
+    code: "03",
+    label: "Marine Cargo",
+    covers: [{ id: "cv-0301", code: "0301", name: "Marine Cargo" }],
+    deductibles: [],
+  },
+] as unknown as CobOption[]
+
+const existing = (over: Partial<ExistingPolicy>): ExistingPolicy => ({
+  id: "p-old",
+  policyNo: "OLD/001",
+  type: "Baru",
+  insuredName: "PT LAMA",
+  cob: "Property",
+  insurer: MAG,
+  inceptionDate: "2026-01-01",
+  expiryDate: "2026-12-31",
+  currency: "IDR",
+  premium: 1_000_000,
+  slipPart: null,
+  parentPolicyId: null,
+  placingSlipId: null,
+  ...over,
+})
+
+const context = (policies: ExistingPolicy[] = []): PolicyImportContext => ({
+  cobs: COBS,
+  insurers: [MAG, ASTRA, "PT Asuransi Central Asia"],
+  currencies: ["IDR", "USD"],
+  clients: [{ id: "4f1c1c1e-1b8a-4f8f-9e7a-2f4f6d6b2a10", name: "PT Bali Permai Crafindo" }],
+  policies,
+})
+
+const HEADERS = [...RECAP_POLICY_HEADERS, ...POLICY_TEMPLATE_EXTRA] as string[]
+
+/** Satu baris file dari kolom yang diisi; kolom lain kosong. */
+function row(values: Record<string, unknown>): unknown[] {
+  return HEADERS.map((h) => values[h] ?? null)
+}
+
+const base = {
+  policyno: "PAR/2026/0001",
+  tipe: "NEW",
+  sdate: "01/15/2026",
+  edate: "01/15/2027",
+  insured: "D45BP00001 - PT Bali Permai Crafindo",
+  cob: "01 - PROPERTY",
+  toc: "0101 - Property All Risk",
+  asuransi: "MAG",
+  currency: "IDR",
+}
+
+test("tanggal Rekap MM/DD/YYYY, nama asuransi singkatan, kode di depan nama", () => {
+  assert.equal(parseRecapDate("05/01/2026"), "2026-05-01")
+  // Angka pertama lebih dari 12: hari/bulan.
+  assert.equal(parseRecapDate("31/12/2026"), "2026-12-31")
+  assert.equal(parseRecapDate("2026-02-30"), null)
+  assert.equal(parseRecapDate(new Date(Date.UTC(2026, 6, 4))), "2026-07-04")
+  assert.equal(parseRecapDate(46023), "2026-01-01")
+  assert.equal(matchInsurer("MAG", [MAG, ASTRA]), MAG)
+  assert.equal(matchInsurer("pt asuransi multi artha guna tbk.", [MAG]), MAG)
+  assert.equal(matchInsurer("Astra Buana", [MAG, ASTRA]), ASTRA)
+  assert.equal(matchInsurer("LIPPO", [MAG, ASTRA]), null)
+  // Singkatan yang cocok dengan dua asuransi tidak dipakai.
+  assert.equal(matchInsurer("AB", [ASTRA, "PT Asuransi Artha Bersama"]), null)
+  assert.equal(matchInsurer("AB", [ASTRA, "PT Asuransi Bintang"]), ASTRA)
+  assert.equal(matchCob("03 - MARINE CARGO", COBS)?.label, "Marine Cargo")
+  assert.equal(matchCob("Marine Cargo", COBS)?.label, "Marine Cargo")
+  assert.equal(matchCob("PAR", COBS), null)
+  assert.equal(stripCode("D45BL00001 - BUANA LINTAS LAUTAN TBK"), "BUANA LINTAS LAUTAN TBK")
+  assert.equal(stripCode("PT. ABC - XYZ"), "PT. ABC - XYZ")
+})
+
+test("baris per asuransi digabung jadi satu polis co-insurance, cicilan dijumlah", () => {
+  const rows = [
+    ["Template upload polis"],
+    HEADERS,
+    // MAG 60%: dua baris cicilan, masing-masing 30 jt.
+    row({
+      ...base,
+      Premium_Gross_OC: 30_000_000,
+      Premium_Discount_OC: -1_500_000,
+      Commission_OC: -4_500_000,
+      EF_OC: -3_000_000,
+      "O/I-SPONSORSHIP_OC": -500_000,
+      "MARKETING-CASHBACK_OC": 1_000_000,
+      TSI: 10_000_000_000,
+      Object: "Gudang Denpasar",
+    }),
+    row({ ...base, Premium_Gross_OC: 30_000_000, Premium_Discount_OC: -1_500_000, Commission_OC: -4_500_000, EF_OC: -3_000_000 }),
+    // Astra 40%.
+    row({ ...base, asuransi: ASTRA, Premium_Gross_OC: 40_000_000, Premium_Discount_OC: -2_000_000, Commission_OC: -6_000_000 }),
+  ]
+  const result = policiesFromRows(rows, context())
+  assert.deepEqual(result.errors, [])
+  assert.equal(result.read, 3)
+  assert.equal(result.drafts.length, 1)
+  const d = result.drafts[0]
+  assert.deepEqual(d.rows, [3, 4, 5])
+  assert.equal(d.type, "Baru")
+  assert.equal(d.insuredName, "PT Bali Permai Crafindo")
+  // Klien dengan nama sama di Database Klien ditautkan.
+  assert.equal(d.clientId, "4f1c1c1e-1b8a-4f8f-9e7a-2f4f6d6b2a10")
+  assert.equal(d.cob, "Property")
+  assert.equal(d.typeOfCover, "Property All Risk")
+  assert.equal(d.inceptionDate, "2026-01-15")
+  assert.equal(d.expiryDate, "2027-01-15")
+  assert.equal(d.premium, 100_000_000)
+  assert.equal(d.discountAmount, 5_000_000)
+  assert.equal(d.brokeragePct, 15)
+  assert.equal(d.sumInsured, 10_000_000_000)
+  assert.equal(d.riskLocation, "Gudang Denpasar")
+  assert.equal(d.sponsorshipAmount, 500_000)
+  assert.equal(d.cashbackAmount, 1_000_000)
+  assert.deepEqual(d.insurers, [
+    { insurer: MAG, share: 60, role: "As Leader", additionalFeePct: 10 },
+    { insurer: ASTRA, share: 40, role: "As Member", additionalFeePct: 0 },
+  ])
+  assert.equal(d.duplicate, "")
+  assert.equal("rows" in draftForSave(d), false)
+})
+
+test("Rekap Produksi menulis ulang nilai file dari polis hasil upload", () => {
+  const rows = [
+    HEADERS,
+    row({
+      ...base,
+      Premium_Gross_OC: 60_000_000,
+      Premium_Discount_OC: -3_000_000,
+      Commission_OC: -9_000_000,
+      EF_OC: -6_000_000,
+      "O/I-SPONSORSHIP_OC": -500_000,
+      "MARKETING-CASHBACK_OC": 1_000_000,
+      "EXPENSE-COMMISIONS_OC": 750_000,
+      "MARKETING-REFERRAL FEE_OC": 250_000,
+      "MARKETING-PREMI BEBAN LCH_OC": 100_000,
+      "MARKETING-DISCOUNT BEBAN LCH_OC": 600_000,
+    }),
+    row({ ...base, asuransi: ASTRA, Premium_Gross_OC: 40_000_000, Premium_Discount_OC: -2_000_000, Commission_OC: -6_000_000 }),
+  ]
+  const [d] = policiesFromRows(rows, context()).drafts
+  const recap: RecapPolicy = {
+    policyNo: d.policyNo,
+    parentPolicyNo: null,
+    slipNo: null,
+    type: d.type,
+    endorsementSeq: null,
+    insuredName: d.insuredName,
+    clientName: null,
+    clientType: null,
+    clientCodes: {},
+    sourceCode: null,
+    sourceName: null,
+    cobCode: "01",
+    cobName: "PROPERTY",
+    coverCode: null,
+    coverName: null,
+    periodStart: d.inceptionDate,
+    periodEnd: d.expiryDate,
+    productionDate: d.inceptionDate,
+    recordedDate: "2026-12-02",
+    paidDate: null,
+    currency: d.currency,
+    premium: d.premium,
+    discount: d.discountAmount,
+    additionalDiscountPct: d.additionalDiscountPct,
+    brokeragePct: d.brokeragePct,
+    remarks: null,
+    groupingInsured: null,
+    cobOjkClass: null,
+    placementLocation: null,
+    insurers: d.insurers.map((i) => ({ insurer: i.insurer, share: i.share, additionalFeePct: i.additionalFeePct })),
+    other: {
+      sponsorship: d.sponsorshipAmount,
+      cashback: d.cashbackAmount,
+      commissionExpense: d.commissionExpenseAmount,
+      referralFee: d.referralFeeAmount,
+      lchPremiumExpense: d.lchPremiumExpenseAmount,
+    },
+  }
+  // Satu polis 100 jt: beban dari file dibagi ulang sesuai share (MAG 60%, Astra 40%).
+  const perPolicy = recapPolicyRows([recap])
+  const mag = perPolicy.find((r) => r.asuransi === MAG)!
+  assert.deepEqual(
+    [
+      mag.Premium_Gross_OC,
+      mag.Premium_Discount_OC,
+      mag.Commission_OC,
+      mag.EF_OC,
+      mag["O/I-SPONSORSHIP_OC"],
+      mag["MARKETING-CASHBACK_OC"],
+      mag["EXPENSE-COMMISIONS_OC"],
+      mag["MARKETING-REFERRAL FEE_OC"],
+      mag["MARKETING-PREMI BEBAN LCH_OC"],
+      mag["MARKETING-DISCOUNT BEBAN LCH_OC"],
+    ],
+    [60_000_000, -3_000_000, -9_000_000, -6_000_000, -300_000, 600_000, 450_000, 150_000, 60_000, 360_000]
+  )
+  const total = (key: keyof (typeof perPolicy)[number]) =>
+    perPolicy.reduce((s, r) => s + Number(r[key]), 0)
+  assert.equal(total("O/I-SPONSORSHIP_OC"), -500_000)
+  assert.equal(total("MARKETING-CASHBACK_OC"), 1_000_000)
+  assert.equal(total("MARKETING-DISCOUNT BEBAN LCH_OC"), 600_000)
+
+  // Sheet Rekap Produksi: satu baris per sub akun.
+  const accounts = recapRows([recap])
+    .filter((r) => r.asuransi === MAG)
+    .map((r) => [r["akun pnl"], r["sub akun pnl"], r["(Income)/Beban"]])
+  assert.deepEqual(accounts, [
+    ["INCOME", "COMM", -9_000_000],
+    ["INCOME", "EF", -6_000_000],
+    ["EXPENSE", "MARKETING-DISCOUNT BEBAN LCH", 360_000],
+    ["INCOME", "O/I-SPONSORSHIP", -300_000],
+    ["EXPENSE", "COMM EXPENSE", 450_000],
+    ["EXPENSE", "MARKETING-CASHBACK", 600_000],
+    ["EXPENSE", "MARKETING-REFERRAL FEE", 150_000],
+    ["EXPENSE", "MARKETING-PREMI BEBAN LCH", 60_000],
+  ])
+
+  // Reserve Basis dan Laporan MOM ikut terisi.
+  const [month] = reserveBasis([recap])
+  const r = month.rows[0]
+  assert.deepEqual(
+    [r.sponsorship, r.commissionExpense, r.cashback, r.referralFee, r.lchPremiumExpense, r.marketingDiscount],
+    [-500_000, 750_000, 1_000_000, 250_000, 100_000, 600_000]
+  )
+  const mom = momReport([recap], [], { start: "2026-01-01", end: "2026-01-31" })
+  assert.deepEqual(mom.current.indonesia[0], {
+    // Komisi 15 jt + EF MAG 6 jt.
+    brokerage: 21_000_000,
+    margin: 0,
+    sponsorship: 500_000,
+    commissionExpense: 750_000,
+    cashback: 1_000_000,
+    referralFee: 250_000,
+    marketingDiscount: 600_000,
+    lchPremiumExpense: 100_000,
+  })
+})
+
+test("endorsement di bawah polis di file yang sama disimpan sesudah polis induknya", () => {
+  const rows = [
+    HEADERS,
+    row({
+      ...base,
+      policyno: "PAR/2026/0001",
+      tipe: "ENDORSE",
+      CERTIFICATENO: "PAR/2026/0001-END1",
+      "Tanggal Berlaku": "03/01/2026",
+      Premium_Gross_OC: -10_000_000,
+      Commission_OC: 1_500_000,
+    }),
+    row({ ...base, Premium_Gross_OC: 100_000_000, Commission_OC: -15_000_000 }),
+  ]
+  const result = policiesFromRows(rows, context())
+  assert.deepEqual(result.errors, [])
+  assert.deepEqual(
+    result.drafts.map((d) => [d.type, d.policyNo, d.parentPolicyNo, d.inceptionDate, d.premium, d.brokeragePct]),
+    [
+      ["Baru", "PAR/2026/0001", null, "2026-01-15", 100_000_000, 15],
+      // Pengembalian premi: komisi positif, brokerage tetap 15%.
+      ["Endorsement", "PAR/2026/0001-END1", "PAR/2026/0001", "2026-03-01", -10_000_000, 15],
+    ]
+  )
+})
+
+test("nomor yang sudah ada dilewati; isi sama dengan nomor lain ditandai dobel", () => {
+  const ci = existing({
+    id: "p-ci",
+    policyNo: "001/LCH-PLCMT/CI-PAR/I/2026",
+    insuredName: "PT Bali Permai Crafindo",
+    inceptionDate: "2026-01-15",
+    expiryDate: "2027-01-15",
+    premium: 100_000_000,
+  })
+  const rows = [
+    HEADERS,
+    row({ ...base, Premium_Gross_OC: 100_000_000, Commission_OC: -15_000_000 }),
+    row({ ...base, policyno: "OLD/001", Premium_Gross_OC: 5_000_000 }),
+  ]
+  const result = policiesFromRows(rows, context([ci, existing({})]))
+  assert.deepEqual(result.skipped, [{ rows: [3], policyNo: "OLD/001" }])
+  assert.equal(result.drafts.length, 1)
+  assert.equal(result.drafts[0].duplicate, "DOBEL? isi sama dengan 001/LCH-PLCMT/CI-PAR/I/2026")
+})
+
+test("deklarasi hanya di bawah polis MOP dari slip yang sudah ada", () => {
+  const mop = existing({
+    id: "p-mop",
+    policyNo: "45031124000792",
+    cob: "Marine Cargo",
+    placingSlipId: "slip-1",
+    inceptionDate: "2026-01-01",
+    expiryDate: "2026-12-31",
+  })
+  const cargo = { ...base, cob: "03 - MARINE CARGO", toc: "", policyno: "45031124000792" }
+  const rows = [
+    HEADERS,
+    row({ ...cargo, CERTIFICATENO: "45031124000792-2582", "Tanggal Berlaku": "02/10/2026", Premium_Gross_OC: 500_000, Commission_OC: -75_000, "O/I-MARGIN_OC": -50_000 }),
+    row({ ...cargo, policyno: "MOP/LAIN", CERTIFICATENO: "MOP/LAIN-1", "Tanggal Berlaku": "02/10/2026", Premium_Gross_OC: 500_000 }),
+  ]
+  const result = policiesFromRows(rows, context([mop]))
+  assert.deepEqual(
+    result.drafts.map((d) => [d.type, d.policyNo, d.parentPolicyNo, d.clientPremium]),
+    [["Deklarasi", "45031124000792-2582", "45031124000792", 550_000]]
+  )
+  assert.equal(result.errors.length, 1)
+  assert.match(result.errors[0], /^Baris 3: MOP\/LAIN-1: polis MOP MOP\/LAIN belum ada/)
+})
+
+test("baris salah dilaporkan per nomor baris dan tidak ikut disimpan", () => {
+  const rows = [
+    HEADERS,
+    row({ ...base, asuransi: "LIPPO", Premium_Gross_OC: 1_000_000 }),
+    row({ ...base, policyno: "P2", tipe: "ENDORSE", CERTIFICATENO: "P2-E1", Premium_Gross_OC: 1_000_000 }),
+    // Komisi positif pada polis baru: tanda terbalik.
+    row({ ...base, policyno: "P3", Premium_Gross_OC: 1_000_000, Commission_OC: 150_000 }),
+    row({ ...base, policyno: "P4", Premium_Gross_OC: 1_000_000, Commission_OC: -150_000 }),
+  ]
+  const result = policiesFromRows(rows, context())
+  assert.deepEqual(result.drafts.map((d) => d.policyNo), ["P4"])
+  assert.equal(result.failed, 3)
+  assert.match(result.errors[0], /^Baris 2: asuransi "LIPPO" tidak ada di Master Data/)
+  assert.match(result.errors[1], /^Baris 3: .*Tanggal Berlaku wajib/)
+  assert.match(result.errors[2], /^Baris 4: P3: komisi harus searah dengan premi/)
+})
+
+test("file tanpa kolom wajib ditolak; template berisi kolom Per Polis dan petunjuk", async () => {
+  assert.match(
+    policiesFromRows([["policyno", "tipe"]], context()).fileErrors[0],
+    /^Kolom wajib belum ada: sdate, edate, insured, cob, asuransi, currency, Premium_Gross_OC, Premium_Discount_OC, Commission_OC, /
+  )
+  // Kolom komisi terhapus: ditolak, bukan polis dengan brokerage 0.
+  const noCommission = HEADERS.filter((h) => h !== "Commission_OC")
+  assert.deepEqual(policiesFromRows([noCommission], context()).fileErrors, [
+    "Kolom wajib belum ada: Commission_OC. Pakai template Per Polis.",
+  ])
+  assert.equal(policiesFromRows([["Nama"]], context()).fileErrors.length, 1)
+
+  const wb = new ExcelJS.Workbook()
+  fillPolicyImportTemplate(wb)
+  const read = new ExcelJS.Workbook()
+  await read.xlsx.load(await wb.xlsx.writeBuffer())
+  assert.deepEqual(read.worksheets.map((w) => w.name), ["Per Polis", "Petunjuk"])
+  const headers = (read.getWorksheet("Per Polis")!.getRow(1).values as unknown[]).slice(1)
+  assert.deepEqual(headers, HEADERS)
+  // Kolom yang diisi sistem berwarna abu-abu, kolom wajib kuning.
+  const fill = (h: string) => {
+    const cell = read.getWorksheet("Per Polis")!.getRow(1).getCell(HEADERS.indexOf(h) + 1)
+    return (cell.fill as { fgColor?: { argb?: string } } | undefined)?.fgColor?.argb
+  }
+  assert.equal(fill("Premium_Gross_IDR"), "FFE7E6E6")
+  assert.equal(fill("Premium_Gross_OC"), "FFFFF2CC")
+  assert.equal(fill("Commission_OC"), undefined)
+})
+
+test("format panjang Rekap Produksi ditolak, bukan dibaca sebagai komisi", () => {
+  // Contoh Harry: satu polis punya baris COMM dan O/I-SPONSORSHIP di kolom komisi yang sama.
+  const headers = ["policyno", "tipe", "sdate", "edate", "insured", "cob", "asuransi", "currency", "Premium_Gross_OC", "Premium_Commission_OC", "sub akun pnl"]
+  const line = ["P9", "NEW", "01/15/2026", "01/15/2027", "PT A", "01 - PROPERTY", "MAG", "IDR", 1_000_000]
+  const result = policiesFromRows([headers, [...line, -150_000, "COMM"], [...line, -50_000, "O/I-SPONSORSHIP"]], context())
+  assert.deepEqual(result.drafts, [])
+  assert.match(result.fileErrors[0], /format panjang Rekap Produksi/)
+  // Tanpa kolom sub akun pnl pun, kolom komisi bernama lain ditolak, tidak terbaca 0.
+  const plain = policiesFromRows([headers.slice(0, 10), [...line, -150_000]], context())
+  assert.deepEqual(plain.fileErrors, [
+    "Kolom nilai tidak dikenal: Premium_Commission_OC. Pakai nama kolom dari template Per Polis.",
+  ])
+})
+
+test("nomor yang sudah ada dilewati walau isian lainnya tidak lengkap", () => {
+  const rows = [
+    HEADERS,
+    // Endorsement dari sheet Per Polis tanpa Tanggal Berlaku, sudah tercatat.
+    row({ ...base, tipe: "ENDORSE", CERTIFICATENO: "OLD/001-E1", Premium_Gross_OC: 1 }),
+    row({ ...base, policyno: "OLD/001", asuransi: "LIPPO", Premium_Gross_OC: 1 }),
+    row({ ...base, policyno: "OLD/001", asuransi: "LIPPO", Premium_Gross_OC: 1 }),
+  ]
+  const result = policiesFromRows(rows, context([existing({}), existing({ id: "e1", policyNo: "old/001-e1" })]))
+  assert.deepEqual(result.errors, [])
+  assert.deepEqual(result.skipped, [
+    { rows: [2], policyNo: "OLD/001-E1" },
+    { rows: [3, 4], policyNo: "OLD/001" },
+  ])
+  assert.deepEqual([result.read, result.failed, result.drafts.length], [3, 0, 0])
+})
+
+test("polis tanpa premi: share dibagi rata, sponsorship tetap tercatat", () => {
+  const rows = [
+    HEADERS,
+    row({ ...base, policyno: "SP/1", "O/I-SPONSORSHIP_OC": -793_500 }),
+  ]
+  const [d]: PolicyImportDraft[] = policiesFromRows(rows, context()).drafts
+  assert.equal(d.premium, 0)
+  assert.equal(d.sponsorshipAmount, 793_500)
+  assert.deepEqual(d.insurers.map((i) => [i.insurer, i.share]), [[MAG, 100]])
+})

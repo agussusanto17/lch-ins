@@ -10,6 +10,8 @@ import { participantListSchema } from "@/lib/participant-schema"
 import type { PolicyParticipant } from "@/lib/policy-participants"
 import { DECLARATION_SAVE_BATCH } from "@/lib/declaration-import"
 import { declarationPreset } from "@/lib/open-cover"
+import { POLICY_SAVE_BATCH } from "@/lib/policy-import"
+import { importPolicyDrafts } from "@/lib/server/policy-import"
 import {
   addPolicyFile,
   createPolicies,
@@ -254,6 +256,86 @@ export async function importDeclarationsAction(
     return { ok: true, data }
   } catch (err) {
     return fail(err, "Gagal menyimpan deklarasi")
+  }
+}
+
+const money = z.number().finite("Nilai harus angka")
+
+const importDraftSchema = z
+  .object({
+    type: z.enum(POLICY_TYPES),
+    policyNo: z.string().trim().min(1, "No. polis wajib diisi").max(100, "No. polis maksimal 100 karakter"),
+    parentPolicyNo: z.string().trim().max(100).nullable(),
+    previousPolicyNo: z.string().trim().max(100).nullable(),
+    insuredName: z.string().trim().min(1, "Tertanggung wajib diisi").max(500, "Tertanggung maksimal 500 karakter"),
+    clientId: z.uuid("Klien tidak valid").nullable(),
+    groupingInsured: z.string().trim().max(200, "Grouping insured maksimal 200 karakter"),
+    cob: z.string().trim().min(1, "COB wajib diisi"),
+    typeOfCover: z.string().trim().max(200),
+    inceptionDate: isoDate,
+    expiryDate: isoDate,
+    currency: z.string().trim().length(3, "Kode mata uang harus 3 huruf"),
+    sumInsured: money,
+    riskLocation: z.string().max(2000),
+    premium: money,
+    discountAmount: money,
+    brokeragePct: z.number().min(0, "Brokerage tidak boleh negatif").max(100, "Brokerage maksimal 100%"),
+    additionalDiscountPct: z.number().min(0).max(100),
+    clientPremium: z.number().min(0).nullable(),
+    sponsorshipAmount: money,
+    cashbackAmount: money,
+    commissionExpenseAmount: money,
+    referralFeeAmount: money,
+    lchPremiumExpenseAmount: money,
+    insurers: z
+      .array(
+        z.object({
+          insurer: z.string().trim().min(1, "Nama asuransi wajib diisi"),
+          share: z.number().gt(0).max(100),
+          role: z.enum(["As Leader", "As Member"]),
+          additionalFeePct: z.number().min(0).max(100),
+        })
+      )
+      .min(1, "Asuransi wajib diisi")
+      .max(30),
+  })
+  .refine((d) => d.expiryDate >= d.inceptionDate, {
+    path: ["expiryDate"],
+    message: "Tanggal berakhir tidak boleh sebelum tanggal mulai",
+  })
+  .refine((d) => Math.abs(d.insurers.reduce((s, i) => s + i.share, 0) - 100) < 0.01, {
+    path: ["insurers"],
+    message: "Jumlah share asuransi harus 100%",
+  })
+
+const importDraftsSchema = z
+  .array(importDraftSchema)
+  .min(1, "Tidak ada polis untuk disimpan")
+  .max(POLICY_SAVE_BATCH, `Maksimal ${POLICY_SAVE_BATCH} polis per simpan`)
+
+/**
+ * Upload polis dari Excel format Per Polis (Agus dan Harry, 2 Desember 2026). Klien mengirim per
+ * kelompok; satu kelompok tersimpan dalam satu transaksi, atau tidak sama sekali. Nomor yang sudah
+ * ada di Policy Database dilewati dan dikembalikan.
+ */
+export async function importPoliciesAction(
+  drafts: z.input<typeof importDraftsSchema>
+): Promise<ActionResponse<{ created: PolicyRecord[]; skipped: string[] }>> {
+  try {
+    const user = await requireManage("/policies")
+    const parsed = importDraftsSchema.safeParse(drafts)
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0]
+      const at = typeof issue?.path[0] === "number" ? drafts[issue.path[0]]?.policyNo : null
+      return { ok: false, error: `${at ? `${at}: ` : ""}${issue?.message ?? "Data polis tidak valid"}` }
+    }
+    const data = await importPolicyDrafts(parsed.data, user.id)
+    revalidatePath("/policies")
+    revalidatePath("/reports")
+    revalidatePath("/", "layout")
+    return { ok: true, data }
+  } catch (err) {
+    return fail(err, "Gagal menyimpan polis")
   }
 }
 

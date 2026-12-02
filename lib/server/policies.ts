@@ -127,6 +127,11 @@ function toPolicyRecord(
     stampDuty: Number(row.stampDuty),
     clientPremium: row.clientPremium == null ? null : Number(row.clientPremium),
     etdDate: row.etdDate ? isoDate(row.etdDate) : null,
+    sponsorshipAmount: Number(row.sponsorshipAmount),
+    cashbackAmount: Number(row.cashbackAmount),
+    commissionExpenseAmount: Number(row.commissionExpenseAmount),
+    referralFeeAmount: Number(row.referralFeeAmount),
+    lchPremiumExpenseAmount: Number(row.lchPremiumExpenseAmount),
     // Dicocokkan lewat kode, jadi nama yang diganti di Master Data aman.
     type: systemValueFromRow(POLICY_TYPE_CODES, row.policyType, "Baru"),
     riskLocation: row.riskLocation ?? "",
@@ -172,6 +177,11 @@ function auditSnapshot(p: PolicyRecord) {
     stampDuty: p.stampDuty ?? 0,
     clientPremium: p.clientPremium ?? null,
     etdDate: p.etdDate ?? null,
+    sponsorshipAmount: p.sponsorshipAmount ?? 0,
+    cashbackAmount: p.cashbackAmount ?? 0,
+    commissionExpenseAmount: p.commissionExpenseAmount ?? 0,
+    referralFeeAmount: p.referralFeeAmount ?? 0,
+    lchPremiumExpenseAmount: p.lchPremiumExpenseAmount ?? 0,
     slipPart: p.slipPart ?? null,
     endorsementSeq: p.endorsementSeq,
     cobOjkClassId: p.cobOjkClassId,
@@ -357,6 +367,13 @@ async function policyData(tx: Tx, input: PolicyInput) {
     clientPremium: input.type === "Deklarasi" ? (input.clientPremium ?? null) : null,
     // ETD deklarasi MOP dari General Marine Report (Agus, 23 November 2026).
     etdDate: input.type === "Deklarasi" && input.etdDate ? new Date(input.etdDate) : null,
+    // Pendapatan dan beban lain dari upload Per Polis (2 Desember 2026). Form polis tidak
+    // mengirimnya, jadi undefined membiarkan nilai tersimpan.
+    sponsorshipAmount: input.sponsorshipAmount,
+    cashbackAmount: input.cashbackAmount,
+    commissionExpenseAmount: input.commissionExpenseAmount,
+    referralFeeAmount: input.referralFeeAmount,
+    lchPremiumExpenseAmount: input.lchPremiumExpenseAmount,
     riskLocation: input.riskLocation.trim() || null,
     cobOjkClassId: await findCobOjkClassId(tx, input.cobOjkClassId),
     placementLocationId: await findPlacementLocationId(tx, input.placementLocationId),

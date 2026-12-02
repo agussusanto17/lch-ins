@@ -88,6 +88,11 @@ export interface RecapPolicy {
   slipPart?: string | null
   /** Brokerage sudah termasuk PPN 2,2%; sharing dihitung dari brokerage sebelum PPN. */
   includeVat?: boolean
+  /**
+   * Pendapatan dan beban lain polis dari upload Per Polis (2 Desember 2026), mata uang polis,
+   * ditulis positif: sponsorship pendapatan, sisanya beban. Dibagi ke asuransi sesuai share.
+   */
+  other?: RecapOtherAmounts
   /** feeSubAccount: sub akun EF asuransi dari Master Data; kosong = EF. */
   insurers: {
     insurer: string
@@ -99,6 +104,15 @@ export interface RecapPolicy {
     /** Kode lookup sub akun EF, misalnya `ef_mag` untuk EF (MAG). */
     feeSubAccountCode?: string | null
   }[]
+}
+
+/** Pendapatan dan beban lain satu polis (lihat `RecapPolicy.other`). */
+export interface RecapOtherAmounts {
+  sponsorship: number
+  cashback: number
+  commissionExpense: number
+  referralFee: number
+  lchPremiumExpense: number
 }
 
 /** Satu baris rekap, satu kolom per header contoh LCH. */
@@ -183,13 +197,23 @@ export function recapDate(iso: string | null | undefined) {
 const codeName = (code: string | null | undefined, name: string | null | undefined) =>
   code && name ? `${code} - ${name}` : (name ?? code ?? "")
 
-/** Akun dan sub akun laba rugi dari daftar Team LCH. Beban belum dicatat di sistem. */
+/**
+ * Akun dan sub akun laba rugi dari daftar Team LCH. Sponsorship dan beban marketing lain tercatat
+ * lewat upload Per Polis (2 Desember 2026).
+ */
 export const PNL_INCOME = "INCOME"
 export const PNL_EXPENSE = "EXPENSE"
 /** Sub akun beban komisi dan penerimanya untuk sharing brokerage ke LCH Singapore. */
 export const COMM_EXPENSE = "COMM EXPENSE"
 /** Sub akun beban additional discount Quotation yang ditanggung LCH (nama kolom Team LCH). */
 export const MARKETING_DISCOUNT = "MARKETING-DISCOUNT BEBAN LCH"
+/** Sub akun pendapatan dan beban lain dari upload Per Polis, sama dengan nama kolom sheet Per Polis. */
+export const OTHER_SUB_ACCOUNT = {
+  sponsorship: "O/I-SPONSORSHIP",
+  cashback: "MARKETING-CASHBACK",
+  referralFee: "MARKETING-REFERRAL FEE",
+  lchPremiumExpense: "MARKETING-PREMI BEBAN LCH",
+} as const
 export const SG_OFFICE = "LCH Insurance Brokers Pte Ltd"
 export const SUB_ACCOUNT = {
   commission: "COMM",
@@ -250,6 +274,13 @@ interface InsurerLine {
   sgShare: number
   /** Additional discount Quotation yang ditanggung LCH: beban, ditulis positif. */
   marketingDiscount: number
+  /** O/I-SPONSORSHIP: pendapatan, ditulis negatif seperti komisi. */
+  sponsorship: number
+  /** Beban dari upload Per Polis, ditulis positif. Beban komisi di luar sharing LCH Singapore. */
+  commissionExpense: number
+  cashback: number
+  referralFee: number
+  lchPremiumExpense: number
 }
 
 /**
@@ -305,6 +336,12 @@ function insurerLines(policies: readonly RecapPolicy[], fx: Record<string, numbe
           }) *
             insurer.share) /
           100,
+        // Pendapatan dan beban lain dari upload Per Polis, dibagi sesuai share (2 Desember 2026).
+        sponsorship: -((policy.other?.sponsorship ?? 0) * insurer.share) / 100,
+        commissionExpense: ((policy.other?.commissionExpense ?? 0) * insurer.share) / 100,
+        cashback: ((policy.other?.cashback ?? 0) * insurer.share) / 100,
+        referralFee: ((policy.other?.referralFee ?? 0) * insurer.share) / 100,
+        lchPremiumExpense: ((policy.other?.lchPremiumExpense ?? 0) * insurer.share) / 100,
       }
     })
   })
@@ -471,6 +508,24 @@ export function recapRows(policies: RecapPolicy[], fx: Record<string, number> = 
         "sub akun pnl": MARKETING_DISCOUNT,
       })
     }
+    // Pendapatan dan beban lain dari upload Per Polis (2 Desember 2026), satu baris per sub akun.
+    const others: [number, string, string][] = [
+      [line.sponsorship, PNL_INCOME, OTHER_SUB_ACCOUNT.sponsorship],
+      [line.commissionExpense, PNL_EXPENSE, COMM_EXPENSE],
+      [line.cashback, PNL_EXPENSE, OTHER_SUB_ACCOUNT.cashback],
+      [line.referralFee, PNL_EXPENSE, OTHER_SUB_ACCOUNT.referralFee],
+      [line.lchPremiumExpense, PNL_EXPENSE, OTHER_SUB_ACCOUNT.lchPremiumExpense],
+    ]
+    for (const [value, account, subAccount] of others) {
+      if (!value) continue
+      rows.push({
+        ...base,
+        "(Income)/Beban": idr(value),
+        Percentage: gross ? value / line.gross : 0,
+        "akun pnl": account,
+        "sub akun pnl": subAccount,
+      })
+    }
     return splitInstallments(rows, p.premiumInstallments ?? [])
   })
 }
@@ -538,8 +593,11 @@ export const RECAP_COLUMNS: ExportColumn<RecapRow>[] = RECAP_HEADERS.map((header
         : undefined,
 }))
 
-/** Sub akun di format alternatif Team LCH yang belum punya data di sistem (beban dan sponsorship). */
-const UNRECORDED_ACCOUNTS = [
+/**
+ * Sub akun sponsorship dan beban di format alternatif Team LCH. Nilainya dari upload Per Polis
+ * (2 Desember 2026), ditambah sharing LCH Singapore dan additional discount Quotation.
+ */
+export const OTHER_ACCOUNTS = [
   "O/I-SPONSORSHIP",
   "MARKETING-CASHBACK",
   "EXPENSE-COMMISIONS",
@@ -548,7 +606,7 @@ const UNRECORDED_ACCOUNTS = [
   "MARKETING-DISCOUNT BEBAN LCH",
 ] as const
 
-type Unrecorded = `${(typeof UNRECORDED_ACCOUNTS)[number]}_${"OC" | "IDR"}`
+type OtherColumn = `${(typeof OTHER_ACCOUNTS)[number]}_${"OC" | "IDR"}`
 
 /**
  * Sheet Per Polis: "modifikasi output produksi" Team LCH, satu baris per polis per asuransi dengan
@@ -582,14 +640,14 @@ export const RECAP_POLICY_HEADERS = [
   "EF_IDR",
   "O/I-MARGIN_OC",
   "O/I-MARGIN_IDR",
-  ...UNRECORDED_ACCOUNTS.flatMap((a) => [`${a}_OC` as Unrecorded, `${a}_IDR` as Unrecorded]),
+  ...OTHER_ACCOUNTS.flatMap((a) => [`${a}_OC` as OtherColumn, `${a}_IDR` as OtherColumn]),
   "(Income)/Beban",
   "Cek Dobel",
 ] as const
 
 export type RecapPolicyRow = Record<(typeof RECAP_POLICY_HEADERS)[number], string | number>
 
-/** Baris sheet Per Polis; kolom beban dan sponsorship 0 sampai datanya dicatat di sistem. */
+/** Baris sheet Per Polis: satu baris per polis per asuransi, nilai per sub akun di kolomnya. */
 export function recapPolicyRows(
   policies: RecapPolicy[],
   fx: Record<string, number> = FX
@@ -598,12 +656,23 @@ export function recapPolicyRows(
   return insurerLines(policies, fx).map((line) => {
     const base = baseRow(line)
     const idr = (raw: number) => roundCents(raw * line.rate)
-    const unrecorded = Object.fromEntries(
-      UNRECORDED_ACCOUNTS.flatMap((a) => [
-        [`${a}_OC`, 0],
-        [`${a}_IDR`, 0],
+    const values: Record<(typeof OTHER_ACCOUNTS)[number], number> = {
+      "O/I-SPONSORSHIP": line.sponsorship,
+      "MARKETING-CASHBACK": line.cashback,
+      // Beban komisi: sharing brokerage ke LCH Singapore ditambah beban komisi dari upload.
+      "EXPENSE-COMMISIONS": line.sgShare + line.commissionExpense,
+      "MARKETING-REFERRAL FEE": line.referralFee,
+      "MARKETING-PREMI BEBAN LCH": line.lchPremiumExpense,
+      // Additional discount Quotation yang ditanggung LCH (Agus, 25 November 2026).
+      "MARKETING-DISCOUNT BEBAN LCH": line.marketingDiscount,
+    }
+    const others = Object.fromEntries(
+      OTHER_ACCOUNTS.flatMap((a) => [
+        [`${a}_OC`, roundCents(values[a])],
+        [`${a}_IDR`, idr(values[a])],
       ])
-    ) as Record<Unrecorded, number>
+    ) as Record<OtherColumn, number>
+    const otherTotal = OTHER_ACCOUNTS.reduce((sum, a) => sum + values[a], 0)
     return {
       policyno: base.policyno,
       CERTIFICATENO: base.CERTIFICATENO,
@@ -632,16 +701,8 @@ export function recapPolicyRows(
       EF_IDR: idr(line.fee),
       "O/I-MARGIN_OC": roundCents(line.margin),
       "O/I-MARGIN_IDR": idr(line.margin),
-      ...unrecorded,
-      // Beban komisi yang tercatat: sharing brokerage ke LCH Singapore.
-      "EXPENSE-COMMISIONS_OC": roundCents(line.sgShare),
-      "EXPENSE-COMMISIONS_IDR": idr(line.sgShare),
-      // Additional discount Quotation yang ditanggung LCH (Agus, 25 November 2026).
-      "MARKETING-DISCOUNT BEBAN LCH_OC": roundCents(line.marketingDiscount),
-      "MARKETING-DISCOUNT BEBAN LCH_IDR": idr(line.marketingDiscount),
-      "(Income)/Beban": idr(
-        line.commission + line.fee + line.margin + line.sgShare + line.marketingDiscount
-      ),
+      ...others,
+      "(Income)/Beban": idr(line.commission + line.fee + line.margin + otherTotal),
       "Cek Dobel": flags.get(line.policy) ?? "",
     }
   })
@@ -679,6 +740,13 @@ export interface RecapIncome {
   sgShare: number
   /** Additional discount Quotation yang ditanggung LCH (baris MARKETING-DISCOUNT), positif. */
   marketingDiscount: number
+  /** O/I-SPONSORSHIP dari upload Per Polis, negatif seperti pendapatan lain. */
+  sponsorship: number
+  /** Beban dari upload Per Polis, positif. Beban komisi di luar sharing LCH Singapore. */
+  commissionExpense: number
+  cashback: number
+  referralFee: number
+  lchPremiumExpense: number
 }
 
 /** Komisi, fee, dan margin per polis per asuransi dengan aturan dan pembulatan Rekap Produksi. */
@@ -698,6 +766,11 @@ export function recapIncome(
       margin: idr(line.margin),
       sgShare: idr(line.sgShare),
       marketingDiscount: idr(line.marketingDiscount),
+      sponsorship: idr(line.sponsorship),
+      commissionExpense: idr(line.commissionExpense),
+      cashback: idr(line.cashback),
+      referralFee: idr(line.referralFee),
+      lchPremiumExpense: idr(line.lchPremiumExpense),
     }
   })
 }
@@ -715,7 +788,7 @@ export const RECAP_NOTES = [
   "Per Polis: format alternatif Team LCH, satu baris per polis per asuransi dengan kolom nilai per sub akun.",
   "Beban komisi: sharing brokerage ke LCH Singapore (isian Sharing Komisi LCH Singapore di placing slip/polis) ditulis sebagai baris EXPENSE / COMM EXPENSE dengan sub akun comm exp LCH Insurance Brokers Pte Ltd, dan kolom EXPENSE-COMMISIONS di sheet Per Polis.",
   "MARKETING-DISCOUNT BEBAN LCH: additional discount Quotation di polis (persen dari gross premium), ditanggung LCH dan tidak mengurangi premi ke asuransi. Polis yang dibayar penuh LCH (discount + additional discount 100%) juga memasukkan admin cost dan stamp duty. Ditulis sebagai baris EXPENSE dan kolom MARKETING-DISCOUNT BEBAN LCH di sheet Per Polis.",
-  "Beban lain (MARKETING-CASHBACK, REFERRAL FEE, PREMI BEBAN LCH) dan O/I-SPONSORSHIP belum dicatat di sistem, jadi berisi 0. Kolomnya bisa diisi langsung di file ini.",
+  "O/I-SPONSORSHIP (pendapatan) dan beban MARKETING-CASHBACK, MARKETING-REFERRAL FEE, MARKETING-PREMI BEBAN LCH, serta beban komisi di luar sharing LCH Singapore berasal dari upload polis Per Polis di Policy Database. Nilainya dibagi ke asuransi sesuai share dan ditulis sebagai baris sub akunnya sendiri; beban komisi dari upload memakai sub akun COMM EXPENSE tanpa penerima di sub akun comm exp. Polis yang diinput lewat form berisi 0.",
 ] as const
 
 /** Warna baris yang bertanda dobel. */

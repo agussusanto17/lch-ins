@@ -6,8 +6,9 @@
  *
  * Bisnis dipisah per Source polis, sama dengan kolom source Rekap Produksi: LCH-SG = LCH Singapore,
  * Source lain = LCH Indonesia. Angka diambil dari Rekap Produksi (brokerage dan EF sebelum PPN, IDR
- * kurs report). Pendapatan dan beban ditulis positif, karena NET template = pendapatan − beban. Kolom
- * yang belum dicatat di sistem dibiarkan kosong untuk diisi di Excel; total dan NET berupa rumus.
+ * kurs report). Pendapatan dan beban ditulis positif, karena NET template = pendapatan − beban.
+ * Sponsorship dan beban marketing selain discount berasal dari upload polis Per Polis (2 Desember
+ * 2026); sel yang kosong bisa diisi di Excel karena total dan NET berupa rumus.
  */
 import type { Workbook, Worksheet } from "exceljs"
 
@@ -25,10 +26,18 @@ export interface MomIndonesiaMonth {
   brokerage: number
   /** b: margin deklarasi MOP. */
   margin: number
-  /** e: sharing komisi ke LCH Singapore. */
+  /** c: O/I SPONSORSHIP dari upload Per Polis. */
+  sponsorship: number
+  /** e: sharing komisi ke LCH Singapore ditambah beban komisi dari upload Per Polis. */
   commissionExpense: number
+  /** f: cashback dari upload Per Polis. */
+  cashback: number
+  /** g: referral fee dari upload Per Polis. */
+  referralFee: number
   /** h: additional discount Quotation polis, ditanggung LCH (Agus, 25 November 2026). */
   marketingDiscount: number
+  /** i: premi beban LCH dari upload Per Polis. */
+  lchPremiumExpense: number
 }
 
 /** Satu bulan bisnis LCH Singapore: hanya brokerage (komisi + EF). */
@@ -77,8 +86,12 @@ function momYear(
   const indonesia = months.map(() => ({
     brokerage: 0,
     margin: 0,
+    sponsorship: 0,
     commissionExpense: 0,
+    cashback: 0,
+    referralFee: 0,
     marketingDiscount: 0,
+    lchPremiumExpense: 0,
   }))
   const singapore = months.map(() => ({ magCommission: 0, magFee: 0, others: 0 }))
   // Rekap Produksi menulis pendapatan negatif; di sini dibalik menjadi positif.
@@ -97,8 +110,12 @@ function momYear(
       const id = indonesia[i]
       id.brokerage -= line.commission + line.fee
       id.margin -= line.margin
-      id.commissionExpense += line.sgShare
+      id.sponsorship -= line.sponsorship
+      id.commissionExpense += line.sgShare + line.commissionExpense
+      id.cashback += line.cashback
+      id.referralFee += line.referralFee
       id.marketingDiscount += line.marketingDiscount
+      id.lchPremiumExpense += line.lchPremiumExpense
     }
   }
   return {
@@ -106,8 +123,12 @@ function momYear(
     indonesia: indonesia.map((m) => ({
       brokerage: roundCents(m.brokerage),
       margin: roundCents(m.margin),
+      sponsorship: roundCents(m.sponsorship),
       commissionExpense: roundCents(m.commissionExpense),
+      cashback: roundCents(m.cashback),
+      referralFee: roundCents(m.referralFee),
       marketingDiscount: roundCents(m.marketingDiscount),
+      lchPremiumExpense: roundCents(m.lchPremiumExpense),
     })),
     singapore: singapore.map((m) => ({
       magCommission: roundCents(m.magCommission),
@@ -250,19 +271,22 @@ function writeIndonesia(ws: Worksheet, startCol: number, months: MomIndonesiaMon
   const sums = new Array<number>(INDONESIA_HEADERS.length).fill(0)
   months.forEach((m, i) => {
     const r = first + i
-    const income = roundCents(m.brokerage + m.margin)
-    const expenses = roundCents(m.commissionExpense + m.marketingDiscount)
+    const income = roundCents(m.brokerage + m.margin + m.sponsorship)
+    const expenses = roundCents(
+      m.commissionExpense + m.cashback + m.referralFee + m.marketingDiscount + m.lchPremiumExpense
+    )
     const values: MoneyValue[] = [
       m.brokerage,
       m.margin,
-      null, // c: O/I SPONSORSHIP belum dicatat di sistem.
+      // c, f, g, i dari upload Per Polis; h dari additional discount Quotation. Kosong tetap bisa
+      // diisi manual.
+      m.sponsorship || null,
       { formula: `SUM(${c(0)}${r}:${c(2)}${r})`, result: income },
       m.commissionExpense,
-      null, // f, g, i: beban marketing lain belum dicatat di sistem.
-      null,
-      // h: additional discount Quotation polis; kosong tetap bisa diisi manual.
+      m.cashback || null,
+      m.referralFee || null,
       m.marketingDiscount || null,
-      null,
+      m.lchPremiumExpense || null,
       { formula: `SUM(${c(4)}${r}:${c(8)}${r})`, result: expenses },
       { formula: `${c(3)}${r}-${c(9)}${r}`, result: roundCents(income - expenses) },
     ]
@@ -323,9 +347,9 @@ export const MOM_NOTES = [
   "Angka sama dengan Rekap Produksi periode yang sama (tanggal mulai polis): IDR dengan kurs tetap report, brokerage dan EF sebelum PPN. Rekap Produksi menulis pendapatan negatif; laporan ini menulis pendapatan dan beban positif, NET = TOTAL INCOME − TOTAL EXPENSES.",
   "LCH Indonesia, a (COMM+EF(MAG) + COMM VIA INTERCO): komisi dan EF semua asuransi (sub akun EF dan EF (MAG)). Komisi dari LCH Singapore lewat interco yang tidak dicatat sebagai polis di sistem perlu ditambahkan di sel ini.",
   "b (O/I MARGIN): margin deklarasi MOP, yaitu premi tagihan ke klien − premi ke asuransi.",
-  "e (COMM EXPENSES): sharing komisi ke LCH Singapore (isian Sharing Komisi LCH Singapore di placing slip atau polis). Beban komisi lain belum dicatat di sistem; tambahkan di sel ini.",
+  "e (COMM EXPENSES): sharing komisi ke LCH Singapore (isian Sharing Komisi LCH Singapore di placing slip atau polis), ditambah EXPENSE-COMMISIONS dari upload polis Per Polis.",
   "h (MARKETING EXP-DISCOUNT): additional discount Quotation di polis (persen dari gross premium), ditanggung LCH; polis yang dibayar penuh LCH (discount + additional discount 100%) juga memasukkan admin cost dan stamp duty.",
-  "c (O/I SPONSORSHIP), f (CASHBACK), g (REFERRAL FEE), dan i (PREMI BEBAN LCH) belum dicatat di sistem, jadi kosong. Isi langsung di file ini; TOTAL INCOME, TOTAL EXPENSES, NET, TOTAL, dan tabel comparative ikut terhitung ulang.",
+  "c (O/I SPONSORSHIP), f (CASHBACK), g (REFERRAL FEE), dan i (PREMI BEBAN LCH): dari upload polis Per Polis di Policy Database; polis yang diinput lewat form berisi 0. Sel yang kosong bisa diisi langsung di file ini; TOTAL INCOME, TOTAL EXPENSES, NET, TOTAL, dan tabel comparative ikut terhitung ulang.",
   "LCH Singapore: hanya brokerage (komisi + EF). MAG = asuransi dengan Sub akun EF \"EF (MAG)\" di Master Data > Asuransi & Adjuster (Multi Artha Guna). a = komisi asuransi MAG, b = EF asuransi MAG, c (OTHERS) = komisi + EF asuransi lain. Margin deklarasi MOP dan sharing komisi bisnis Singapore tidak ditulis.",
   "Bisnis yang hanya dicatat di sistem LCH Singapore tidak ada di laporan ini; tambahkan angkanya di bagian LCH SINGAPORE BUSINESS.",
   "Tahun pembanding memakai tanggal yang sama tahun sebelumnya, dan hanya berisi polis yang sudah dicatat di sistem.",
