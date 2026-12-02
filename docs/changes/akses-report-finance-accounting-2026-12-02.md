@@ -2,7 +2,7 @@
 
 - **Tanggal:** 2026-12-02
 - **Branch:** `feat/akses-report-finance-accounting`
-- **PR:** #<nomor> (isi setelah PR dibuka)
+- **PR:** #347
 - **Dikerjakan oleh:** Agus Susanto dengan Claude Code
 
 ## Latar belakang
