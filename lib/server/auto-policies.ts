@@ -1,7 +1,6 @@
 import "server-only"
 
 import { derivedDocNumber } from "@/components/underwriting/slip-model"
-import { slipPolicyParts } from "@/lib/calc"
 import type { SlipPart } from "@/lib/data/types"
 import { POLICY_TYPE_CODES } from "@/lib/form-options"
 import {
@@ -11,6 +10,7 @@ import {
   provisionalPolicyNo,
   slipExistingPolicyNo,
 } from "@/lib/policy-from-slip"
+import { parseSlipPart, policyParts } from "@/lib/policy-parts"
 import { prisma } from "@/lib/prisma"
 import { getPlacingSlipById, type PlacingSlipRecord } from "@/lib/server/placing-slips"
 import { createPolicy, getPolicyById, updatePolicy } from "@/lib/server/policies"
@@ -64,7 +64,8 @@ export async function recordPoliciesFromClosing(
   })
   // Polis lama tanpa bagian memakai seluruh slip.
   if (existing.some((p) => !p.slipPart)) return { created: [], skipped: null }
-  const parts = slipPolicyParts(slip)
+  // PAR + EQVET dua polis; Marine Hull 12 + 12 months satu polis per periode (Agus, 2 Desember 2026).
+  const parts = policyParts(slip)
   const wanted: (SlipPart | null)[] = parts.length ? parts : [null]
   const missing = wanted.filter(
     (part) => !existing.some((p) => (p.slipPart ?? null) === part)
@@ -129,8 +130,7 @@ export async function syncPoliciesFromSlipRevision(
 
   const updated: string[] = []
   for (const target of targets) {
-    const part: SlipPart | null =
-      target.slipPart === "PAR" || target.slipPart === "EQVET" ? target.slipPart : null
+    const part: SlipPart | null = parseSlipPart(target.slipPart)
     const changes = changedSlipFields(
       policyFieldsFromSlip(before, part, clientBefore),
       policyFieldsFromSlip(after, part, clientAfter)

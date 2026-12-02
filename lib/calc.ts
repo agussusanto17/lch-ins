@@ -4,6 +4,9 @@ import {
 } from "./data/reference"
 import { BI_SCALE_OJK } from "./data/ojk-tariff"
 import type { PlacingSlip, RateLine, SecurityPanelRow, SlipPart } from "./data/types"
+
+/** Bagian slip PAR + EQVET; bagian periode polis Marine Hull dihitung di policy-parts.ts. */
+export type ParEqvetPart = Extract<SlipPart, "PAR" | "EQVET">
 import { num } from "./format"
 import { hullSlipRows, usesHullSchedule } from "./marine-hull"
 import { healthSlipRows, usesHealthPremium } from "./health-premium"
@@ -213,14 +216,14 @@ export function policyAdditionalDiscount(p: {
  * Bagian slip yang terbit sebagai polis terpisah: PAR + EQVET dengan premi di kedua
  * kelompok jadi dua polis (Harry, 3 November 2026); slip lain satu polis, daftar kosong.
  */
-export function slipPolicyParts(slip: PlacingSlip): SlipPart[] {
+export function slipPolicyParts(slip: PlacingSlip): ParEqvetPart[] {
   if (!isParEqvetSlip(slip)) return []
   const { par, eqvet } = calculateParEqvet(slip)
   return par.subtotal > 0 && eqvet.subtotal > 0 ? ["PAR", "EQVET"] : []
 }
 
 /** Premi polis dari slip: per bagian untuk slip PAR + EQVET, selain itu total. */
-export function slipPolicyPremium(slip: PlacingSlip, part: SlipPart | null) {
+export function slipPolicyPremium(slip: PlacingSlip, part: ParEqvetPart | null) {
   if (!part) return totalPremium(slip)
   const { par, eqvet } = calculateParEqvet(slip)
   return part === "PAR" ? par.subtotal : eqvet.subtotal
@@ -237,7 +240,7 @@ export function slipDiscountAmount(slip: PlacingSlip) {
  * Diskon polis dari slip (MoM review Phase 1, poin 19), pasangan slipPolicyPremium: per bagian
  * untuk slip PAR + EQVET, selain itu diskon seluruh slip.
  */
-export function slipPolicyDiscount(slip: PlacingSlip, part: SlipPart | null) {
+export function slipPolicyDiscount(slip: PlacingSlip, part: ParEqvetPart | null) {
   if (!part) return slipDiscountAmount(slip)
   const { par, eqvet } = calculateParEqvet(slip)
   return part === "PAR" ? par.discountAmount : eqvet.discountAmount

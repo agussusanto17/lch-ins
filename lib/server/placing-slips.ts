@@ -69,7 +69,8 @@ import { recordAudit } from "@/server/services/audit"
 import { slipCalc } from "@/lib/endorsement-calc"
 import { changeSlipLockText } from "@/lib/endorsement-slip"
 import { todayIso } from "@/lib/date"
-import { additionalFeePanelText } from "@/lib/calc"
+import { additionalFeePanelText, recalcSlip } from "@/lib/calc"
+import { isYearPart } from "@/lib/policy-parts"
 import { slipAuditSummary, type SlipClauseTitle } from "@/lib/slip-audit"
 import {
   documentDatesForStatus,
@@ -949,6 +950,49 @@ export function copySlipInput(source: PlacingSlipRecord): PlacingSlipInput {
 }
 
 /**
+ * Polis induk perubahan dari slip asal: polis pertama (PAR sebelum EQVET). Slip Marine Hull
+ * 12 + 12 months punya satu polis per periode; perubahan masuk ke polis periode yang sedang
+ * berjalan, atau periode terakhir yang sudah mulai.
+ */
+async function slipParentPolicyId(slipId: string): Promise<string | undefined> {
+  const rows = await prisma.policy.findMany({
+    where: { placingSlipId: slipId, policyType: { code: { in: ["new", "renewal"] } } },
+    orderBy: [{ slipPart: "asc" }, { createdAt: "asc" }],
+    select: { id: true, slipPart: true, inceptionDate: true, expiryDate: true },
+  })
+  const years = rows
+    .filter((r) => isYearPart(r.slipPart))
+    .sort((a, b) => a.inceptionDate.getTime() - b.inceptionDate.getTime())
+  if (!years.length) return rows[0]?.id
+  const today = todayIso()
+  const iso = (d: Date) => d.toISOString().slice(0, 10)
+  const current = years.find((r) => iso(r.inceptionDate) <= today && today <= iso(r.expiryDate))
+  const started = years.filter((r) => iso(r.inceptionDate) <= today)
+  return (current ?? started[started.length - 1] ?? years[0]).id
+}
+
+/**
+ * Salinan slip untuk perubahan polis periode Marine Hull 12 + 12 months: periode slip diganti
+ * periode polisnya dan premi dihitung ulang untuk periode itu, supaya prorata dan premi sebelum
+ * perubahan memakai premi setahun polis itu, bukan dua periode.
+ */
+async function scopedToPolicyPeriod(
+  source: PlacingSlipRecord,
+  policyId: string
+): Promise<PlacingSlipRecord> {
+  const policy = await prisma.policy.findUnique({
+    where: { id: policyId },
+    select: { slipPart: true, inceptionDate: true, expiryDate: true },
+  })
+  if (!policy || !isYearPart(policy.slipPart)) return source
+  const period = {
+    inceptionDate: policy.inceptionDate.toISOString().slice(0, 10),
+    expiryDate: policy.expiryDate.toISOString().slice(0, 10),
+  }
+  return { ...source, ...recalcSlip({ ...source, ...period }) }
+}
+
+/**
  * Endorsement atau cancellation slip dari slip Closed (Harry, 11 November 2026), berisi salinan slip
  * asal dan kondisi sebelum perubahan sebagai dasar premi. Slip asal boleh endorsement slip Closed.
  */
@@ -966,18 +1010,7 @@ export async function createEndorsementSlip(
     throw new Error("Slip ini adalah cancellation slip; polisnya sudah dibatalkan.")
   }
   const parentPolicyId =
-    base.kind === "Endorsement"
-      ? base.parentPolicyId
-      : (
-          await prisma.policy.findFirst({
-            where: {
-              placingSlipId: base.dbId,
-              policyType: { code: { in: ["new", "renewal"] } },
-            },
-            orderBy: [{ slipPart: "asc" }, { createdAt: "asc" }],
-            select: { id: true },
-          })
-        )?.id
+    base.kind === "Endorsement" ? base.parentPolicyId : await slipParentPolicyId(base.dbId)
   if (!parentPolicyId) {
     throw new Error(
       "Polis dari slip ini belum tercatat di Policy Database. Catat polisnya dulu dari dokumen Closing Instruction."
@@ -1008,8 +1041,9 @@ export async function createEndorsementSlip(
     orderBy: [{ closingDate: "desc" }, { updatedAt: "desc" }],
     select: { id: true },
   })
-  const source = latest && latest.id !== base.dbId ? await getPlacingSlipById(latest.id) : base
-  if (!source) throw new Error("Slip asal tidak ditemukan.")
+  const latestSource = latest && latest.id !== base.dbId ? await getPlacingSlipById(latest.id) : base
+  if (!latestSource) throw new Error("Slip asal tidak ditemukan.")
+  const source = await scopedToPolicyPeriod(latestSource, parentPolicyId)
 
   const created = await createPlacingSlip(copySlipInput(source), userId)
   await prisma.placingSlip.update({

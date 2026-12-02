@@ -14,12 +14,8 @@ import type {
   SlipPart,
 } from "@/lib/data/types"
 import { policyFileKindLabel } from "@/lib/policy-files"
-import {
-  additionalFeeFor,
-  additionalFeePanelText,
-  slipPolicyParts,
-  weightedFeePct,
-} from "@/lib/calc"
+import { additionalFeeFor, additionalFeePanelText, weightedFeePct } from "@/lib/calc"
+import { parseSlipPart, policyParts, slipPartLabel } from "@/lib/policy-parts"
 import { addDays } from "@/lib/date"
 import { normalizeCob } from "@/lib/format"
 import { cleanInstallments, installmentAuditLines, installmentsError } from "@/lib/premium-installments"
@@ -102,8 +98,7 @@ function toPolicyRecord(
     clientId: row.clientId,
     placingSlipId: row.placingSlipId,
     placingSlipNo: row.placingSlip?.slipNo ?? null,
-    slipPart:
-      row.slipPart === "PAR" || row.slipPart === "EQVET" ? row.slipPart : null,
+    slipPart: parseSlipPart(row.slipPart),
     parentPolicyId: row.parentPolicyId,
     previousPolicyNo: row.previousPolicyNo,
     insuredName: row.insuredName,
@@ -503,11 +498,7 @@ async function checkedSlipPart(
       where: { id: selfId },
       select: { placingSlipId: true, slipPart: true },
     })
-    if (current?.placingSlipId === slipId) {
-      return current.slipPart === "PAR" || current.slipPart === "EQVET"
-        ? current.slipPart
-        : null
-    }
+    if (current?.placingSlipId === slipId) return parseSlipPart(current.slipPart)
   }
   const slip = await getPlacingSlipById(slipId)
   if (!slip) throw new Error("Placing slip tidak ditemukan.")
@@ -530,10 +521,10 @@ async function checkedSlipPart(
     }
     return null
   }
-  const parts = slipPolicyParts(slip)
+  const parts = policyParts(slip)
   const slipPart = parts.length ? (part ?? null) : null
   if (parts.length && !(slipPart && parts.includes(slipPart))) {
-    throw new Error("Pilih bagian slip: PAR atau EQVET.")
+    throw new Error(`Pilih bagian slip: ${parts.map(slipPartLabel).join(", ")}.`)
   }
   const others = await tx.policy.findMany({
     where: { placingSlipId: slipId, ...(selfId ? { id: { not: selfId } } : {}) },
@@ -547,7 +538,7 @@ async function checkedSlipPart(
     const slipNo = slip.slipNo ?? "ini"
     throw new Error(
       slipPart
-        ? `Bagian ${slipPart} slip ${slipNo} sudah dipakai polis ${clash.policyNo}.`
+        ? `Bagian ${slipPartLabel(slipPart)} slip ${slipNo} sudah dipakai polis ${clash.policyNo}.`
         : `Placing slip ${slipNo} sudah dipakai polis ${clash.policyNo}.`
     )
   }
