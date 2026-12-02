@@ -704,6 +704,16 @@ export interface Policy {
    */
   etdDate?: string | null
   /**
+   * Pendapatan dan beban lain dari upload Per Polis (Agus dan Harry, 2 Desember 2026), mata uang
+   * polis, ditulis positif: sponsorship (O/I-SPONSORSHIP) pendapatan; cashback, beban komisi,
+   * referral fee, dan premi beban LCH beban marketing. Undefined berarti tidak diubah saat disimpan.
+   */
+  sponsorshipAmount?: number
+  cashbackAmount?: number
+  commissionExpenseAmount?: number
+  referralFeeAmount?: number
+  lchPremiumExpenseAmount?: number
+  /**
    * Bagian slip PAR + EQVET yang menjadi polis ini. Kosong untuk slip yang
    * terbit sebagai satu polis dan polis tanpa slip.
    */

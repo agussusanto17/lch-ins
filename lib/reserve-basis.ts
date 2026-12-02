@@ -3,9 +3,10 @@
  * BASIS AGUSTUS 2026"): per insured, pendapatan (COMM, COMM VIA INTERCO, EF, O/I-MARGIN,
  * O/I-SPONSORSHIP) dan beban marketing, lalu reserve 40% pendapatan dikurangi beban.
  *
- * Pendapatan diambil dari Rekap Produksi. Beban dan sponsorship belum dicatat di sistem, jadi
- * kolomnya kosong untuk diisi di Excel; total, reserve, pembulatan, dan persentase berupa rumus
- * sehingga ikut berubah. Tanda mengikuti rekap LCH: pendapatan negatif, beban positif.
+ * Pendapatan dan beban diambil dari Rekap Produksi. Sponsorship dan beban marketing selain discount
+ * berasal dari upload polis Per Polis (2 Desember 2026); kolom yang kosong tetap bisa diisi di
+ * Excel karena total, reserve, pembulatan, dan persentase berupa rumus. Tanda mengikuti rekap LCH:
+ * pendapatan negatif, beban positif.
  */
 import type { Workbook, Worksheet } from "exceljs"
 
@@ -24,8 +25,18 @@ export interface ReserveRow {
   commissionInterco: number
   fee: number
   margin: number
+  /** O/I-SPONSORSHIP dari upload Per Polis, negatif seperti pendapatan lain. */
+  sponsorship: number
+  /** MARKETING EXP-COMM: beban komisi dari upload Per Polis (positif). */
+  commissionExpense: number
+  /** MARKETING EXP-CASHBACK dari upload Per Polis (positif). */
+  cashback: number
   /** MARKETING EXP-DISCOUNT: additional discount Quotation polis, beban LCH (positif). */
   marketingDiscount: number
+  /** MARKETING EXP-REFERRAL FEE dari upload Per Polis (positif). */
+  referralFee: number
+  /** MARKETING EXP-PREMI BEBAN LCH dari upload Per Polis (positif). */
+  lchPremiumExpense: number
 }
 
 export interface ReserveMonth {
@@ -36,19 +47,23 @@ export interface ReserveMonth {
 
 /** Total pendapatan satu baris (kolom TOTAL revenue). */
 export const reserveRevenue = (r: ReserveRow) =>
-  roundCents(r.commission + r.commissionInterco + r.fee + r.margin)
+  roundCents(r.commission + r.commissionInterco + r.fee + r.margin + r.sponsorship)
+
+/** Total beban satu baris (kolom TOTAL expenses). */
+export const reserveExpenses = (r: ReserveRow) =>
+  roundCents(r.commissionExpense + r.cashback + r.marketingDiscount + r.referralFee + r.lchPremiumExpense)
 
 /** Reserve dibulatkan ke juta ke arah nol, seperti kolom ROUNDING template (ROUNDDOWN(x, -6)). */
 export const reserveRounding = (reserve: number) => Math.trunc(reserve / 1_000_000) * 1_000_000 || 0
 
 /**
- * Nilai turunan satu baris, sama dengan rumus sel: TOTAL expenses (yang tercatat sistem baru
- * MARKETING EXP-DISCOUNT), RESERVE = revenue × 40% + expenses, ROUNDING, dan TOTAL BEBAN + RESERVE
- * = ROUNDING − expenses. Pendapatan negatif dan beban positif.
+ * Nilai turunan satu baris, sama dengan rumus sel: TOTAL expenses, RESERVE = revenue × 40% +
+ * expenses, ROUNDING, dan TOTAL BEBAN + RESERVE = ROUNDING − expenses. Pendapatan negatif dan
+ * beban positif.
  */
 export function reserveFigures(r: ReserveRow) {
   const revenue = reserveRevenue(r)
-  const expenses = roundCents(r.marketingDiscount)
+  const expenses = reserveExpenses(r)
   const reserve = roundCents(revenue * RESERVE_PCT + expenses)
   const rounding = reserveRounding(reserve)
   return { revenue, expenses, reserve, rounding, total: roundCents(rounding - expenses) }
@@ -74,7 +89,12 @@ export function reserveBasis(
         commissionInterco: 0,
         fee: 0,
         margin: 0,
+        sponsorship: 0,
+        commissionExpense: 0,
+        cashback: 0,
         marketingDiscount: 0,
+        referralFee: 0,
+        lchPremiumExpense: 0,
       }
       accounts.set(income.account, row)
     }
@@ -82,7 +102,12 @@ export function reserveBasis(
     else row.commission += income.commission
     row.fee += income.fee
     row.margin += income.margin
+    row.sponsorship += income.sponsorship
+    row.commissionExpense += income.commissionExpense
+    row.cashback += income.cashback
     row.marketingDiscount += income.marketingDiscount
+    row.referralFee += income.referralFee
+    row.lchPremiumExpense += income.lchPremiumExpense
   }
   return [...months]
     .sort(([a], [b]) => a.localeCompare(b))
@@ -95,7 +120,12 @@ export function reserveBasis(
           commissionInterco: roundCents(r.commissionInterco),
           fee: roundCents(r.fee),
           margin: roundCents(r.margin),
+          sponsorship: roundCents(r.sponsorship),
+          commissionExpense: roundCents(r.commissionExpense),
+          cashback: roundCents(r.cashback),
           marketingDiscount: roundCents(r.marketingDiscount),
+          referralFee: roundCents(r.referralFee),
+          lchPremiumExpense: roundCents(r.lchPremiumExpense),
         }))
         .sort((a, b) => a.account.localeCompare(b.account)),
     }))
@@ -155,7 +185,8 @@ const COL = (i: number) => String.fromCharCode("B".charCodeAt(0) + i)
 export const RESERVE_NOTES = [
   "Pendapatan dari Rekap Produksi bulan ini (tanggal mulai polis), dikelompokkan per Grouping Insured, dalam IDR dengan kurs tetap report. Pendapatan ditulis negatif dan beban positif.",
   "COMM VIA INTERCO: komisi polis dengan Source LCH-SG (LCH Insurance Brokers Pte Ltd). O/I-MARGIN: margin rate deklarasi MOP, nilai gross sebelum cashback.",
-  "MARKETING EXP-DISCOUNT: additional discount Quotation polis (persen dari gross premium), ditanggung LCH; polis yang dibayar penuh LCH juga memasukkan admin cost dan stamp duty. O/I-SPONSORSHIP dan kolom EXPENSES lain belum dicatat di sistem. Isi langsung di file ini; TOTAL, %, RESERVE, ROUNDING, dan TOTAL BEBAN + RESERVE ikut terhitung ulang.",
+  "MARKETING EXP-DISCOUNT: additional discount Quotation polis (persen dari gross premium), ditanggung LCH; polis yang dibayar penuh LCH juga memasukkan admin cost dan stamp duty.",
+  "O/I-SPONSORSHIP, MARKETING EXP-COMM, MARKETING EXP-CASHBACK, MARKETING EXP-REFERRAL FEE, dan MARKETING EXP-PREMI BEBAN LCH: dari upload polis Per Polis di Policy Database; polis yang diinput lewat form berisi 0. Sel yang kosong bisa diisi langsung di file ini; TOTAL, %, RESERVE, ROUNDING, dan TOTAL BEBAN + RESERVE ikut terhitung ulang.",
   "RESERVE = 40% TOTAL revenue − TOTAL expenses (rumus sel: H×40% + N karena pendapatan negatif). Template Team LCH menulis + M (premi beban LCH), tetapi angka ROUNDING di contohnya cocok dengan TOTAL expenses (N), jadi rumus memakai N.",
   "ROUNDING: RESERVE dibulatkan ke juta ke arah nol. TOTAL BEBAN + RESERVE = ROUNDING + TOTAL expenses; persentasenya maksimal 40% dari revenue.",
 ] as const
@@ -210,9 +241,15 @@ function writeMonth(ws: Worksheet, data: ReserveMonth, printedOn: string) {
     row.getCell("D").value = r.commissionInterco
     row.getCell("E").value = r.fee
     row.getCell("F").value = r.margin
+    // Sponsorship dan beban marketing dari upload Per Polis; sel kosong tetap bisa diisi manual.
+    if (r.sponsorship) row.getCell("G").value = r.sponsorship
     row.getCell("H").value = { formula: `SUM(C${n}:G${n})`, result: revenue }
-    // MARKETING EXP-DISCOUNT dari additional discount polis; kosong tetap bisa diisi manual.
+    if (r.commissionExpense) row.getCell("I").value = r.commissionExpense
+    if (r.cashback) row.getCell("J").value = r.cashback
+    // MARKETING EXP-DISCOUNT dari additional discount polis.
     if (r.marketingDiscount) row.getCell("K").value = r.marketingDiscount
+    if (r.referralFee) row.getCell("L").value = r.referralFee
+    if (r.lchPremiumExpense) row.getCell("M").value = r.lchPremiumExpense
     row.getCell("N").value = { formula: `SUM(I${n}:M${n})`, result: expenses }
     row.getCell("O").value = {
       formula: `IF(H${n}=0,0,N${n}/H${n})`,
@@ -244,13 +281,13 @@ function writeMonth(ws: Worksheet, data: ReserveMonth, printedOn: string) {
     D: sum("commissionInterco"),
     E: sum("fee"),
     F: sum("margin"),
-    G: 0,
+    G: sum("sponsorship"),
     H: totalRevenue,
-    I: 0,
-    J: 0,
+    I: sum("commissionExpense"),
+    J: sum("cashback"),
     K: sum("marketingDiscount"),
-    L: 0,
-    M: 0,
+    L: sum("referralFee"),
+    M: sum("lchPremiumExpense"),
     N: totalExpenses,
     P: add("reserve"),
     Q: add("rounding"),

@@ -86,7 +86,12 @@ test("revenue per account per month: commission, interco commission, EF, and MOP
     commissionInterco: -3_000_000,
     fee: -100_000,
     margin: -150_000,
+    sponsorship: 0,
+    commissionExpense: 0,
+    cashback: 0,
     marketingDiscount: 0,
+    referralFee: 0,
+    lchPremiumExpense: 0,
   })
   assert.equal(reserveRevenue(rukma), -19_750_000)
 })

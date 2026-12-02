@@ -1,0 +1,851 @@
+/**
+ * Upload polis dari Excel format sheet Per Polis Rekap Produksi (Agus dan Harry, 2 Desember 2026):
+ * produksi teknik dari rekap asuransi masuk Database Polis, jadi ikut Rekap Produksi, report, dan
+ * Cek Dobel.
+ *
+ * Satu baris = satu polis per asuransi. Baris dengan nomor dan tipe yang sama digabung jadi satu
+ * polis dengan panel asuransinya (share dari premi); baris asuransi yang sama dijumlah, misalnya rekap
+ * per cicilan. Nilai mengikuti tanda Rekap Produksi: pendapatan negatif, beban positif. Komisi dan EF
+ * disimpan sebagai persen brokerage dan fee polis, jadi Rekap Produksi menghitung ulang nilai yang
+ * sama.
+ */
+import type { Workbook } from "exceljs"
+
+import { roundCents } from "./calc"
+import type { Policy, PolicyType } from "./data/types"
+import type { CobOption } from "./form-options"
+import { duplicateFlags, type DuplicateCandidate } from "./production-duplicates"
+import { RECAP_POLICY_HEADERS } from "./production-recap"
+import { cellText, cellValue, parseParticipantAmount } from "./slip-participants"
+
+/** Batas baris per file. Rekap asuransi sebulan bisa ribuan baris. */
+export const POLICY_IMPORT_LIMIT = 10_000
+
+/** Polis per simpan: satu transaksi per kelompok supaya tidak melewati batas waktu server. */
+export const POLICY_SAVE_BATCH = 100
+
+/** Kolom tambahan di ujung template, di luar sheet Per Polis. */
+export const POLICY_TEMPLATE_EXTRA = ["Tanggal Berlaku", "TSI", "No. Polis Sebelumnya"] as const
+
+type ColumnKey =
+  | "policyNo"
+  | "certificateNo"
+  | "type"
+  | "start"
+  | "end"
+  | "effective"
+  | "insured"
+  | "grouping"
+  | "cob"
+  | "cover"
+  | "insurer"
+  | "currency"
+  | "object"
+  | "sumInsured"
+  | "previousPolicyNo"
+  | MoneyKey
+
+type MoneyKey =
+  | "gross"
+  | "discount"
+  | "commission"
+  | "fee"
+  | "margin"
+  | "sponsorship"
+  | "cashback"
+  | "commissionExpense"
+  | "referralFee"
+  | "lchPremiumExpense"
+  | "marketingDiscount"
+
+const MONEY_KEYS: readonly MoneyKey[] = [
+  "gross",
+  "discount",
+  "commission",
+  "fee",
+  "margin",
+  "sponsorship",
+  "cashback",
+  "commissionExpense",
+  "referralFee",
+  "lchPremiumExpense",
+  "marketingDiscount",
+]
+
+interface ColumnDef {
+  key: ColumnKey
+  /** Judul di sheet Per Polis atau kolom tambahan template. */
+  names: string[]
+  /** Isinya wajib. */
+  required?: boolean
+  /** Kolomnya wajib ada, isinya boleh kosong (0): tanpa kolom ini nilainya hilang diam-diam. */
+  present?: boolean
+}
+
+const COLUMNS: readonly ColumnDef[] = [
+  { key: "policyNo", names: ["policyno"], required: true },
+  { key: "certificateNo", names: ["CERTIFICATENO"] },
+  { key: "type", names: ["tipe"], required: true },
+  { key: "start", names: ["sdate"], required: true },
+  { key: "end", names: ["edate"], required: true },
+  { key: "effective", names: ["Tanggal Berlaku"] },
+  { key: "insured", names: ["insured"], required: true },
+  { key: "grouping", names: ["Grouping Insured"] },
+  { key: "cob", names: ["cob"], required: true },
+  { key: "cover", names: ["toc"] },
+  { key: "insurer", names: ["asuransi"], required: true },
+  { key: "currency", names: ["currency"], required: true },
+  { key: "object", names: ["Object"] },
+  { key: "sumInsured", names: ["TSI"] },
+  { key: "previousPolicyNo", names: ["No. Polis Sebelumnya"] },
+  { key: "gross", names: ["Premium_Gross_OC"], required: true },
+  { key: "discount", names: ["Premium_Discount_OC"], present: true },
+  { key: "commission", names: ["Commission_OC"], present: true },
+  { key: "fee", names: ["EF_OC"], present: true },
+  { key: "margin", names: ["O/I-MARGIN_OC"], present: true },
+  { key: "sponsorship", names: ["O/I-SPONSORSHIP_OC"], present: true },
+  { key: "cashback", names: ["MARKETING-CASHBACK_OC"], present: true },
+  { key: "commissionExpense", names: ["EXPENSE-COMMISIONS_OC"], present: true },
+  { key: "referralFee", names: ["MARKETING-REFERRAL FEE_OC"], present: true },
+  { key: "lchPremiumExpense", names: ["MARKETING-PREMI BEBAN LCH_OC"], present: true },
+  { key: "marketingDiscount", names: ["MARKETING-DISCOUNT BEBAN LCH_OC"], present: true },
+]
+
+/** Kolom Per Polis yang diisi sistem di Rekap Produksi dan diabaikan saat upload. */
+const IGNORED_HEADERS = new Set<string>(
+  RECAP_POLICY_HEADERS.filter((h) => !COLUMNS.some((c) => c.names[0] === h))
+)
+
+const headerKey = (text: string) => text.toLowerCase().replace(/\s+/g, " ").trim()
+
+/** Polis di Database Polis yang dipakai saat membaca file. */
+export type ExistingPolicy = Pick<
+  Policy,
+  | "id"
+  | "policyNo"
+  | "type"
+  | "insuredName"
+  | "cob"
+  | "insurer"
+  | "inceptionDate"
+  | "expiryDate"
+  | "currency"
+  | "premium"
+  | "slipPart"
+  | "parentPolicyId"
+  | "placingSlipId"
+>
+
+export interface PolicyImportContext {
+  cobs: readonly CobOption[]
+  /** Nama asuransi di Master Data. */
+  insurers: readonly string[]
+  /** Kode mata uang aktif. */
+  currencies: readonly string[]
+  clients: readonly { id: string; name: string }[]
+  /** Polis yang sudah ada: nomor yang dilewati, polis induk, dan Cek Dobel. */
+  policies: readonly ExistingPolicy[]
+}
+
+export interface PolicyImportInsurer {
+  insurer: string
+  share: number
+  role: "As Leader" | "As Member"
+  additionalFeePct: number
+}
+
+/** Satu polis siap disimpan, nilai dalam mata uang polis. */
+export interface PolicyImportDraft {
+  /** Baris Excel polis ini, urut naik. */
+  rows: number[]
+  type: PolicyType
+  policyNo: string
+  /** No. polis induk untuk endorsement, pembatalan, dan deklarasi. */
+  parentPolicyNo: string | null
+  /** No. polis sebelumnya untuk renewal; boleh kosong. */
+  previousPolicyNo: string | null
+  insuredName: string
+  clientId: string | null
+  groupingInsured: string
+  /** Label COB seperti pilihan form polis. */
+  cob: string
+  typeOfCover: string
+  inceptionDate: string
+  expiryDate: string
+  currency: string
+  sumInsured: number
+  riskLocation: string
+  premium: number
+  discountAmount: number
+  brokeragePct: number
+  additionalDiscountPct: number
+  clientPremium: number | null
+  sponsorshipAmount: number
+  cashbackAmount: number
+  commissionExpenseAmount: number
+  referralFeeAmount: number
+  lchPremiumExpenseAmount: number
+  insurers: PolicyImportInsurer[]
+  /** Tanda Cek Dobel dengan polis lain; polisnya tetap disimpan. */
+  duplicate: string
+}
+
+/** Isian polis yang dikirim ke server: tanpa nomor baris Excel dan tanda dobel. */
+export type PolicyImportSave = Omit<PolicyImportDraft, "rows" | "duplicate">
+
+export const draftForSave = (d: PolicyImportDraft): PolicyImportSave =>
+  Object.fromEntries(
+    Object.entries(d).filter(([key]) => key !== "rows" && key !== "duplicate")
+  ) as PolicyImportSave
+
+export interface PolicyImportResult {
+  /** Polis Baru dan Renewal lebih dulu, supaya polis induk di file tersimpan sebelum perubahannya. */
+  drafts: PolicyImportDraft[]
+  /** Nomor yang sudah ada di Database Polis; barisnya dilewati. */
+  skipped: { rows: number[]; policyNo: string }[]
+  /** Kesalahan per baris ("Baris N: ..."); polisnya tidak ikut disimpan. */
+  errors: string[]
+  /** Kesalahan tingkat file; seluruh file tidak diproses. */
+  fileErrors: string[]
+  /** Baris berisi yang dibaca. */
+  read: number
+  /** Baris yang gagal. */
+  failed: number
+}
+
+/**
+ * Tanggal sel Excel: sel tanggal, angka seri, "YYYY-MM-DD", atau teks "MM/DD/YYYY" seperti kolom
+ * tanggal Rekap Produksi. Teks dibaca hari/bulan bila angka pertama lebih dari 12.
+ */
+export function parseRecapDate(value: unknown): string | null {
+  const iso = (y: number, m: number, d: number) => {
+    const date = new Date(Date.UTC(y, m - 1, d))
+    if (date.getUTCFullYear() !== y || date.getUTCMonth() !== m - 1 || date.getUTCDate() !== d) {
+      return null
+    }
+    return `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`
+  }
+  const v = cellValue(value)
+  if (v == null || v === "") return null
+  if (v instanceof Date) {
+    return Number.isNaN(v.getTime())
+      ? null
+      : iso(v.getUTCFullYear(), v.getUTCMonth() + 1, v.getUTCDate())
+  }
+  if (typeof v === "number") {
+    // Angka seri Excel: hari sejak 30 Desember 1899.
+    const date = new Date(Date.UTC(1899, 11, 30) + Math.round(v) * 86_400_000)
+    return iso(date.getUTCFullYear(), date.getUTCMonth() + 1, date.getUTCDate())
+  }
+  const text = cellText(v)
+  let m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(text)
+  if (m) return iso(Number(m[1]), Number(m[2]), Number(m[3]))
+  m = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/.exec(text)
+  if (!m) return null
+  const [a, b, year] = [Number(m[1]), Number(m[2]), Number(m[3])]
+  return a > 12 ? iso(year, b, a) : iso(year, a, b)
+}
+
+/** Kode di depan nama, misalnya "D45BL00001 - " atau "03 - ", dibuang. */
+export function stripCode(text: string) {
+  return text.replace(/^(?=[A-Z0-9]*\d)[A-Z0-9]{2,15}\s+-\s+/i, "").trim()
+}
+
+const looseName = (text: string) =>
+  text
+    .toLowerCase()
+    .replace(/[.,]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+
+/** Nama inti asuransi tanpa PT, Asuransi, Tbk, dan tanda baca. */
+const insurerCore = (name: string) =>
+  looseName(name)
+    .split(" ")
+    .filter((w) => w && !["pt", "asuransi", "tbk", "persero"].includes(w))
+
+/**
+ * Nama asuransi Master Data untuk isian file: nama persis, nama inti ("Multi Artha Guna"), atau
+ * singkatannya ("MAG") bila hanya satu asuransi yang cocok.
+ */
+export function matchInsurer(text: string, insurers: readonly string[]): string | null {
+  const wanted = looseName(text)
+  if (!wanted) return null
+  const exact = insurers.find((name) => looseName(name) === wanted)
+  if (exact) return exact
+  const core = insurerCore(text).join(" ")
+  const unique = (list: string[]) => (list.length === 1 ? list[0] : null)
+  const byCore = unique(insurers.filter((name) => insurerCore(name).join(" ") === core))
+  if (byCore) return byCore
+  const compact = core.replace(/\s+/g, "")
+  return unique(
+    insurers.filter((name) => {
+      const words = insurerCore(name)
+      return words.length > 1 && words.map((w) => w[0]).join("") === compact
+    })
+  )
+}
+
+/** COB Master Data dari kode ("03 - MARINE CARGO") atau namanya. */
+export function matchCob(text: string, cobs: readonly CobOption[]): CobOption | null {
+  const code = /^(\d{1,2})\b/.exec(text.trim())?.[1]
+  if (code) {
+    const byCode = cobs.find((c) => c.code === code.padStart(2, "0"))
+    if (byCode) return byCode
+  }
+  const name = looseName(stripCode(text)).replace(/\s+/g, "")
+  return cobs.find((c) => looseName(c.label).replace(/\s+/g, "") === name) ?? null
+}
+
+/** Type of cover: nama cover Master Data dari kode ("0401 - Marine Hull") atau nama, atau teksnya. */
+export function matchCover(text: string, cob: CobOption): string {
+  const code = /^(\d{3,4})\b/.exec(text.trim())?.[1]
+  if (code) {
+    const byCode = cob.covers.find((c) => c.code === code.padStart(4, "0"))
+    if (byCode) return byCode.name
+  }
+  const name = stripCode(text)
+  return cob.covers.find((c) => looseName(c.name) === looseName(name))?.name ?? name
+}
+
+const TYPE_NAMES: Record<string, PolicyType> = {
+  new: "Baru",
+  baru: "Baru",
+  renewal: "Renewal",
+  renew: "Renewal",
+  endorse: "Endorsement",
+  endorsement: "Endorsement",
+  cancel: "Cancellation",
+  cancellation: "Cancellation",
+  pembatalan: "Cancellation",
+  deklarasi: "Deklarasi",
+  declaration: "Deklarasi",
+}
+
+/** Tipe polis dari kolom tipe Rekap Produksi; NEW dengan no. sertifikat adalah deklarasi MOP. */
+export function importType(text: string, hasCertificate: boolean): PolicyType | null {
+  const type = TYPE_NAMES[text.trim().toLowerCase()]
+  if (type === "Baru" && hasCertificate) return "Deklarasi"
+  return type ?? null
+}
+
+/** Endorsement, pembatalan, dan deklarasi: nomor sendiri di CERTIFICATENO, induk di policyno. */
+const isChange = (type: PolicyType) =>
+  type === "Endorsement" || type === "Cancellation" || type === "Deklarasi"
+
+interface ParsedRow {
+  row: number
+  type: PolicyType
+  policyNo: string
+  parentPolicyNo: string | null
+  previousPolicyNo: string
+  insuredName: string
+  groupingInsured: string
+  cob: CobOption
+  coverText: string
+  insurer: string
+  currency: string
+  start: string
+  end: string
+  effective: string | null
+  object: string
+  sumInsured: number | null
+  money: Record<MoneyKey, number>
+}
+
+const TYPE_ORDER: Record<PolicyType, number> = {
+  Baru: 0,
+  Renewal: 0,
+  Endorsement: 1,
+  Cancellation: 1,
+  Deklarasi: 1,
+}
+
+/** Persen 6 desimal seperti kolom database; −0 menjadi 0. */
+const pct = (value: number) => Math.round(value * 1e6) / 1e6 || 0
+
+/**
+ * Baca isi sheet (larik baris, sel pertama = kolom A). Judul kolom dicari di 20 baris pertama;
+ * baris kosong dilewati.
+ */
+export function policiesFromRows(
+  rows: readonly unknown[][],
+  context: PolicyImportContext
+): PolicyImportResult {
+  const empty = (fileErrors: string[]): PolicyImportResult => ({
+    drafts: [],
+    skipped: [],
+    errors: [],
+    fileErrors,
+    read: 0,
+    failed: 0,
+  })
+  const headerIndex = rows
+    .slice(0, 20)
+    .findIndex((r) => r.some((c) => headerKey(cellText(c)) === "policyno"))
+  if (headerIndex < 0) {
+    return empty(["Judul kolom policyno tidak ditemukan. Pakai template Per Polis dari tombol Template Excel."])
+  }
+  const header = rows[headerIndex].map((c) => headerKey(cellText(c)))
+  // Format panjang menaruh nilai semua akun (COMM, sponsorship, cashback) di kolom komisi yang sama,
+  // dipisah per baris; dibaca sebagai Per Polis, semuanya jadi komisi.
+  if (header.includes("sub akun pnl")) {
+    return empty([
+      "File ini format panjang Rekap Produksi (satu baris per sub akun pnl). Pakai sheet Per Polis atau template dari tombol Template Excel: satu baris per polis per asuransi, nilai tiap akun di kolomnya.",
+    ])
+  }
+  // Kolom nilai dengan nama lain (misalnya Premium_Commission_OC) akan terbaca 0.
+  const unknownMoney = rows[headerIndex]
+    .map((c) => cellText(c))
+    .filter(
+      (h) => /_OC$/i.test(h) && !COLUMNS.some((c) => c.names.some((n) => headerKey(n) === headerKey(h)))
+    )
+  if (unknownMoney.length) {
+    return empty([
+      `Kolom nilai tidak dikenal: ${unknownMoney.join(", ")}. Pakai nama kolom dari template Per Polis.`,
+    ])
+  }
+  const index = {} as Record<ColumnKey, number>
+  const missing: string[] = []
+  for (const col of COLUMNS) {
+    const i = header.findIndex((h) => col.names.some((n) => headerKey(n) === h))
+    index[col.key] = i
+    if (i < 0 && (col.required || col.present)) missing.push(col.names[0])
+  }
+  if (missing.length) {
+    return empty([`Kolom wajib belum ada: ${missing.join(", ")}. Pakai template Per Polis.`])
+  }
+
+  const dataRows = rows
+    .map((values, i) => ({ values, row: i + 1 }))
+    .slice(headerIndex + 1)
+    .filter(({ values }) => values.some((c) => cellText(c) !== ""))
+  if (dataRows.length > POLICY_IMPORT_LIMIT) {
+    return empty([
+      `File berisi ${dataRows.length.toLocaleString("id-ID")} baris, maksimal ${POLICY_IMPORT_LIMIT.toLocaleString("id-ID")} baris per file. Pecah filenya, misalnya per bulan.`,
+    ])
+  }
+
+  const errors: string[] = []
+  const failedRows = new Set<number>()
+  const fail = (rowNos: number | number[], message: string) => {
+    const list = Array.isArray(rowNos) ? rowNos : [rowNos]
+    list.forEach((r) => failedRows.add(r))
+    errors.push(`Baris ${list[0]}${list.length > 1 ? ` (dan ${list.length - 1} baris lain polis ini)` : ""}: ${message}`)
+  }
+  const currencies = new Set(context.currencies.map((c) => c.toUpperCase()))
+  const existingByNo = new Map(context.policies.map((p) => [p.policyNo.toLowerCase(), p]))
+  // Nomor yang sudah ada dilewati sebelum isian lain diperiksa, supaya file yang sama bisa diupload ulang.
+  const skippedByNo = new Map<string, { rows: number[]; policyNo: string }>()
+
+  const parsed: ParsedRow[] = []
+  for (const { values, row } of dataRows) {
+    const text = (key: ColumnKey) => (index[key] < 0 ? "" : cellText(values[index[key]]))
+    const raw = (key: ColumnKey) => (index[key] < 0 ? null : values[index[key]])
+    const problems: string[] = []
+
+    const certificateNo = text("certificateNo")
+    const typeText = text("type")
+    const type = importType(typeText, Boolean(certificateNo))
+    if (!type) problems.push(typeText ? `tipe "${typeText}" tidak dikenal (NEW, RENEWAL, ENDORSE, CANCEL)` : "tipe kosong")
+    const policyNoText = text("policyNo")
+    if (!policyNoText) problems.push("policyno kosong")
+    if (type && isChange(type) && !certificateNo) {
+      problems.push(
+        type === "Deklarasi"
+          ? "CERTIFICATENO (no. sertifikat) kosong"
+          : "CERTIFICATENO (no. endorsement atau pembatalan) kosong"
+      )
+    }
+    const policyNo = type && isChange(type) ? certificateNo : policyNoText
+    if (type && policyNo && existingByNo.has(policyNo.toLowerCase())) {
+      const entry = skippedByNo.get(policyNo.toLowerCase()) ?? { rows: [], policyNo }
+      entry.rows.push(row)
+      skippedByNo.set(policyNo.toLowerCase(), entry)
+      continue
+    }
+    if (policyNo.length > 100) problems.push("nomor polis maksimal 100 karakter")
+
+    const start = parseRecapDate(raw("start"))
+    const end = parseRecapDate(raw("end"))
+    if (!start) problems.push("sdate bukan tanggal")
+    if (!end) problems.push("edate bukan tanggal")
+    const effectiveRaw = raw("effective")
+    const effective = cellText(effectiveRaw) ? parseRecapDate(effectiveRaw) : null
+    if (cellText(effectiveRaw) && !effective) problems.push("Tanggal Berlaku bukan tanggal")
+    if (type && isChange(type) && !effective) {
+      problems.push("Tanggal Berlaku wajib untuk endorsement, pembatalan, dan deklarasi")
+    }
+
+    const insuredName = stripCode(text("insured"))
+    if (!insuredName) problems.push("insured kosong")
+    const cob = matchCob(text("cob"), context.cobs)
+    if (!cob) problems.push(text("cob") ? `COB "${text("cob")}" tidak ada di Master Data` : "cob kosong")
+    const insurerText = text("insurer")
+    const insurer = matchInsurer(insurerText, context.insurers)
+    if (!insurer) {
+      problems.push(
+        insurerText
+          ? `asuransi "${insurerText}" tidak ada di Master Data > Asuransi; tulis namanya persis`
+          : "asuransi kosong"
+      )
+    }
+    const currency = text("currency").toUpperCase()
+    if (!currencies.has(currency)) {
+      problems.push(currency ? `mata uang ${currency} tidak ada di Master Data` : "currency kosong")
+    }
+
+    const money = {} as Record<MoneyKey, number>
+    for (const key of MONEY_KEYS) {
+      const value = raw(key)
+      const amount = parseParticipantAmount(cellValue(value))
+      if (amount == null && cellText(value) !== "") {
+        problems.push(`${COLUMNS.find((c) => c.key === key)!.names[0]} bukan angka`)
+      }
+      money[key] = amount ?? 0
+    }
+    const tsiRaw = raw("sumInsured")
+    const sumInsured = parseParticipantAmount(cellValue(tsiRaw))
+    if (sumInsured == null && cellText(tsiRaw) !== "") problems.push("TSI bukan angka")
+
+    if (problems.length || !type || !cob || !insurer || !start || !end) {
+      fail(row, problems.join("; "))
+      continue
+    }
+    parsed.push({
+      row,
+      type,
+      policyNo,
+      parentPolicyNo: isChange(type) ? policyNoText : null,
+      previousPolicyNo: text("previousPolicyNo"),
+      insuredName: insuredName.slice(0, 500),
+      groupingInsured: text("grouping").slice(0, 200),
+      cob,
+      coverText: text("cover"),
+      insurer,
+      currency,
+      start,
+      end,
+      effective,
+      object: text("object").slice(0, 2000),
+      sumInsured,
+      money,
+    })
+  }
+
+  // Satu nomor satu tipe; baris lain dengan nomor dan tipe sama adalah asuransi lain atau cicilan.
+  const groups = new Map<string, ParsedRow[]>()
+  const typesByNo = new Map<string, Set<PolicyType>>()
+  for (const r of parsed) {
+    const no = r.policyNo.toLowerCase()
+    const key = `${r.type}|${no}`
+    groups.set(key, [...(groups.get(key) ?? []), r])
+    typesByNo.set(no, new Set([...(typesByNo.get(no) ?? []), r.type]))
+  }
+
+  const clientsByName = new Map<string, string | null>()
+  for (const c of context.clients) {
+    const key = looseName(c.name)
+    // Nama klien kembar tidak ditautkan.
+    clientsByName.set(key, clientsByName.has(key) ? null : c.id)
+  }
+
+  const skipped: PolicyImportResult["skipped"] = [...skippedByNo.values()]
+  const drafts: PolicyImportDraft[] = []
+  for (const group of groups.values()) {
+    const first = group[0]
+    const rowNos = group.map((r) => r.row)
+    if ((typesByNo.get(first.policyNo.toLowerCase())?.size ?? 0) > 1) {
+      fail(rowNos, `nomor ${first.policyNo} dipakai lebih dari satu tipe di file ini`)
+      continue
+    }
+    const conflict = group.find(
+      (r) =>
+        r.start !== first.start ||
+        r.end !== first.end ||
+        r.effective !== first.effective ||
+        r.currency !== first.currency ||
+        r.cob.id !== first.cob.id ||
+        (r.parentPolicyNo ?? "").toLowerCase() !== (first.parentPolicyNo ?? "").toLowerCase()
+    )
+    if (conflict) {
+      fail(
+        rowNos,
+        `periode, Tanggal Berlaku, mata uang, COB, atau polis induk beda dengan baris ${conflict.row} untuk ${first.policyNo}`
+      )
+      continue
+    }
+    const draft = draftFromGroup(group)
+    if (typeof draft === "string") {
+      fail(rowNos, `${first.policyNo}: ${draft}`)
+      continue
+    }
+    const clientId = clientsByName.get(looseName(draft.insuredName)) ?? null
+    drafts.push({ ...draft, clientId })
+  }
+
+  // Polis induk perubahan: sudah di Database Polis, atau polis Baru/Renewal di file ini.
+  const draftNos = new Map(
+    drafts.filter((d) => !isChange(d.type)).map((d) => [d.policyNo.toLowerCase(), d])
+  )
+  const valid = drafts.filter((d) => {
+    if (!d.parentPolicyNo) return true
+    const existing = existingByNo.get(d.parentPolicyNo.toLowerCase())
+    if (d.type === "Deklarasi") {
+      if (!existing || (existing.type !== "Baru" && existing.type !== "Renewal") || !existing.placingSlipId) {
+        fail(
+          d.rows,
+          `${d.policyNo}: polis MOP ${d.parentPolicyNo} belum ada di Policy Database; deklarasi hanya bisa di bawah polis MOP dari slip open cover`
+        )
+        return false
+      }
+      if (d.inceptionDate < existing.inceptionDate || d.inceptionDate > existing.expiryDate) {
+        fail(d.rows, `${d.policyNo}: Tanggal Berlaku di luar periode polis MOP ${existing.policyNo}`)
+        return false
+      }
+      return true
+    }
+    if (!existing && !draftNos.has(d.parentPolicyNo.toLowerCase())) {
+      fail(
+        d.rows,
+        `${d.policyNo}: polis induk ${d.parentPolicyNo} belum ada di Policy Database; masukkan polisnya ke file ini (tipe NEW atau RENEWAL) atau catat dulu`
+      )
+      return false
+    }
+    return true
+  })
+
+  valid.sort(
+    (a, b) =>
+      TYPE_ORDER[a.type] - TYPE_ORDER[b.type] ||
+      a.inceptionDate.localeCompare(b.inceptionDate) ||
+      a.rows[0] - b.rows[0]
+  )
+
+  // Cek Dobel dengan aturan Rekap Produksi: isi sama dengan nomor berbeda, di database atau di file.
+  const policyNoById = new Map(context.policies.map((p) => [p.id, p.policyNo]))
+  const candidates: DuplicateCandidate[] = [
+    ...context.policies.map((p) => ({
+      policyNo: p.policyNo,
+      type: p.type,
+      insuredName: p.insuredName,
+      cob: p.cob,
+      inceptionDate: p.inceptionDate,
+      expiryDate: p.expiryDate,
+      currency: p.currency,
+      premium: p.premium,
+      insurer: p.insurer,
+      slipPart: p.slipPart ?? null,
+      parent: p.parentPolicyId ? (policyNoById.get(p.parentPolicyId) ?? null) : null,
+    })),
+    ...valid.map((d) => ({
+      policyNo: d.policyNo,
+      type: d.type,
+      insuredName: d.insuredName,
+      cob: d.cob,
+      inceptionDate: d.inceptionDate,
+      expiryDate: d.expiryDate,
+      currency: d.currency,
+      premium: d.premium,
+      insurer: d.insurers[0]?.insurer ?? null,
+      slipPart: null,
+      parent: d.parentPolicyNo,
+    })),
+  ]
+  const flags = duplicateFlags(candidates)
+  valid.forEach((d, i) => {
+    d.duplicate = flags[context.policies.length + i]
+  })
+
+  const read = dataRows.length
+  return {
+    drafts: valid,
+    skipped,
+    errors,
+    fileErrors: [],
+    read,
+    failed: failedRows.size,
+  }
+}
+
+/**
+ * Satu polis dari baris-barisnya: panel asuransi dengan share dari premi, persen brokerage dan fee
+ * dari nilai komisi dan EF, serta pendapatan dan beban lain. Mengembalikan pesan bila nilainya tidak
+ * bisa dicatat sebagai polis.
+ */
+function draftFromGroup(group: readonly ParsedRow[]): Omit<PolicyImportDraft, "clientId"> | string {
+  const first = group[0]
+  const byInsurer = new Map<string, Record<MoneyKey, number>>()
+  for (const r of group) {
+    const sums = byInsurer.get(r.insurer) ?? (Object.fromEntries(MONEY_KEYS.map((k) => [k, 0])) as Record<MoneyKey, number>)
+    for (const key of MONEY_KEYS) sums[key] += r.money[key]
+    byInsurer.set(r.insurer, sums)
+  }
+  const lines = [...byInsurer.entries()].map(([insurer, m]) => ({
+    insurer,
+    m: Object.fromEntries(MONEY_KEYS.map((k) => [k, roundCents(m[k])])) as Record<MoneyKey, number>,
+  }))
+  const total = (key: MoneyKey) => roundCents(lines.reduce((s, l) => s + l.m[key], 0))
+  const premium = total("gross")
+  const type = first.type
+  const production = type === "Baru" || type === "Renewal" || type === "Deklarasi"
+
+  // Share dari premi tiap asuransi; tanpa premi dibagi rata.
+  if (premium !== 0 && lines.some((l) => l.m.gross === 0 || Math.sign(l.m.gross) !== Math.sign(premium))) {
+    return "premi tiap asuransi harus searah dan tidak 0 supaya share-nya bisa dihitung"
+  }
+  const shares = lines.map((l) => (premium !== 0 ? pct((l.m.gross / premium) * 100) : pct(100 / lines.length)))
+  shares[shares.length - 1] = pct(100 - shares.slice(0, -1).reduce((s, x) => s + x, 0))
+  if (shares.some((s) => s <= 0 || s > 100)) return "share asuransi tidak bisa dihitung dari premi"
+  const leaderIndex = shares.indexOf(Math.max(...shares))
+
+  const insurers: PolicyImportInsurer[] = []
+  for (const [i, l] of lines.entries()) {
+    const fee = l.m.fee
+    if (fee !== 0 && l.m.gross === 0) return `EF ${l.insurer} ada tanpa premi`
+    const feePct = l.m.gross === 0 ? 0 : pct((-fee / l.m.gross) * 100)
+    if (feePct < 0 || feePct > 100) {
+      return `EF ${l.insurer} harus searah dengan premi (pendapatan ditulis negatif) dan maksimal 100%`
+    }
+    insurers.push({
+      insurer: l.insurer,
+      share: shares[i],
+      role: i === leaderIndex ? "As Leader" : "As Member",
+      additionalFeePct: feePct,
+    })
+  }
+  // Leader lebih dulu, seperti panel asuransi form polis.
+  insurers.sort((a, b) => (a.role === b.role ? b.share - a.share : a.role === "As Leader" ? -1 : 1))
+
+  const commission = total("commission")
+  if (commission !== 0 && premium === 0) return "komisi ada tanpa premi"
+  const brokeragePct = premium === 0 ? 0 : pct((-commission / premium) * 100)
+  if (brokeragePct < 0 || brokeragePct > 100) {
+    return "komisi harus searah dengan premi (pendapatan ditulis negatif) dan maksimal 100% premi"
+  }
+
+  const discountAmount = roundCents(-total("discount"))
+  // Server mencatat deklarasi tanpa diskon; premi deklarasi dihitung per pengiriman.
+  if (discountAmount !== 0 && type === "Deklarasi") return "deklarasi MOP tidak berdiskon"
+  if (
+    discountAmount !== 0 &&
+    (Math.sign(discountAmount) !== Math.sign(premium) || Math.abs(discountAmount) > Math.abs(premium))
+  ) {
+    return "diskon ditulis negatif (potongan) dan tidak melebihi premi"
+  }
+
+  const margin = total("margin")
+  if (margin !== 0 && type !== "Deklarasi") return "O/I-MARGIN hanya untuk deklarasi MOP"
+  const clientPremium = margin === 0 ? null : roundCents(premium - margin)
+  if (clientPremium != null && clientPremium < 0) return "O/I-MARGIN membuat premi tagihan ke klien negatif"
+
+  const marketingDiscount = total("marketingDiscount")
+  if (marketingDiscount !== 0 && type !== "Baru" && type !== "Renewal") {
+    return "MARKETING-DISCOUNT BEBAN LCH hanya untuk polis NEW dan RENEWAL"
+  }
+  if (marketingDiscount !== 0 && premium === 0) return "MARKETING-DISCOUNT BEBAN LCH ada tanpa premi"
+  const additionalDiscountPct = premium === 0 ? 0 : pct((marketingDiscount / premium) * 100)
+  if (additionalDiscountPct < 0 || additionalDiscountPct > 100) {
+    return "MARKETING-DISCOUNT BEBAN LCH ditulis positif (beban) dan maksimal 100% premi"
+  }
+
+  const sponsorshipAmount = roundCents(-total("sponsorship"))
+  const expenses = {
+    cashbackAmount: total("cashback"),
+    commissionExpenseAmount: total("commissionExpense"),
+    referralFeeAmount: total("referralFee"),
+    lchPremiumExpenseAmount: total("lchPremiumExpense"),
+  }
+  if (production && sponsorshipAmount < 0) return "O/I-SPONSORSHIP ditulis negatif (pendapatan)"
+  if (production && Object.values(expenses).some((v) => v < 0)) {
+    return "beban (cashback, beban komisi, referral fee, premi beban LCH) ditulis positif"
+  }
+
+  const inceptionDate = first.effective ?? first.start
+  if (first.end < inceptionDate) return "edate sebelum tanggal mulai"
+
+  const cover = group.find((r) => r.coverText)?.coverText ?? ""
+  const sumInsured = group.find((r) => r.sumInsured != null)?.sumInsured ?? 0
+  if ((type === "Baru" || type === "Renewal") && sumInsured < 0) return "TSI polis baru dan renewal tidak boleh negatif"
+
+  return {
+    rows: group.map((r) => r.row).sort((a, b) => a - b),
+    type,
+    policyNo: first.policyNo,
+    parentPolicyNo: first.parentPolicyNo,
+    previousPolicyNo:
+      type === "Renewal" ? (group.find((r) => r.previousPolicyNo)?.previousPolicyNo.slice(0, 100) || null) : null,
+    insuredName: first.insuredName,
+    groupingInsured: group.find((r) => r.groupingInsured)?.groupingInsured ?? "",
+    cob: first.cob.label,
+    typeOfCover: cover ? matchCover(cover, first.cob).slice(0, 200) : "",
+    inceptionDate,
+    expiryDate: first.end,
+    currency: first.currency,
+    sumInsured: roundCents(sumInsured),
+    riskLocation: group.find((r) => r.object)?.object ?? "",
+    premium,
+    discountAmount,
+    brokeragePct,
+    additionalDiscountPct,
+    clientPremium,
+    sponsorshipAmount,
+    ...expenses,
+    insurers,
+    duplicate: "",
+  }
+}
+
+/** Template upload: sheet Per Polis Rekap Produksi plus kolom tambahan, dan sheet Petunjuk. */
+export function fillPolicyImportTemplate(wb: Workbook) {
+  const ws = wb.addWorksheet("Per Polis")
+  const headers = [...RECAP_POLICY_HEADERS, ...POLICY_TEMPLATE_EXTRA]
+  const required = new Set(COLUMNS.filter((c) => c.required).map((c) => c.names[0]))
+  const row = ws.getRow(1)
+  headers.forEach((h, i) => {
+    const cell = row.getCell(i + 1)
+    cell.value = h
+    cell.font = { bold: true, color: IGNORED_HEADERS.has(h) ? { argb: "FF7F7F7F" } : undefined }
+    const fill = IGNORED_HEADERS.has(h) ? "FFE7E6E6" : required.has(h) ? "FFFFF2CC" : null
+    if (fill) cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: fill } }
+    ws.getColumn(i + 1).width = h === "insured" || h === "Object" ? 36 : Math.max(14, h.length + 2)
+  })
+  ws.views = [{ state: "frozen", ySplit: 1 }]
+
+  const help = wb.addWorksheet("Petunjuk")
+  help.getColumn(1).width = 34
+  help.getColumn(2).width = 110
+  const lines: [string, string][] = [
+    ["Upload polis", "Satu baris = satu polis per asuransi, sama dengan sheet Per Polis di Rekap Produksi. Polis co-insurance: satu baris per asuransi dengan no. polis yang sama; share dihitung dari Premium_Gross_OC. Baris dengan no. polis dan asuransi yang sama dijumlah, misalnya rekap per cicilan."],
+    ["Kolom kuning", "Wajib diisi."],
+    ["Kolom abu-abu", "Diisi sistem di Rekap Produksi (pdate, rate, spil/non spil, source file, Group New Source Rev, kolom _IDR, (Income)/Beban, Cek Dobel) dan diabaikan saat upload."],
+    ["policyno", "No. polis. Endorsement, pembatalan, dan deklarasi MOP: no. polis induknya."],
+    ["CERTIFICATENO", "No. endorsement atau pembatalan, atau no. sertifikat deklarasi MOP. Wajib untuk tipe itu; kosong untuk polis NEW dan RENEWAL."],
+    ["tipe", "NEW, RENEWAL, ENDORSE, atau CANCEL. NEW dengan CERTIFICATENO adalah deklarasi MOP."],
+    ["sdate, edate", "Periode polis. Teks MM/DD/YYYY seperti Rekap Produksi (05/01/2026 = 1 Mei 2026), atau sel tanggal Excel."],
+    ["Tanggal Berlaku", "Tanggal mulai endorsement, pembatalan, atau deklarasi; wajib untuk tipe itu. Polis NEW dan RENEWAL boleh kosong (memakai sdate). Bulan produksi di report mengikuti tanggal ini."],
+    ["insured", "Tertanggung. Kode di depan nama (\"D45BL00001 - \") dibuang. Bila namanya sama dengan klien di Database Klien, polis ditautkan ke klien itu."],
+    ["cob, toc", "COB dan type of cover: kode atau nama Master Data, misalnya \"03 - MARINE CARGO\" dan \"0301 - …\". toc boleh kosong."],
+    ["asuransi", "Nama asuransi di Master Data > Asuransi, atau singkatannya bila hanya satu yang cocok (MAG = PT Asuransi Multi Artha Guna Tbk)."],
+    ["currency", "Kode mata uang, misalnya IDR atau USD."],
+    ["Grouping Insured, Object", "Grouping insured dan objek/lokasi risiko polis. Boleh kosong."],
+    ["TSI", "Sum insured polis. Boleh kosong."],
+    ["No. Polis Sebelumnya", "Untuk RENEWAL: no. polis tahun lalu. Boleh kosong."],
+    ["Premium_Gross_OC", "Premi bagian asuransi ini dalam mata uang polis. Pengembalian premi negatif."],
+    ["Premium_Discount_OC", "Diskon, ditulis negatif (potongan dari premi)."],
+    ["Commission_OC, EF_OC", "Komisi dan EF, ditulis negatif (pendapatan). Disimpan sebagai persen brokerage polis dan persen fee asuransi, sebelum PPN."],
+    ["O/I-MARGIN_OC", "Margin deklarasi MOP, ditulis negatif. Hanya untuk deklarasi."],
+    ["O/I-SPONSORSHIP_OC", "Sponsorship, ditulis negatif (pendapatan)."],
+    ["Kolom beban", "EXPENSE-COMMISIONS_OC, MARKETING-CASHBACK_OC, MARKETING-REFERRAL FEE_OC, MARKETING-PREMI BEBAN LCH_OC, dan MARKETING-DISCOUNT BEBAN LCH_OC ditulis positif. Discount beban LCH hanya untuk NEW dan RENEWAL."],
+    ["Dobel", "No. polis yang sudah ada di Policy Database dilewati. Polis yang isinya sama dengan polis lain (tipe, tertanggung, COB, asuransi, periode, mata uang, premi) tetap disimpan dan ditandai Dobel? di Rekap Produksi."],
+    ["Polis induk", "Polis induk endorsement dan pembatalan harus sudah ada di Policy Database atau ada di file yang sama. Deklarasi hanya di bawah polis MOP dari slip open cover yang sudah ada."],
+    ["Batas", `Maksimal ${POLICY_IMPORT_LIMIT.toLocaleString("id-ID")} baris per file.`],
+  ]
+  help.addRow(["Kolom", "Isi"]).font = { bold: true }
+  for (const [label, text] of lines) {
+    const r = help.addRow([label, text])
+    r.getCell(2).alignment = { wrapText: true, vertical: "top" }
+    r.getCell(1).alignment = { vertical: "top" }
+    r.height = 15 * Math.ceil(text.length / 100)
+  }
+}

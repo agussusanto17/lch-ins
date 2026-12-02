@@ -120,8 +120,12 @@ test("Laporan MOM: kolom h MARKETING EXP-DISCOUNT dan NET setelah beban", () => 
   assert.deepEqual(report.current.indonesia[7], {
     brokerage: 15_000_000,
     margin: 0,
+    sponsorship: 0,
     commissionExpense: 0,
+    cashback: 0,
+    referralFee: 0,
     marketingDiscount: 5_000_000,
+    lchPremiumExpense: 0,
   })
   const wb = new ExcelJS.Workbook()
   fillMomReport(wb, report, period, "2026-11-25")

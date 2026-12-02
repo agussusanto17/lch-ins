@@ -12,6 +12,7 @@ import {
   Printer,
   RefreshCcw,
   Trash2,
+  Upload,
   Users,
 } from "lucide-react"
 import { toast } from "sonner"
@@ -23,6 +24,7 @@ import { DeclarationUpload } from "@/components/policies/declaration-upload"
 import { PolicyFilesSheet } from "@/components/policies/policy-files-sheet"
 import { PolicyParticipantsSheet } from "@/components/policies/policy-participants-sheet"
 import { PolicyForm } from "@/components/policies/policy-form"
+import { PolicyUpload } from "@/components/policies/policy-upload"
 import {
   ACTION_COL_CLASS,
   RowActions,
@@ -166,6 +168,18 @@ export function PolicyDatabase({
   const [filesFor, setFilesFor] = React.useState<string | null>(null)
   const [participantsFor, setParticipantsFor] = React.useState<string | null>(null)
   const [uploadFor, setUploadFor] = React.useState<string | null>(null)
+  // Upload polis format Per Polis (Agus dan Harry, 2 Desember 2026).
+  const [importOpen, setImportOpen] = React.useState(false)
+  const importContext = React.useMemo(
+    () => ({
+      cobs: masterOptions.cobs,
+      insurers: formOptions.insurers,
+      currencies: formOptions.currencies.map((c) => c.code),
+      clients: clientOptions,
+      policies,
+    }),
+    [masterOptions.cobs, formOptions, clientOptions, policies]
+  )
 
   const uploadMaster = uploadFor ? (policies.find((p) => p.id === uploadFor) ?? null) : null
   const existingNos = React.useMemo(
@@ -457,10 +471,16 @@ export function PolicyDatabase({
         description="Database polis asuransi beserta softcopy dokumen"
         actions={
           canManage ? (
-            <Button onClick={() => openForm(null)}>
-              <Plus data-icon="inline-start" />
-              Tambah Polis
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              <Button variant="outline" onClick={() => setImportOpen(true)}>
+                <Upload data-icon="inline-start" />
+                Upload Excel
+              </Button>
+              <Button onClick={() => openForm(null)}>
+                <Plus data-icon="inline-start" />
+                Tambah Polis
+              </Button>
+            </div>
           ) : undefined
         }
       />
@@ -769,6 +789,9 @@ export function PolicyDatabase({
           if (!open) setParticipantsFor(null)
         }}
       />
+      {importOpen ? (
+        <PolicyUpload context={importContext} open onOpenChange={setImportOpen} />
+      ) : null}
       {uploadMaster ? (
         <DeclarationUpload
           key={uploadMaster.id}

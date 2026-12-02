@@ -1,0 +1,440 @@
+"use client"
+
+import * as React from "react"
+import { FileSpreadsheet, Upload } from "lucide-react"
+import { toast } from "sonner"
+
+import { importPoliciesAction } from "@/app/(app)/policies/actions"
+import { FormDrawer } from "@/components/shared/form-drawer"
+import { UploadSummary } from "@/components/shared/upload-summary"
+import { Button } from "@/components/ui/button"
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table"
+import { dateShort, money, num } from "@/lib/format"
+import {
+  draftForSave,
+  fillPolicyImportTemplate,
+  POLICY_IMPORT_LIMIT,
+  POLICY_SAVE_BATCH,
+  policiesFromRows,
+  type PolicyImportContext,
+  type PolicyImportDraft,
+} from "@/lib/policy-import"
+import { store } from "@/lib/store"
+
+/** Baris yang ditampilkan di tabel preview; sisanya tetap disimpan. */
+const PREVIEW_LIMIT = 200
+
+const TYPE_LABEL: Record<PolicyImportDraft["type"], string> = {
+  Baru: "Baru",
+  Renewal: "Renewal",
+  Endorsement: "Endorsement",
+  Cancellation: "Pembatalan",
+  Deklarasi: "Deklarasi",
+}
+
+/** Isi sheet Per Polis, atau sheet pertama, sebagai larik baris. */
+async function readSheetRows(file: File) {
+  const { default: ExcelJS } = await import("exceljs")
+  const wb = new ExcelJS.Workbook()
+  await wb.xlsx.load(await file.arrayBuffer())
+  const ws = wb.getWorksheet("Per Polis") ?? wb.worksheets[0]
+  const rows: unknown[][] = []
+  ws?.eachRow({ includeEmpty: true }, (row, n) => {
+    rows[n - 1] = (row.values as unknown[]).slice(1)
+  })
+  return Array.from(rows, (r) => r ?? [])
+}
+
+async function downloadTemplate() {
+  const { default: ExcelJS } = await import("exceljs")
+  const wb = new ExcelJS.Workbook()
+  wb.creator = "PT. LCH Insurance Brokers"
+  fillPolicyImportTemplate(wb)
+  const buffer = await wb.xlsx.writeBuffer()
+  const url = URL.createObjectURL(
+    new Blob([buffer], {
+      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    })
+  )
+  const a = document.createElement("a")
+  a.href = url
+  a.download = "template-upload-polis-per-polis.xlsx"
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+/** Simpan per kelompok tanpa mencampur polis Baru/Renewal dengan perubahannya. */
+function saveBatches(drafts: readonly PolicyImportDraft[]) {
+  const batches: PolicyImportDraft[][] = []
+  let current: PolicyImportDraft[] = []
+  const phase = (d: PolicyImportDraft) => (d.type === "Baru" || d.type === "Renewal" ? 0 : 1)
+  for (const d of drafts) {
+    if (current.length === POLICY_SAVE_BATCH || (current.length && phase(current[0]) !== phase(d))) {
+      batches.push(current)
+      current = []
+    }
+    current.push(d)
+  }
+  if (current.length) batches.push(current)
+  return batches
+}
+
+/**
+ * Upload polis dari Excel format sheet Per Polis Rekap Produksi (Agus dan Harry, 2 Desember 2026):
+ * produksi teknik dari rekap asuransi masuk Policy Database. File dicek per baris dulu; polis
+ * disimpan per kelompok, polis induk lebih dulu dari endorsement dan pembatalannya.
+ */
+export function PolicyUpload({
+  context,
+  open,
+  onOpenChange,
+}: {
+  context: PolicyImportContext
+  open: boolean
+  onOpenChange: (open: boolean) => void
+}) {
+  const fileRef = React.useRef<HTMLInputElement>(null)
+  const [fileName, setFileName] = React.useState<string | null>(null)
+  const [drafts, setDrafts] = React.useState<PolicyImportDraft[]>([])
+  const [skipped, setSkipped] = React.useState<{ rows: number[]; policyNo: string }[]>([])
+  const [errors, setErrors] = React.useState<string[]>([])
+  const [fileErrors, setFileErrors] = React.useState<string[]>([])
+  const [read, setRead] = React.useState(0)
+  const [failed, setFailed] = React.useState(0)
+  const [result, setResult] = React.useState<{
+    saved: number
+    failed: number
+    skipped: number
+    errors: string[]
+  } | null>(null)
+  const [reading, setReading] = React.useState(false)
+  const [progress, setProgress] = React.useState<{ done: number; total: number } | null>(null)
+
+  const count = (n: number) => n.toLocaleString("id-ID")
+  const rowCount = (list: readonly { rows: number[] }[]) =>
+    list.reduce((sum, d) => sum + d.rows.length, 0)
+  const duplicates = drafts.filter((d) => d.duplicate)
+  const skippedRows = rowCount(skipped)
+
+  async function readFile(file: File) {
+    setReading(true)
+    setFileName(file.name)
+    setDrafts([])
+    setSkipped([])
+    setErrors([])
+    setFileErrors([])
+    setRead(0)
+    setFailed(0)
+    setResult(null)
+    try {
+      const parsed = policiesFromRows(await readSheetRows(file), context)
+      if (parsed.fileErrors.length) {
+        setFileErrors(parsed.fileErrors)
+        return
+      }
+      // Polis yang benar tetap disimpan; baris yang gagal dilaporkan per nomor baris.
+      setDrafts(parsed.drafts)
+      setSkipped(parsed.skipped)
+      setErrors(parsed.errors)
+      setRead(parsed.read)
+      setFailed(parsed.failed)
+    } catch {
+      setFileErrors(["File tidak bisa dibaca. Pakai file Excel (.xlsx) dari template Per Polis."])
+    } finally {
+      setReading(false)
+      if (fileRef.current) fileRef.current.value = ""
+    }
+  }
+
+  async function submit() {
+    // Hasil upload sudah tampil dan tidak ada yang tersisa: tombol utama menutup drawer.
+    if (result && !drafts.length) {
+      onOpenChange(false)
+      return
+    }
+    if (!drafts.length) {
+      if (!fileErrors.length && !read) setFileErrors(["Pilih file Excel Per Polis dulu."])
+      return false
+    }
+    const batches = saveBatches(drafts)
+    const total = drafts.length
+    let done = 0
+    let alreadySaved = 0
+    setProgress({ done, total })
+    try {
+      for (const batch of batches) {
+        // Sesi berakhir atau koneksi putus: server action gagal sebelum menjawab, bukan { ok: false }.
+        const res: Awaited<ReturnType<typeof importPoliciesAction>> = await importPoliciesAction(
+          batch.map(draftForSave)
+        ).catch(() => ({
+          ok: false,
+          error:
+            "Server tidak menjawab; sesi mungkin berakhir. Muat ulang halaman, login lagi, lalu upload file yang sama.",
+        }))
+        if (!res.ok || !res.data) {
+          // Kelompok sebelumnya sudah tersimpan; file yang sama bisa diupload lagi karena nomor
+          // yang sudah tersimpan akan dilewati.
+          const remaining = drafts.slice(done)
+          setDrafts(remaining)
+          setResult({
+            saved: done - alreadySaved,
+            failed: failed + rowCount(remaining),
+            skipped: skippedRows,
+            errors: [
+              ...errors,
+              `${count(remaining.length)} polis mulai ${remaining[0].policyNo} (baris ${remaining[0].rows[0]}) belum tersimpan: ${res.error ?? "gagal disimpan"}`,
+            ],
+          })
+          toast.error(
+            done ? `${count(done - alreadySaved)} polis tersimpan, ${count(remaining.length)} belum` : "Polis belum tersimpan",
+            { description: res.error }
+          )
+          return false
+        }
+        for (const record of res.data.created) store.upsert("policies", record)
+        alreadySaved += res.data.skipped.length
+        done += batch.length
+        setProgress({ done, total })
+      }
+    } finally {
+      setProgress(null)
+    }
+    const saved = done - alreadySaved
+    const skippedNote =
+      skipped.length + alreadySaved
+        ? `${count(skipped.length + alreadySaved)} polis sudah ada di Policy Database dan dilewati. `
+        : ""
+    const duplicateNote = duplicates.length
+      ? `${count(duplicates.length)} polis ditandai Dobel? di Rekap Produksi.`
+      : ""
+    if (failed) {
+      // Ada baris gagal: drawer tetap terbuka dengan ringkasan supaya baris yang belum masuk terlihat.
+      setDrafts([])
+      setResult({ saved, failed, skipped: skippedRows, errors })
+      toast.warning(`${count(saved)} polis tersimpan, ${count(failed)} baris gagal`, {
+        description: `${skippedNote}${duplicateNote}`,
+      })
+      return false
+    }
+    toast.success(`${count(saved)} polis tersimpan`, {
+      description: `${skippedNote}${duplicateNote}` || undefined,
+    })
+    onOpenChange(false)
+  }
+
+  const preview = drafts.slice(0, PREVIEW_LIMIT)
+  const byType = drafts.reduce<Record<string, number>>((acc, d) => {
+    acc[TYPE_LABEL[d.type]] = (acc[TYPE_LABEL[d.type]] ?? 0) + 1
+    return acc
+  }, {})
+
+  return (
+    <FormDrawer
+      open={open}
+      onOpenChange={onOpenChange}
+      title="Upload Polis dari Excel"
+      description="Format sheet Per Polis Rekap Produksi: satu baris satu polis per asuransi."
+      submitLabel={
+        drafts.length ? `Simpan ${count(drafts.length)} polis` : result ? "Tutup" : "Simpan"
+      }
+      onSubmit={submit}
+    >
+      <div className="flex flex-col gap-5">
+        <div className="flex flex-col gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <Button type="button" variant="outline" size="sm" onClick={() => void downloadTemplate()}>
+              <FileSpreadsheet data-icon="inline-start" />
+              Template Excel
+            </Button>
+            <input
+              ref={fileRef}
+              type="file"
+              accept=".xlsx"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0]
+                if (file) void readFile(file)
+              }}
+            />
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={reading || Boolean(progress)}
+              onClick={() => fileRef.current?.click()}
+            >
+              <Upload data-icon="inline-start" />
+              {reading ? "Membaca…" : "Pilih file Excel"}
+            </Button>
+            {fileName ? (
+              <span className="truncate text-xs text-muted-foreground">{fileName}</span>
+            ) : null}
+          </div>
+          <p className="text-xs text-muted-foreground">
+            Pakai template ini atau sheet Per Polis dari Rekap Produksi. Pendapatan ditulis
+            negatif dan beban positif; petunjuk kolom ada di sheet Petunjuk. Maksimal{" "}
+            {count(POLICY_IMPORT_LIMIT)} baris per file; no. polis yang sudah ada dilewati.
+          </p>
+        </div>
+
+        {fileErrors.length ? (
+          <div
+            role="alert"
+            className="flex flex-col gap-2 rounded-lg border border-destructive/40 bg-destructive/5 px-4 py-3 text-sm"
+          >
+            <p className="font-medium text-destructive">
+              File belum bisa diproses. Perbaiki lalu pilih file lagi.
+            </p>
+            <ul className="flex list-disc flex-col gap-1 pl-5 text-xs">
+              {fileErrors.map((e) => (
+                <li key={e}>{e}</li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
+
+        {result ? (
+          <UploadSummary
+            title="Hasil upload"
+            read={read}
+            ok={result.saved}
+            okLabel="Polis tersimpan"
+            failed={result.failed}
+            skipped={result.skipped}
+            errors={result.errors}
+            hint="Baris berikut belum tersimpan. Perbaiki di file yang sama lalu upload lagi; polis yang sudah tersimpan akan dilewati."
+          />
+        ) : read ? (
+          <UploadSummary
+            title="Hasil baca file (jumlah baris Excel)"
+            read={read}
+            ok={rowCount(drafts)}
+            okLabel="Siap disimpan"
+            failed={failed}
+            skipped={skippedRows}
+            errors={errors}
+            hint="Baris berikut gagal dan tidak ikut disimpan. Perbaiki di file yang sama lalu upload lagi; polis yang sudah tersimpan akan dilewati."
+            note={
+              !drafts.length && !failed
+                ? "Semua polis di file ini sudah ada di Policy Database. Tidak ada yang baru untuk disimpan."
+                : undefined
+            }
+          />
+        ) : null}
+
+        {skipped.length ? (
+          <p className="text-xs text-muted-foreground">
+            {count(skipped.length)} polis sudah ada di Policy Database dan dilewati:{" "}
+            {skipped
+              .slice(0, 5)
+              .map((s) => s.policyNo)
+              .join(", ")}
+            {skipped.length > 5 ? `, dan ${count(skipped.length - 5)} lainnya` : ""}.
+          </p>
+        ) : null}
+
+        {duplicates.length ? (
+          <p role="note" className="rounded-lg bg-warning/10 px-4 py-3 text-sm text-warning">
+            {count(duplicates.length)} polis isinya sama dengan polis lain (tipe, tertanggung,
+            COB, asuransi, periode, mata uang, dan premi), misalnya{" "}
+            {duplicates[0].policyNo}: {duplicates[0].duplicate.replace(/^DOBEL\? /, "")}. Polisnya
+            tetap disimpan dan ditandai Dobel? di Rekap Produksi; cek lalu hapus yang dobel.
+          </p>
+        ) : null}
+
+        {progress ? (
+          <p role="status" className="text-sm font-medium">
+            Menyimpan {count(progress.done)} dari {count(progress.total)} polis…
+          </p>
+        ) : null}
+
+        {drafts.length ? (
+          <div className="flex flex-col gap-2">
+            <p className="text-sm">
+              <span className="font-medium">{count(drafts.length)} polis siap disimpan</span>
+              <span className="text-muted-foreground">
+                {" "}
+                ·{" "}
+                {Object.entries(byType)
+                  .map(([label, n]) => `${label} ${count(n)}`)
+                  .join(" · ")}
+              </span>
+            </p>
+            <div className="max-h-[22rem] overflow-auto rounded-lg border">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>No. Polis</TableHead>
+                    <TableHead>Tipe</TableHead>
+                    <TableHead>Tertanggung</TableHead>
+                    <TableHead>Mulai</TableHead>
+                    <TableHead>Asuransi</TableHead>
+                    <TableHead className="text-right">Premi</TableHead>
+                    <TableHead className="text-right">Brokerage</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {preview.map((d) => (
+                    <TableRow key={`${d.type}-${d.policyNo}`}>
+                      <TableCell>
+                        <div className="font-medium">{d.policyNo}</div>
+                        <div className="text-xs text-muted-foreground">
+                          {d.parentPolicyNo ? `induk ${d.parentPolicyNo} · ` : ""}
+                          baris {d.rows.join(", ")}
+                        </div>
+                        {d.duplicate ? (
+                          <div className="text-xs font-medium text-warning" title={d.duplicate}>
+                            Dobel?
+                          </div>
+                        ) : null}
+                      </TableCell>
+                      <TableCell>{TYPE_LABEL[d.type]}</TableCell>
+                      <TableCell>
+                        <div className="max-w-52 truncate" title={d.insuredName}>
+                          {d.insuredName}
+                        </div>
+                        <div className="text-xs text-muted-foreground">{d.cob}</div>
+                      </TableCell>
+                      <TableCell>{dateShort(d.inceptionDate)}</TableCell>
+                      <TableCell>
+                        <div className="max-w-44 truncate" title={d.insurers.map((i) => i.insurer).join(", ")}>
+                          {d.insurers[0].insurer}
+                        </div>
+                        {d.insurers.length > 1 ? (
+                          <div className="text-xs text-muted-foreground">
+                            +{d.insurers.length - 1} asuransi
+                          </div>
+                        ) : null}
+                      </TableCell>
+                      <TableCell className="text-right tabular-nums">
+                        {money(d.premium, d.currency)}
+                      </TableCell>
+                      <TableCell className="text-right tabular-nums">
+                        {num(d.brokeragePct, 0, 4)}%
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+            {drafts.length > PREVIEW_LIMIT ? (
+              <p className="text-xs text-muted-foreground">
+                Menampilkan {count(PREVIEW_LIMIT)} dari {count(drafts.length)} polis; semuanya
+                ikut disimpan.
+              </p>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+    </FormDrawer>
+  )
+}

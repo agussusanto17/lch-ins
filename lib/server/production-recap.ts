@@ -155,6 +155,14 @@ export async function listProductionRecap(start: string, end: string): Promise<R
       slipPart: row.slipPart,
       commissionShareSgPct: Number(row.commissionShareSgPct),
       includeVat: row.includeVat,
+      // Pendapatan dan beban lain dari upload Per Polis (2 Desember 2026).
+      other: {
+        sponsorship: Number(row.sponsorshipAmount),
+        cashback: Number(row.cashbackAmount),
+        commissionExpense: Number(row.commissionExpenseAmount),
+        referralFee: Number(row.referralFeeAmount),
+        lchPremiumExpense: Number(row.lchPremiumExpenseAmount),
+      },
       insurers: row.insurers.map((i) => ({
         insurer: i.insurer.name,
         share: Number(i.sharePct),

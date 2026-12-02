@@ -161,6 +161,7 @@ Ketika kesepakatan tercapai dan dokumen polis dari asuransi terbit, data dimasuk
 4. **Perubahan Selama Periode Polis Berjalan:**
    - **Endorsement:** Tambahan/perubahan klausula, perubahan uang pertanggungan, penambahan unit armada, atau perubahan alamat risiko.
    - **Cancellation:** Pembatalan polis sebelum masa berlaku berakhir.
+5. **Banyak Polis Sekaligus dari Rekap Asuransi:** klik **Upload Excel**, unduh **Template Excel** (kolom sheet Per Polis Rekap Produksi), isi, lalu upload. Sistem menampilkan polis yang siap disimpan, baris yang gagal, nomor yang sudah ada (dilewati), dan polis yang kemungkinan dobel sebelum disimpan. Petunjuk tiap kolom ada di sheet **Petunjuk** template.
 
 ---
 
