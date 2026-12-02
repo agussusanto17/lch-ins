@@ -2,7 +2,7 @@
 
 - **Tanggal:** 2026-12-02
 - **Branch:** `feat/hull-periode-hint-form`
-- **PR:** (diisi setelah PR dibuat)
+- **PR:** #342
 - **Dikerjakan oleh:** Agus Susanto dengan Claude Code
 
 ## Latar belakang
