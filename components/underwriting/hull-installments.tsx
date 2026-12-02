@@ -15,7 +15,7 @@ import {
   toHmInstallments,
   usesIvWarInAdvance,
 } from "@/lib/hull-installments"
-import { HULL_SECTION_LABELS, activeHullSections } from "@/lib/marine-hull"
+import { HULL_SECTION_LABELS, activeHullSections, hullPeriodRoman } from "@/lib/marine-hull"
 import { equalInstallmentPcts } from "@/lib/premium-installments"
 
 /**
@@ -42,7 +42,6 @@ export function HullInstallments({
   // Periode 12 + 12 bulan: IV & War tiap periode polis di cicilan awal periodenya.
   const multi = parts.periods.length > 1
   const periodRows = multi ? hullPeriodInstallmentRows(rows, parts) : []
-  const ROMAN = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"]
 
   // Ganti pola: jumlah cicilan dan jatuh tempo tetap, persennya dibagi rata pada dasar yang baru.
   function setAdvance(on: boolean) {
@@ -84,7 +83,7 @@ export function HullInstallments({
         note={
           advance && multi && rows.length
             ? `Premi IV & War dibayar di muka per periode polis: ${periodRows
-                .map((row, k) => `periode ${ROMAN[k] ?? k + 1} di cicilan ke-${row + 1}`)
+                .map((row, k) => `periode ${hullPeriodRoman(k + 1)} di cicilan ke-${row + 1}`)
                 .join(", ")}.`
             : undefined
         }

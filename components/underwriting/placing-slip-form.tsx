@@ -86,6 +86,7 @@ import {
   hullClauseGroupsForForm,
   hullClauseOptions,
   hullClauseOrder,
+  hullPeriodRoman,
   hullPolicyPeriods,
   hullSlipPremium,
   isVesselDetailLabel,
@@ -1523,6 +1524,20 @@ function SlipEditor({
                       }
                     />
                   </Field>
+                  {hullSchedule ? (
+                    // Marine Hull 12 + 12 months: tidak ada isian khusus, periode lebih dari 12 bulan
+                    // dibagi per 12 bulan (Harry, 2 Desember 2026: "kalo periode 2 gini inputnya dimana?").
+                    <p className="rounded-lg bg-muted/60 px-3 py-2 text-xs text-muted-foreground md:col-span-2">
+                      {hullPeriods.length > 1
+                        ? `Polis ${hullPeriods.length} periode, dicetak per periode di PERIOD: ${hullPeriods
+                            .map(
+                              (p) =>
+                                `${hullPeriodRoman(p.no)}) ${dateShort(p.start)} – ${dateShort(p.end)}`
+                            )
+                            .join("; ")}. Premi jadwal kapal dihitung per periode lalu dijumlah.`
+                        : "Polis 12 + 12 months: isi Expiry Date sampai akhir periode kedua, misalnya 22/12/2026 s/d 21/12/2028. PERIOD otomatis dicetak I) dan II), dan premi dihitung per periode."}
+                    </p>
+                  ) : null}
                   {multiYears.length > 1 ? (
                     <Field className="md:col-span-2">
                       <FieldLabel htmlFor="multi-year-depreciation">
