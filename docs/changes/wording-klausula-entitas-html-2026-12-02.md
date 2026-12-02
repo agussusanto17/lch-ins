@@ -2,7 +2,7 @@
 
 - **Tanggal:** 2026-12-02
 - **Branch:** `fix/wording-klausula-entitas-html`
-- **PR:** #<nomor> (isi setelah PR dibuka)
+- **PR:** #345
 - **Dikerjakan oleh:** Agus Susanto dengan Claude Code
 
 ## Latar belakang
