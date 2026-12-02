@@ -458,6 +458,8 @@ const placingSlipSchema = z.object({
     .object({
       format: z.enum(["patria", "mhl", "fleet"]),
       vessels: z.array(z.record(z.string(), z.unknown())).max(500, "Jadwal kapal maksimal 500 kapal"),
+      // Pola "IV & War in advance" (#325); tanpa field ini zod membuangnya saat slip disimpan.
+      ivWarInAdvance: z.boolean().optional(),
     })
     .nullable()
     .optional(),
