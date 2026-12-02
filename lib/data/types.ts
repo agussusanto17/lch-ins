@@ -54,8 +54,11 @@ export type PolicyStatus = "Active" | "Expiring" | "Expired" | "Cancelled"
  * sendiri; polis induknya polis MOP dari Closing Instruction (Agus, 16 November 2026).
  */
 export type PolicyType = "Baru" | "Renewal" | "Endorsement" | "Cancellation" | "Deklarasi"
-/** Kelompok perhitungan slip PAR + EQVET yang masing-masing terbit sebagai polis. */
-export type SlipPart = "PAR" | "EQVET"
+/**
+ * Bagian placing slip yang masing-masing terbit sebagai polis: PAR + EQVET, atau periode polis
+ * slip Marine Hull lebih dari 12 bulan ("Y1" periode pertama, "Y2" kedua, dst.).
+ */
+export type SlipPart = "PAR" | "EQVET" | `Y${number}`
 /**
  * Status siklus hidup klaim sesuai ERD (lookup claim_status). Tahapan
  * dokumennya dicatat terpisah di ClaimStage.

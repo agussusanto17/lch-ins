@@ -37,7 +37,6 @@ import {
   nettPremium,
   policyAdditionalDiscount,
   roundCents,
-  slipPolicyParts,
   sumPercent,
   sgCommissionShare,
   vatAdded,
@@ -56,6 +55,7 @@ import {
   type SlipParticipant,
 } from "@/lib/data"
 import { addMonths } from "@/lib/date"
+import { isYearPart, policyParts, slipPartLabel } from "@/lib/policy-parts"
 import {
   POLICY_TYPE_CODES,
   cobLabels,
@@ -346,8 +346,9 @@ export function PolicyForm({
         (!p.cancelled || p.id === policy?.parentPolicyId)
     )
     .map((p) => ({ label: `${p.policyNo} — ${p.insuredName}`, value: p.id }))
-  // Slip yang sudah jadi polis tidak muncul lagi; slip PAR + EQVET muncul sampai kedua bagiannya
-  // berpolis (polis lama tanpa bagian = seluruh slip). Kosong berarti habis; [null] berarti utuh.
+  // Slip yang sudah jadi polis tidak muncul lagi; slip PAR + EQVET dan Marine Hull 12 + 12 months
+  // muncul sampai semua bagiannya berpolis (polis lama tanpa bagian = seluruh slip). Kosong berarti
+  // habis; [null] berarti utuh.
   function freeSlipParts(slip: PlacingSlip): (SlipPart | null)[] {
     // Slip open cover: polis induk MOP tercatat dari Closing Instruction dan deklarasinya dari
     // menu Tambah deklarasi di polis itu, jadi slip-nya tidak dipilih di sini (Agus, 16 November 2026).
@@ -355,7 +356,7 @@ export function PolicyForm({
     const used = policies.filter(
       (p) => p.placingSlipId === slip.id && p.id !== draft.id
     )
-    const parts = slipPolicyParts(slip)
+    const parts = policyParts(slip)
     if (!parts.length) return used.length ? [] : [null]
     if (used.some((p) => !p.slipPart)) return []
     return parts.filter((part) => !used.some((p) => p.slipPart === part))
@@ -716,21 +717,25 @@ export function PolicyForm({
             <Link2 className="size-3.5" />
             Terhubung ke placing slip{" "}
             {linkedSlip?.slipNo ?? policy.placingSlipNo}
-            {draft.slipPart ? `, bagian ${draft.slipPart}` : ""}. Data dari
+            {draft.slipPart ? `, bagian ${slipPartLabel(draft.slipPart)}` : ""}. Data dari
             slip dikunci; perubahan sesudah polis terbit lewat endorsement.
           </p>
         ) : null}
 
-        {!policy && linkedSlip && slipPolicyParts(linkedSlip).length ? (
+        {!policy && linkedSlip && policyParts(linkedSlip).length ? (
           <SelectInput
             label="Bagian Slip"
             required
-            items={freeSlipParts(linkedSlip).filter(
-              (p): p is SlipPart => p !== null
-            )}
+            items={freeSlipParts(linkedSlip)
+              .filter((p): p is SlipPart => p !== null)
+              .map((p) => ({ label: slipPartLabel(p), value: p }))}
             value={draft.slipPart ?? ""}
             onValueChange={(v) => set(slipPatch(linkedSlip, v as SlipPart))}
-            description="Slip PAR + EQVET terbit sebagai dua polis. Premium terisi sesuai bagian; additional fee ikut polis PAR."
+            description={
+              policyParts(linkedSlip).some(isYearPart)
+                ? "Slip Marine Hull 12 + 12 months terbit sebagai satu polis per periode. Periode, premium, dan cicilan terisi sesuai periodenya."
+                : "Slip PAR + EQVET terbit sebagai dua polis. Premium terisi sesuai bagian; additional fee ikut polis PAR."
+            }
           />
         ) : null}
 

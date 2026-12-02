@@ -3,15 +3,17 @@
  * terbit (meeting LCH, 10 November 2026), supaya keduanya menyalin data yang sama.
  */
 
-import {
-  additionalFeeFor,
-  slipPolicyDiscount,
-  slipPolicyPremium,
-  totalSumInsured,
-  weightedFeePct,
-} from "@/lib/calc"
+import { additionalFeeFor, totalSumInsured, weightedFeePct } from "@/lib/calc"
 import type { PlacingSlip, Policy, SlipPart } from "@/lib/data/types"
 import { usesOpenCover } from "@/lib/open-cover"
+import {
+  policyPartCharges,
+  policyPartDiscount,
+  policyPartInstallments,
+  policyPartPeriod,
+  policyPartPremium,
+  slipPartLabel,
+} from "@/lib/policy-parts"
 import { isExistingPolicyLabel } from "@/lib/slip-details"
 
 export type PolicySlipFields = Pick<
@@ -44,8 +46,9 @@ export type PolicySlipFields = Pick<
 >
 
 /**
- * PAR + EQVET jadi satu polis per bagian; EQVET memakai type of cover kedua. Fee dan PPN fee
- * per asuransi dari panel, PPN brokerage dari slip (Harry, 12 November 2026).
+ * PAR + EQVET jadi satu polis per bagian; EQVET memakai type of cover kedua. Slip Marine Hull
+ * 12 + 12 months jadi satu polis per periode dengan periode, premi, dan cicilan periodenya. Fee dan
+ * PPN fee per asuransi dari panel, PPN brokerage dari slip (Harry, 12 November 2026).
  */
 export function policyFieldsFromSlip(
   slip: PlacingSlip,
@@ -55,7 +58,9 @@ export function policyFieldsFromSlip(
   const panel = slip.securityPanel?.filter((r) => r.insurer) ?? []
   const leader = panel.find((r) => r.role === "As Leader") ?? panel[0]
   const openCover = usesOpenCover(slip)
-  const premium = openCover ? 0 : slipPolicyPremium(slip, part)
+  const premium = openCover ? 0 : policyPartPremium(slip, part)
+  const period = policyPartPeriod(slip, part)
+  const charges = policyPartCharges(slip, part, premium)
   return {
     placingSlipId: slip.id,
     slipPart: part,
@@ -67,20 +72,22 @@ export function policyFieldsFromSlip(
     typeOfCover:
       part === "EQVET" && slip.typeOfCover2 ? slip.typeOfCover2 : slip.typeOfCover,
     currency: slip.currency,
-    inceptionDate: slip.inceptionDate ?? "",
-    expiryDate: slip.expiryDate ?? "",
+    inceptionDate: period.inceptionDate,
+    expiryDate: period.expiryDate,
     sumInsured: openCover ? 0 : totalSumInsured(slip),
     premium,
     // Diskon slip ikut tercatat di polis (MoM review Phase 1, poin 19).
-    discountAmount: openCover ? 0 : slipPolicyDiscount(slip, part),
+    discountAmount: openCover ? 0 : policyPartDiscount(slip, part),
     // Additional discount Quotation ikut ke polis sebagai beban LCH (Agus, 25 November 2026).
     additionalDiscountPct: openCover ? 0 : slip.additionalDiscountPct || 0,
     // Admin cost dan stamp duty slip ikut ke polis dan masuk cicilan pertama (Agus, 22 November
-    // 2026). PAR + EQVET: dikenakan per polis yang berpremi, seperti cetakan slip.
-    adminCost: !openCover && premium > 0 ? slip.adminCost || 0 : 0,
-    stampDuty: !openCover && premium > 0 ? slip.stampDuty || 0 : 0,
+    // 2026). PAR + EQVET: dikenakan per polis yang berpremi, seperti cetakan slip; periode polis
+    // Marine Hull: hanya periode pertama.
+    adminCost: openCover ? 0 : charges.adminCost,
+    stampDuty: openCover ? 0 : charges.stampDuty,
     // Premi installment ikut ke polis (Agus, 20 November 2026); open cover dibayar per deklarasi.
-    premiumInstallments: openCover ? [] : (slip.premiumInstallments ?? []),
+    // Periode polis Marine Hull: cicilan yang jatuh di periodenya.
+    premiumInstallments: openCover ? [] : policyPartInstallments(slip, part),
     brokeragePct: slip.brokeragePct,
     includeVat: slip.includeVat,
     // Sharing brokerage ke LCH Singapore ikut ke polis (Agus, 22 November 2026).
@@ -133,11 +140,11 @@ export function slipExistingPolicyNo(slip: PlacingSlip): string | null {
 }
 
 /**
- * Nomor sementara polis otomatis: nomor CI, plus bagiannya untuk PAR + EQVET. Petugas polis
- * menggantinya dengan nomor dari asuransi saat mengunggah polis.
+ * Nomor sementara polis otomatis: nomor CI, plus bagiannya untuk PAR + EQVET atau periode polis
+ * ("Tahun 1"). Petugas polis menggantinya dengan nomor dari asuransi saat mengunggah polis.
  */
 export function provisionalPolicyNo(ciNo: string, part: SlipPart | null) {
-  return part ? `${ciNo} (${part})` : ciNo
+  return part ? `${ciNo} (${slipPartLabel(part)})` : ciNo
 }
 
 /** Nomor polis masih nomor sementara dari Closing Instruction. */
