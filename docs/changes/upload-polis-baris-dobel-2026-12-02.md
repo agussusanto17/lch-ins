@@ -2,7 +2,7 @@
 
 - **Tanggal:** 2026-12-02
 - **Branch:** `fix/upload-polis-baris-dobel`
-- **PR:** #<nomor> (isi setelah PR dibuka)
+- **PR:** #349
 - **Dikerjakan oleh:** Agus Susanto dengan Claude Code
 
 ## Latar belakang
