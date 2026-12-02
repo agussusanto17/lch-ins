@@ -8,6 +8,9 @@ import {
   fillInsurerCobLossRatio,
   insurerCobLossRatio,
   lossRatioAccounts,
+  magAsOf,
+  magTotalLoss,
+  magYearLabel,
   netPremium,
   policyShare,
   type LossRatioReportData,
@@ -230,17 +233,94 @@ test("workbook loss ratio: sheet per asuransi dan sheet akun", async () => {
   const read = new ExcelJS.Workbook()
   await read.xlsx.load(await wb.xlsx.writeBuffer())
   // Sheet MAG dan LIPPO kedua (akun) diberi akhiran supaya unik.
-  assert.deepEqual(read.worksheets.map((w) => w.name), ["LIPPO", "MAG", "Per Tahun", "Gabungan", "MAG (2)", "LIPPO (2)"])
+  assert.deepEqual(read.worksheets.map((w) => w.name), [
+    "LIPPO",
+    "MAG",
+    "Keterangan",
+    "Per Tahun",
+    "Gabungan",
+    "MAG (2)",
+    "LIPPO (2)",
+  ])
   const mag = read.getWorksheet("MAG")!
   assert.equal(mag.getCell("A1").value, "MAG")
-  assert.equal(mag.getCell("A6").value, "PROPERTY")
+  assert.equal(mag.getCell("A2").value, "AS OF OKTOBER 2026")
+  assert.equal(mag.getCell("A3").value, "PROPERTY")
   assert.deepEqual(
-    ["A7", "B7", "C7", "D7", "E7", "F7"].map((c) => mag.getCell(c).value),
-    ["Tahun", "Sum of Gross Premium", "Sum of Net Premium", "Sum of Claim", "Ratio Base on Gross Premium", "Ratio Base on Net Premium"]
+    ["A4", "B4", "C4", "D4", "E4", "F4"].map((c) => mag.getCell(c).value),
+    ["TAHUN", "SUM OF GROSS\nPREMIUM", "SUM OF NET\nPREMIUM", "SUM OF CLAIM", "RATIO BASE ON\nGROSS PREMIUM", "RATIO BASE ON\nNET PREMIUM"]
   )
-  assert.deepEqual([mag.getCell("A8").value, mag.getCell("B8").value, mag.getCell("D8").value], ["2024", 66_000_000, 18_600_000])
+  assert.deepEqual([mag.getCell("A5").value, mag.getCell("B5").value, mag.getCell("D5").value], [2024, 66_000_000, 18_600_000])
   const perYear = read.getWorksheet("Per Tahun")!
   assert.equal(perYear.getCell("A6").value, "TOTAL 2025-2026")
+})
+
+test("loss ratio per asuransi: sheet persis COB.pdf MAG", async () => {
+  // Agus, 2 Desember 2026: "buatin PR biar sama persis kayak gambar MAG".
+  const only = (over: Partial<LrPolicy>) =>
+    policy({ brokeragePct: 10, insurers: [{ insurer: "MAG", share: 100, additionalFeePct: 0 }], ...over })
+  const data: LossRatioReportData = {
+    policies: [
+      only({ id: "a", rootId: "a", yearStart: "2025-02-01", premium: 100_000_000 }),
+      only({ id: "b", rootId: "b", yearStart: "2026-03-01", premium: 50_000_000 }),
+      only({ id: "c", rootId: "c", yearStart: "2025-04-01", cobCode: "04", cob: "MARINE HULL", premium: 20_000_000 }),
+      only({ id: "d", rootId: "d", yearStart: "2026-02-01", cobCode: "04", cob: "MARINE HULL", premium: 0 }),
+      only({ id: "e", rootId: "e", yearStart: "2025-05-01", cobCode: "12", cob: "MISCELLANEOUS", premium: 10_000_000 }),
+    ],
+    claims: [
+      { id: "k", claimNo: "K", rootId: "a", status: "Settled", paidAmount: 150_000_000, adjusterFeeAmount: 0, salvageAmount: 0, currency: "IDR" },
+    ],
+  }
+  const wb = new ExcelJS.Workbook()
+  fillInsurerCobLossRatio(wb, insurerCobLossRatio(data), { start: "2021-01-01", end: "2026-10-31" }, "2026-12-02")
+  const read = new ExcelJS.Workbook()
+  await read.xlsx.load(await wb.xlsx.writeBuffer())
+  assert.deepEqual(read.worksheets.map((w) => w.name), ["MAG", "Keterangan"])
+  const ws = read.getWorksheet("MAG")!
+  const value = (ref: string) => ws.getCell(ref).value
+
+  // Judul di tengah A–F, lalu tabel urut COB.pdf: Marine Hull sesudah Miscellaneous.
+  assert.deepEqual([value("A1"), value("A2")], ["MAG", "AS OF OKTOBER 2026"])
+  assert.ok(ws.model.merges.includes("A1:F1"))
+  assert.deepEqual(
+    ["A3", "A9", "A14", "A20"].map(value),
+    ["PROPERTY", "MISCELLANEOUS", "MARINE HULL", "ALL BISNIS"]
+  )
+
+  // Tahun angka, tahun berjalan "as at 31 Oktober", baris total tanpa label.
+  assert.deepEqual(["A5", "A6", "A7"].map(value), [2025, "as at 31 Oktober", null])
+  assert.deepEqual(value("E5"), { formula: 'IF(B5=0,"-",D5/B5)', result: 1.5 })
+  assert.deepEqual(value("B7"), { formula: "SUM(B5:B6)", result: 150_000_000 })
+  // Accounting seperti Excel MAG; dicek di workbook tulisan karena exceljs membuang "\" saat membaca.
+  const written = wb.getWorksheet("MAG")!
+  assert.equal(written.getCell("B5").numFmt, '_-* #,##0.00_-;\\-* #,##0.00_-;_-* "-"??_-;_-@_-')
+  assert.equal(written.getCell("E5").numFmt, "0.00%")
+  // Catatan akun klaim terbesar tanpa judul kolom, hanya di baris berklaim.
+  assert.deepEqual([value("G4"), value("G5"), value("G6")], [null, "D BEST GROUP", null])
+
+  // Klaim 150 jt melebihi net premium: total merah. Marine Hull tanpa klaim: hijau.
+  assert.equal(ws.getCell("B7").font.color?.argb, "FFFF0000")
+  assert.equal(ws.getCell("B7").font.bold, true)
+  assert.equal(ws.getCell("F18").font.color?.argb, "FF00B050")
+  // Premi 0: rasio "-", bukan #DIV/0!.
+  assert.deepEqual(value("E17"), { formula: 'IF(B17=0,"-",D17/B17)', result: "-" })
+
+  // ALL BISNIS tanpa catatan akun, seperti COB.pdf.
+  assert.deepEqual([value("A22"), value("B22"), value("G22")], [2025, 130_000_000, null])
+
+  assert.equal(read.getWorksheet("Keterangan")!.getCell("A1").value, "LOSS RATIO PER ASURANSI")
+})
+
+test("loss ratio per asuransi: label tahun dan judul periode", () => {
+  assert.equal(magYearLabel("2026", "2026-10-31"), "as at 31 Oktober")
+  assert.equal(magYearLabel("2025", "2026-10-31"), 2025)
+  // Periode sampai 31 Desember: tahun penuh, tetap angka tahun.
+  assert.equal(magYearLabel("2026", "2026-12-31"), 2026)
+  assert.equal(magYearLabel("2026", "2026-06-05"), "as at 5 Juni")
+  assert.equal(magAsOf("2026-10-31"), "AS OF OKTOBER 2026")
+  assert.equal(magAsOf("2026-12-31"), "AS OF DESEMBER 2026")
+  assert.equal(magTotalLoss(100, 99.99), true)
+  assert.equal(magTotalLoss(0, 0), false)
 })
 
 test("loss ratio: brokerage dan EF incl. VAT ditulis sebelum PPN, net sama dengan placing", () => {

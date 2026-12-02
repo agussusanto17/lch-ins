@@ -15,7 +15,7 @@ import type { Workbook, Worksheet } from "exceljs"
 
 import { BROKERAGE_VAT_RATE, beforeVat, feeBeforeVat, FX, magCommissionVat, roundCents } from "./calc"
 import type { ClaimStatus, PolicyType } from "./data/types"
-import { dateShort } from "./format"
+import { dateShort, MONTH_NAMES_ID } from "./format"
 import { lossRatioClaimValue } from "./loss-ratio"
 
 export interface LrInsurerShare {
@@ -171,6 +171,20 @@ export interface InsurerCobLossRatio {
 }
 
 /**
+ * Urutan tabel COB seperti COB.pdf MAG: Property, Motor Vehicle, Marine Cargo, Engineering,
+ * Liability, General Accident, Miscellaneous, Hull, Health. COB lain menyusul urut kode.
+ */
+const MAG_COB_ORDER = ["01", "02", "03", "08", "09", "10", "12", "04", "13"]
+
+function compareCob(a: string, b: string) {
+  const rank = (code: string) => {
+    const i = MAG_COB_ORDER.indexOf(code)
+    return i < 0 ? MAG_COB_ORDER.length : i
+  }
+  return rank(a) - rank(b) || a.localeCompare(b)
+}
+
+/**
  * Loss ratio per asuransi, per COB, per tahun mulai polis. `insurer` kosong berarti semua
  * asuransi yang punya premi atau klaim di data; urut nama.
  */
@@ -233,7 +247,7 @@ export function insurerCobLossRatio(
     .sort(([a], [b]) => a.localeCompare(b, "id"))
     .map(([name, cobs]) => {
       const tables = [...cobs.entries()]
-        .sort(([a], [b]) => a.localeCompare(b))
+        .sort(([a], [b]) => compareCob(a, b))
         .map(([code, years]) => tableOf(code, cobNames.get(code) ?? code, years))
       const allYears = new Map<string, Cell>()
       for (const years of cobs.values()) {
@@ -412,40 +426,151 @@ function sheetName(wb: Workbook, wanted: string) {
   return name
 }
 
-/** Baris tahun: tahun terakhir periode yang belum penuh ditulis "2026 s/d 31 Okt 2026". */
-function yearText(year: string, end: string) {
-  return year === end.slice(0, 4) && !end.endsWith("-12-31") ? `${year} s/d ${dateShort(end)}` : year
-}
+// Sheet asuransi dibuat persis COB.pdf MAG (Agus, 2 Desember 2026): judul nama asuransi dan
+// "AS OF OKTOBER 2026", tabel per COB berbingkai hitam tanpa warna isi, angka format Accounting,
+// baris total tanpa label dengan huruf tebal hijau atau merah, catatan akun di kanan tabel.
 
-const COB_HEADERS = [
-  "Tahun",
-  "Sum of Gross Premium",
-  "Sum of Net Premium",
-  "Sum of Claim",
-  "Ratio Base on Gross Premium",
-  "Ratio Base on Net Premium",
-  "Keterangan (akun klaim terbesar)",
+const BLACK_THIN = { style: "thin" as const, color: { argb: "FF000000" } }
+const MAG_BORDER = { top: BLACK_THIN, left: BLACK_THIN, bottom: BLACK_THIN, right: BLACK_THIN }
+/** Accounting tanpa simbol seperti Excel MAG: nol tampil "-", minus di kiri sel. */
+const MAG_AMOUNT_FMT = '_-* #,##0.00_-;\\-* #,##0.00_-;_-* "-"??_-;_-@_-'
+/** Calibri ditulis lengkap supaya teks tebal tidak jatuh ke font bawaan aplikasi lain. */
+const MAG_FONT = { name: "Calibri", family: 2, size: 11, bold: true }
+/** Hijau dan merah standar Excel, warna baris total di COB.pdf. */
+const MAG_GREEN = { argb: "FF00B050" }
+const MAG_RED = { argb: "FFFF0000" }
+const MAG_HEADERS = [
+  "TAHUN",
+  "SUM OF GROSS\nPREMIUM",
+  "SUM OF NET\nPREMIUM",
+  "SUM OF CLAIM",
+  "RATIO BASE ON\nGROSS PREMIUM",
+  "RATIO BASE ON\nNET PREMIUM",
 ]
-const COB_FORMATS = [null, IDR_FMT, IDR_FMT, IDR_FMT, PCT_FMT, PCT_FMT, null]
+/** Lebar kolom A–F diukur dari COB.pdf; G untuk catatan akun. */
+const MAG_WIDTHS = [19.29, 22.29, 21.29, 19.71, 20.57, 18.14, 24]
 
-function cobRows(table: LrCobTable, end: string): Value[][] {
-  return table.years.map((y) => [
-    yearText(y.year, end),
-    y.gross,
-    netPremium(y),
-    y.claim,
-    ratio(y.claim, y.gross),
-    ratio(y.claim, netPremium(y)),
-    y.topClaimAccount,
-  ])
+const monthOf = (date: string) => MONTH_NAMES_ID[Number(date.slice(5, 7)) - 1]
+
+/** Baris kedua judul: "AS OF OKTOBER 2026". */
+export function magAsOf(end: string) {
+  return `AS OF ${monthOf(end).toUpperCase()} ${end.slice(0, 4)}`
 }
 
-function cobTotal(table: LrCobTable): Value[] {
-  const t = table.total
-  return ["Total", t.gross, netPremium(t), t.claim, ratio(t.claim, t.gross), ratio(t.claim, netPremium(t)), null]
+/** Kolom TAHUN: tahun terakhir periode yang belum penuh ditulis "as at 31 Oktober". */
+export function magYearLabel(year: string, end: string): string | number {
+  if (year !== end.slice(0, 4) || end.endsWith("-12-31")) return Number(year)
+  return `as at ${Number(end.slice(8, 10))} ${monthOf(end)}`
 }
 
-/** Workbook Loss Ratio per Asuransi: satu sheet per asuransi, tabel per COB lalu ALL BISNIS. */
+/** Baris total merah bila klaim melebihi net premium (ratio base on net premium di atas 100%). */
+export const magTotalLoss = (claim: number, net: number) => claim > net
+
+type Formula = { formula: string; result: number | string }
+
+/** Rasio sebagai rumus seperti Excel MAG; dasar 0 ditulis "-" (COB.pdf menampilkan #DIV/0!). */
+const ratioFormula = (claimRef: string, baseRef: string, claim: number, base: number): Formula => ({
+  formula: `IF(${baseRef}=0,"-",${claimRef}/${baseRef})`,
+  result: base ? claim / base : "-",
+})
+
+/** Satu tabel COB mulai `startRow` (label COB); kembali baris kosong sesudah total. */
+function writeMagTable(ws: Worksheet, startRow: number, table: LrCobTable, end: string, notes: boolean) {
+  const label = ws.getCell(startRow, 1)
+  label.value = table.cob.toUpperCase()
+  label.font = MAG_FONT
+
+  const header = ws.getRow(startRow + 1)
+  header.height = 32.25
+  MAG_HEADERS.forEach((text, i) => {
+    const c = header.getCell(i + 1)
+    c.value = text
+    c.font = MAG_FONT
+    c.border = MAG_BORDER
+    c.alignment = { horizontal: "center", vertical: "middle", wrapText: true }
+  })
+
+  const first = startRow + 2
+  const sum = { gross: 0, net: 0, claim: 0 }
+  const write = (r: number, values: (string | number | Formula | null)[], total = false) => {
+    const row = ws.getRow(r)
+    values.forEach((value, i) => {
+      const c = row.getCell(i + 1)
+      c.value = value
+      c.border = MAG_BORDER
+      if (i === 0) c.alignment = { horizontal: "right" }
+      else if (i <= 3) c.numFmt = MAG_AMOUNT_FMT
+      else {
+        c.numFmt = "0.00%"
+        c.alignment = { horizontal: "right" }
+      }
+      if (total) c.font = { ...MAG_FONT, color: magTotalLoss(sum.claim, sum.net) ? MAG_RED : MAG_GREEN }
+    })
+  }
+  table.years.forEach((y, i) => {
+    const r = first + i
+    const net = netPremium(y)
+    sum.gross += y.gross
+    sum.net += net
+    sum.claim += y.claim
+    write(r, [
+      magYearLabel(y.year, end),
+      y.gross,
+      net,
+      y.claim,
+      ratioFormula(`D${r}`, `B${r}`, y.claim, y.gross),
+      ratioFormula(`D${r}`, `C${r}`, y.claim, net),
+    ])
+    if (notes && y.topClaimAccount) ws.getCell(r, 7).value = y.topClaimAccount
+  })
+
+  const t = first + table.years.length
+  const last = t - 1
+  sum.gross = roundCents(sum.gross)
+  sum.net = roundCents(sum.net)
+  sum.claim = roundCents(sum.claim)
+  write(
+    t,
+    [
+      null,
+      { formula: `SUM(B${first}:B${last})`, result: sum.gross },
+      { formula: `SUM(C${first}:C${last})`, result: sum.net },
+      { formula: `SUM(D${first}:D${last})`, result: sum.claim },
+      ratioFormula(`D${t}`, `B${t}`, sum.claim, sum.gross),
+      ratioFormula(`D${t}`, `C${t}`, sum.claim, sum.net),
+    ],
+    true
+  )
+  return t + 1
+}
+
+/** Sheet Keterangan: cara hitung report, supaya sheet asuransi bersih seperti COB.pdf. */
+function fillCobNotes(wb: Workbook, period: { start: string; end: string }, printedOn: string) {
+  const ws = wb.addWorksheet(sheetName(wb, "Keterangan"))
+  ws.getColumn(1).width = 120
+  const lines = [
+    "LOSS RATIO PER ASURANSI",
+    `Periode: tahun polis mulai ${dateShort(period.start)} s/d ${dateShort(period.end)}. Tahun = tahun mulai polis (polis Baru/Renewal beserta endorsement, pembatalan, dan deklarasinya); tahun terakhir yang belum penuh ditulis "${magYearLabel(period.end.slice(0, 4), period.end)}".`,
+    "Bagian asuransi sesuai share, dalam IDR. Net premium = gross − brokerage − diskon − additional fee (EF) − PPN 2,2% atas brokerage dan EF; brokerage dan EF sebelum PPN (brokerage incl. VAT: persen ÷ 1,022; EF incl. VAT: × 97,8%; EF MAG incl. VAT: fee − PPN komisi, sesuai produksi MAG), sama dengan Net ke asuransi di placing.",
+    'Klaim = nilai disetujui/dibayar + adjuster fee − salvage, tanpa klaim Rejected. Ratio = klaim ÷ gross premium dan klaim ÷ net premium; "-" bila dasarnya 0.',
+    "Teks di kanan tabel COB: akun (grouping insured) dengan klaim terbesar di tahun itu.",
+    "Baris total hijau bila klaim tidak melebihi net premium, merah bila melebihi (ratio base on net premium di atas 100%).",
+    `Dibuat ${dateShort(printedOn)}.`,
+  ]
+  lines.forEach((text, i) => {
+    const c = ws.getCell(i + 1, 1)
+    c.value = text
+    c.alignment = { vertical: "top", wrapText: true }
+    if (i === 0) c.font = { ...MAG_FONT, size: 14 }
+    // Tinggi baris ikut jumlah baris teks; Excel tidak selalu menyesuaikan sendiri.
+    else ws.getRow(i + 1).height = 15 * Math.ceil(text.length / 110)
+  })
+}
+
+/**
+ * Workbook Loss Ratio per Asuransi: satu sheet per asuransi seperti COB.pdf (tabel per COB lalu
+ * ALL BISNIS), lalu sheet Keterangan.
+ */
 export function fillInsurerCobLossRatio(
   wb: Workbook,
   results: readonly InsurerCobLossRatio[],
@@ -453,19 +578,27 @@ export function fillInsurerCobLossRatio(
   printedOn: string
 ) {
   for (const r of results) {
-    const ws = wb.addWorksheet(sheetName(wb, r.insurer))
-    ws.columns = [{ width: 24 }, { width: 22 }, { width: 22 }, { width: 22 }, { width: 18 }, { width: 18 }, { width: 34 }]
-    title(ws, 1, r.insurer.toUpperCase(), 14)
-    ws.getRow(2).getCell(1).value = `As of ${dateShort(period.end)}. Tahun = tahun mulai polis (polis Baru/Renewal beserta endorsement, pembatalan, dan deklarasinya), mulai ${dateShort(period.start)}.`
-    ws.getRow(3).getCell(1).value =
-      "Bagian asuransi sesuai share, dalam IDR. Net premium = gross − brokerage − diskon − additional fee (EF) − PPN 2,2% atas brokerage dan EF; brokerage dan EF sebelum PPN (brokerage incl. VAT: persen ÷ 1,022; EF incl. VAT: × 97,8%; EF MAG incl. VAT: fee − PPN komisi, sesuai produksi MAG), sama dengan Net ke asuransi di placing. Klaim = nilai disetujui/dibayar + adjuster fee − salvage, tanpa klaim Rejected."
-    ws.getRow(4).getCell(1).value = `Dibuat ${dateShort(printedOn)}.`
-    let row = 6
-    for (const table of [...r.cobs, r.all]) {
-      title(ws, row, table.cob.toUpperCase())
-      row = writeTable(ws, row + 1, COB_HEADERS, cobRows(table, period.end), COB_FORMATS, cobTotal(table)) + 1
+    const ws = wb.addWorksheet(sheetName(wb, r.insurer), {
+      // Cetak selebar satu halaman A4.
+      pageSetup: { paperSize: 9, orientation: "portrait", fitToPage: true, fitToWidth: 1, fitToHeight: 0 },
+    })
+    ws.columns = MAG_WIDTHS.map((width) => ({ width }))
+    const heading = (row: number, text: string, size: number, height: number) => {
+      ws.mergeCells(row, 1, row, 6)
+      const c = ws.getCell(row, 1)
+      c.value = text
+      c.font = { ...MAG_FONT, size }
+      c.alignment = { horizontal: "center" }
+      ws.getRow(row).height = height
     }
+    heading(1, r.insurer.toUpperCase(), 16, 21)
+    heading(2, magAsOf(period.end), 14, 18.75)
+    let row = 3
+    for (const table of r.cobs) row = writeMagTable(ws, row, table, period.end, true) + 1
+    // ALL BISNIS tanpa catatan akun, seperti COB.pdf.
+    writeMagTable(ws, row, r.all, period.end, false)
   }
+  fillCobNotes(wb, period, printedOn)
 }
 
 const ACCOUNT_HEADERS = [
