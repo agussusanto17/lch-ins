@@ -128,8 +128,9 @@ test("baris per asuransi digabung jadi satu polis co-insurance, cicilan dijumlah
       "MARKETING-CASHBACK_OC": 1_000_000,
       TSI: 10_000_000_000,
       Object: "Gudang Denpasar",
+      Instl: 1,
     }),
-    row({ ...base, Premium_Gross_OC: 30_000_000, Premium_Discount_OC: -1_500_000, Commission_OC: -4_500_000, EF_OC: -3_000_000 }),
+    row({ ...base, Instl: 2, Premium_Gross_OC: 30_000_000, Premium_Discount_OC: -1_500_000, Commission_OC: -4_500_000, EF_OC: -3_000_000 }),
     // Astra 40%.
     row({ ...base, asuransi: ASTRA, Premium_Gross_OC: 40_000_000, Premium_Discount_OC: -2_000_000, Commission_OC: -6_000_000 }),
   ]
@@ -394,6 +395,83 @@ test("file tanpa kolom wajib ditolak; template berisi kolom Per Polis dan petunj
   assert.equal(fill("Premium_Gross_IDR"), "FFE7E6E6")
   assert.equal(fill("Premium_Gross_OC"), "FFFFF2CC")
   assert.equal(fill("Commission_OC"), undefined)
+})
+
+/** Polis uji Harry (2 Desember 2026): baris COMM, baris EF di kolom komisi, lalu keduanya disalin. */
+const BHARAT = {
+  policyno: "45020126001908",
+  tipe: "RENEWAL",
+  sdate: "01/06/2026",
+  edate: "01/06/2027",
+  insured: "D45BH00017 - BHARAT KIRPALANI",
+  cob: "01 - PROPERTY",
+  asuransi: "PT Asuransi Multi Artha Guna Tbk",
+  currency: "IDR",
+}
+const BHARAT_COMM = { ...BHARAT, Premium_Gross_OC: 6_250_000, Premium_Discount_OC: -937_500, Commission_OC: -625_000, EF_OC: -937_500 }
+const BHARAT_EF = { ...BHARAT, Premium_Gross_OC: 0, Premium_Discount_OC: 0, Commission_OC: -937_500 }
+
+test("baris dobel di file ditandai dan polisnya ditahan, tidak dijumlah", () => {
+  const result = policiesFromRows(
+    [HEADERS, row(BHARAT_COMM), row(BHARAT_EF), row(BHARAT_COMM), row(BHARAT_EF)],
+    context()
+  )
+  // Sebelumnya: satu polis dengan premi 12.500.000 dan brokerage 25%.
+  assert.deepEqual(result.drafts, [])
+  assert.deepEqual([result.read, result.failed], [4, 4])
+  assert.deepEqual(result.duplicateRows, [
+    { row: 4, sameAs: 2, policyNo: "45020126001908" },
+    { row: 5, sameAs: 3, policyNo: "45020126001908" },
+  ])
+  assert.deepEqual(result.errors, [
+    "Baris 3: 45020126001908 premi 0 dan Commission_OC -937.500 sama dengan EF_OC baris 2: EF itu sudah tercatat di sana, hapus baris ini. Polisnya belum disimpan.",
+    "Baris 4: 45020126001908 sama persis dengan baris 2 (dobel). Hapus salah satu; bila itu cicilan, isi nomornya di kolom Instl. Polisnya belum disimpan.",
+    "Baris 5: 45020126001908 sama persis dengan baris 3 (dobel). Hapus salah satu; bila itu cicilan, isi nomornya di kolom Instl. Polisnya belum disimpan.",
+  ])
+
+  // Sesudah dirapikan: satu baris, nilainya sama dengan rekap asuransi.
+  const [d] = policiesFromRows([HEADERS, row(BHARAT_COMM)], context()).drafts
+  assert.deepEqual(
+    [d.premium, d.discountAmount, d.brokeragePct, d.insurers[0].additionalFeePct],
+    [6_250_000, 937_500, 10, 15]
+  )
+})
+
+test("cicilan bernominal sama dijumlah bila bernomor Instl, ditahan bila tidak jelas", () => {
+  const part = { ...BHARAT, Premium_Gross_OC: 1_562_500, Commission_OC: -156_250 }
+  const run = (...list: Record<string, unknown>[]) => policiesFromRows([HEADERS, ...list.map(row)], context())
+  const ok = run({ ...part, Instl: 1 }, { ...part, Instl: 2 }, { ...part, Instl: 3 }, { ...part, Instl: 4 })
+  assert.deepEqual(ok.errors, [])
+  assert.deepEqual([ok.drafts[0].premium, ok.drafts[0].brokeragePct], [6_250_000, 10])
+
+  // Nomor cicilan sama dua kali: dobel. Sebagian bernomor: kemungkinan baris total ikut tertulis.
+  const twice = run({ ...part, Instl: 1 }, { ...part, Instl: 2 }, { ...part, Instl: 2 })
+  assert.deepEqual([twice.drafts.length, twice.duplicateRows], [0, [{ row: 4, sameAs: 3, policyNo: "45020126001908" }]])
+  const mixed = run({ ...part, Instl: 1 }, { ...part, Instl: 2 }, { ...part, Premium_Gross_OC: 3_125_000 })
+  assert.equal(mixed.drafts.length, 0)
+  assert.match(mixed.errors[0], /^Baris 4: 45020126001908 Instl-nya kosong/)
+  // Nilai beda tanpa nomor cicilan, dan EF yang belum ada di baris utamanya.
+  const differ = run({ ...part, Premium_Gross_OC: 5_000_000 }, part)
+  assert.match(differ.errors[0], /^Baris 3: .*nilainya beda\. Gabungkan jadi satu baris/)
+  const lostEf = run({ ...BHARAT_COMM, EF_OC: 0 }, BHARAT_EF)
+  assert.match(lostEf.errors[0], /^Baris 3: .*pindahkan nilainya ke EF_OC baris 2/)
+  assert.match(run({ ...part, Instl: "INSTL 1" }).errors[0], /harus nomor cicilan/)
+})
+
+test("satu baris gagal menahan seluruh polis co-insurance", () => {
+  const result = policiesFromRows(
+    [
+      HEADERS,
+      row({ ...base, Premium_Gross_OC: 60_000_000 }),
+      row({ ...base, asuransi: "LIPPO", Premium_Gross_OC: 40_000_000 }),
+      row({ ...base, policyno: "PAR/2026/0002", Premium_Gross_OC: 1_000_000 }),
+    ],
+    context()
+  )
+  // Polis 100 jt tidak tersimpan sebagai polis 60 jt dengan share MAG 100%.
+  assert.deepEqual(result.drafts.map((d) => d.policyNo), ["PAR/2026/0002"])
+  assert.equal(result.failed, 2)
+  assert.match(result.errors[1], /^Baris 2: PAR\/2026\/0001: baris 3 polis ini gagal/)
 })
 
 test("format panjang Rekap Produksi ditolak, bukan dibaca sebagai komisi", () => {

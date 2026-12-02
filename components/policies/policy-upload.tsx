@@ -106,6 +106,10 @@ export function PolicyUpload({
   const [fileName, setFileName] = React.useState<string | null>(null)
   const [drafts, setDrafts] = React.useState<PolicyImportDraft[]>([])
   const [skipped, setSkipped] = React.useState<{ rows: number[]; policyNo: string }[]>([])
+  /** Baris yang sama persis dengan baris lain polis dan asuransi yang sama; polisnya ditahan. */
+  const [duplicateRows, setDuplicateRows] = React.useState<
+    { row: number; sameAs: number; policyNo: string }[]
+  >([])
   const [errors, setErrors] = React.useState<string[]>([])
   const [fileErrors, setFileErrors] = React.useState<string[]>([])
   const [read, setRead] = React.useState(0)
@@ -130,6 +134,7 @@ export function PolicyUpload({
     setFileName(file.name)
     setDrafts([])
     setSkipped([])
+    setDuplicateRows([])
     setErrors([])
     setFileErrors([])
     setRead(0)
@@ -144,6 +149,7 @@ export function PolicyUpload({
       // Polis yang benar tetap disimpan; baris yang gagal dilaporkan per nomor baris.
       setDrafts(parsed.drafts)
       setSkipped(parsed.skipped)
+      setDuplicateRows(parsed.duplicateRows)
       setErrors(parsed.errors)
       setRead(parsed.read)
       setFailed(parsed.failed)
@@ -225,7 +231,7 @@ export function PolicyUpload({
       })
       return false
     }
-    toast.success(`${count(saved)} polis tersimpan`, {
+    toast.success(`${count(saved)} polis tersimpan dari ${count(rowCount(drafts))} baris Excel`, {
       description: `${skippedNote}${duplicateNote}` || undefined,
     })
     onOpenChange(false)
@@ -242,7 +248,7 @@ export function PolicyUpload({
       open={open}
       onOpenChange={onOpenChange}
       title="Upload Polis dari Excel"
-      description="Format sheet Per Polis Rekap Produksi: satu baris satu polis per asuransi."
+      description="Format sheet Per Polis Rekap Produksi: satu baris per polis per asuransi."
       submitLabel={
         drafts.length ? `Simpan ${count(drafts.length)} polis` : result ? "Tutup" : "Simpan"
       }
@@ -280,8 +286,9 @@ export function PolicyUpload({
             ) : null}
           </div>
           <p className="text-xs text-muted-foreground">
-            Pakai template ini atau sheet Per Polis dari Rekap Produksi. Pendapatan ditulis
-            negatif dan beban positif; petunjuk kolom ada di sheet Petunjuk. Maksimal{" "}
+            Pakai template ini atau sheet Per Polis dari Rekap Produksi. Satu baris per polis per
+            asuransi; cicilan diberi nomor di kolom Instl. Pendapatan ditulis negatif dan beban
+            positif; petunjuk kolom ada di sheet Petunjuk. Maksimal{" "}
             {count(POLICY_IMPORT_LIMIT)} baris per file; no. polis yang sudah ada dilewati.
           </p>
         </div>
@@ -311,14 +318,16 @@ export function PolicyUpload({
             failed={result.failed}
             skipped={result.skipped}
             errors={result.errors}
+            note="Polis tersimpan dihitung per polis; Dibaca, Gagal, dan Dilewati dihitung per baris Excel. Beberapa baris bisa jadi satu polis."
+
             hint="Baris berikut belum tersimpan. Perbaiki di file yang sama lalu upload lagi; polis yang sudah tersimpan akan dilewati."
           />
         ) : read ? (
           <UploadSummary
-            title="Hasil baca file (jumlah baris Excel)"
+            title="Hasil baca file, dihitung per baris Excel"
             read={read}
             ok={rowCount(drafts)}
-            okLabel="Siap disimpan"
+            okLabel="Baris siap"
             failed={failed}
             skipped={skippedRows}
             errors={errors}
@@ -342,6 +351,23 @@ export function PolicyUpload({
           </p>
         ) : null}
 
+        {duplicateRows.length ? (
+          <div role="alert" className="rounded-lg bg-warning/10 px-4 py-3 text-sm text-warning">
+            <p className="font-medium">
+              {count(duplicateRows.length)} baris dobel di file ini
+            </p>
+            <p>
+              {duplicateRows
+                .slice(0, 5)
+                .map((d) => `Baris ${d.row} sama persis dengan baris ${d.sameAs} (${d.policyNo})`)
+                .join("; ")}
+              {duplicateRows.length > 5 ? `; dan ${count(duplicateRows.length - 5)} lainnya` : ""}.
+              Polisnya belum disimpan. Hapus baris yang dobel, atau isi kolom Instl bila itu
+              cicilan.
+            </p>
+          </div>
+        ) : null}
+
         {duplicates.length ? (
           <p role="note" className="rounded-lg bg-warning/10 px-4 py-3 text-sm text-warning">
             {count(duplicates.length)} polis isinya sama dengan polis lain (tipe, tertanggung,
@@ -360,7 +386,9 @@ export function PolicyUpload({
         {drafts.length ? (
           <div className="flex flex-col gap-2">
             <p className="text-sm">
-              <span className="font-medium">{count(drafts.length)} polis siap disimpan</span>
+              <span className="font-medium">
+                {count(drafts.length)} polis siap disimpan dari {count(rowCount(drafts))} baris Excel
+              </span>
               <span className="text-muted-foreground">
                 {" "}
                 ·{" "}
