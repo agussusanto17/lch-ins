@@ -4,10 +4,11 @@
  * Cek Dobel.
  *
  * Satu baris = satu polis per asuransi. Baris dengan nomor dan tipe yang sama digabung jadi satu
- * polis dengan panel asuransinya (share dari premi); baris asuransi yang sama dijumlah, misalnya rekap
- * per cicilan. Nilai mengikuti tanda Rekap Produksi: pendapatan negatif, beban positif. Komisi dan EF
- * disimpan sebagai persen brokerage dan fee polis, jadi Rekap Produksi menghitung ulang nilai yang
- * sama.
+ * polis dengan panel asuransinya (share dari premi). Baris kedua untuk polis dan asuransi yang sama
+ * hanya dijumlah bila bernomor cicilan di kolom Instl. Tanpa nomor, polisnya ditahan dan barisnya
+ * ditandai: cicilan bernominal sama tidak bisa dibedakan dari data dobel (Harry, 2 Desember 2026).
+ * Nilai mengikuti tanda Rekap Produksi: pendapatan negatif, beban positif. Komisi dan EF disimpan
+ * sebagai persen brokerage dan fee polis, jadi Rekap Produksi menghitung ulang nilai yang sama.
  */
 import type { Workbook } from "exceljs"
 
@@ -25,7 +26,7 @@ export const POLICY_IMPORT_LIMIT = 10_000
 export const POLICY_SAVE_BATCH = 100
 
 /** Kolom tambahan di ujung template, di luar sheet Per Polis. */
-export const POLICY_TEMPLATE_EXTRA = ["Tanggal Berlaku", "TSI", "No. Polis Sebelumnya"] as const
+export const POLICY_TEMPLATE_EXTRA = ["Tanggal Berlaku", "TSI", "No. Polis Sebelumnya", "Instl"] as const
 
 type ColumnKey =
   | "policyNo"
@@ -43,6 +44,7 @@ type ColumnKey =
   | "object"
   | "sumInsured"
   | "previousPolicyNo"
+  | "installment"
   | MoneyKey
 
 type MoneyKey =
@@ -98,6 +100,7 @@ const COLUMNS: readonly ColumnDef[] = [
   { key: "object", names: ["Object"] },
   { key: "sumInsured", names: ["TSI"] },
   { key: "previousPolicyNo", names: ["No. Polis Sebelumnya"] },
+  { key: "installment", names: ["Instl"] },
   { key: "gross", names: ["Premium_Gross_OC"], required: true },
   { key: "discount", names: ["Premium_Discount_OC"], present: true },
   { key: "commission", names: ["Commission_OC"], present: true },
@@ -203,6 +206,8 @@ export interface PolicyImportResult {
   drafts: PolicyImportDraft[]
   /** Nomor yang sudah ada di Database Polis; barisnya dilewati. */
   skipped: { rows: number[]; policyNo: string }[]
+  /** Baris yang nilainya sama persis dengan baris lain polis dan asuransi yang sama; polisnya ditahan. */
+  duplicateRows: { row: number; sameAs: number; policyNo: string }[]
   /** Kesalahan per baris ("Baris N: ..."); polisnya tidak ikut disimpan. */
   errors: string[]
   /** Kesalahan tingkat file; seluruh file tidak diproses. */
@@ -350,6 +355,8 @@ interface ParsedRow {
   effective: string | null
   object: string
   sumInsured: number | null
+  /** Nomor cicilan dari kolom Instl; null = dibayar sekaligus. */
+  installment: number | null
   money: Record<MoneyKey, number>
 }
 
@@ -375,6 +382,7 @@ export function policiesFromRows(
   const empty = (fileErrors: string[]): PolicyImportResult => ({
     drafts: [],
     skipped: [],
+    duplicateRows: [],
     errors: [],
     fileErrors,
     read: 0,
@@ -437,6 +445,8 @@ export function policiesFromRows(
   const existingByNo = new Map(context.policies.map((p) => [p.policyNo.toLowerCase(), p]))
   // Nomor yang sudah ada dilewati sebelum isian lain diperiksa, supaya file yang sama bisa diupload ulang.
   const skippedByNo = new Map<string, { rows: number[]; policyNo: string }>()
+  // Nomor polis yang punya baris gagal: polisnya tidak boleh tersimpan sebagian.
+  const brokenNos = new Map<string, number>()
 
   const parsed: ParsedRow[] = []
   for (const { values, row } of dataRows) {
@@ -507,9 +517,15 @@ export function policiesFromRows(
     const tsiRaw = raw("sumInsured")
     const sumInsured = parseParticipantAmount(cellValue(tsiRaw))
     if (sumInsured == null && cellText(tsiRaw) !== "") problems.push("TSI bukan angka")
+    const installmentText = text("installment")
+    const installment = !installmentText || installmentText === "0" ? null : Number(installmentText)
+    if (installment != null && (!Number.isInteger(installment) || installment < 1 || installment > 99)) {
+      problems.push(`Instl "${installmentText}" harus nomor cicilan (1, 2, …) atau kosong`)
+    }
 
     if (problems.length || !type || !cob || !insurer || !start || !end) {
       fail(row, problems.join("; "))
+      if (policyNo && !brokenNos.has(policyNo.toLowerCase())) brokenNos.set(policyNo.toLowerCase(), row)
       continue
     }
     parsed.push({
@@ -529,6 +545,7 @@ export function policiesFromRows(
       effective,
       object: text("object").slice(0, 2000),
       sumInsured,
+      installment,
       money,
     })
   }
@@ -551,6 +568,7 @@ export function policiesFromRows(
   }
 
   const skipped: PolicyImportResult["skipped"] = [...skippedByNo.values()]
+  const duplicateRows: PolicyImportResult["duplicateRows"] = []
   const drafts: PolicyImportDraft[] = []
   for (const group of groups.values()) {
     const first = group[0]
@@ -573,6 +591,22 @@ export function policiesFromRows(
         rowNos,
         `periode, Tanggal Berlaku, mata uang, COB, atau polis induk beda dengan baris ${conflict.row} untuk ${first.policyNo}`
       )
+      continue
+    }
+    const brokenRow = brokenNos.get(first.policyNo.toLowerCase())
+    if (brokenRow != null) {
+      fail(rowNos, `${first.policyNo}: baris ${brokenRow} polis ini gagal, jadi polisnya tidak disimpan`)
+      continue
+    }
+    const issues = repeatIssues(group)
+    if (issues.length) {
+      rowNos.forEach((r) => failedRows.add(r))
+      for (const issue of issues) {
+        errors.push(`Baris ${issue.row}: ${first.policyNo} ${issue.message}. Polisnya belum disimpan.`)
+        if (issue.sameAs != null) {
+          duplicateRows.push({ row: issue.row, sameAs: issue.sameAs, policyNo: first.policyNo })
+        }
+      }
       continue
     }
     const draft = draftFromGroup(group)
@@ -661,11 +695,74 @@ export function policiesFromRows(
   return {
     drafts: valid,
     skipped,
+    duplicateRows,
     errors,
     fileErrors: [],
     read,
     failed: failedRows.size,
   }
+}
+
+const sameMoney = (a: ParsedRow, b: ParsedRow) =>
+  MONEY_KEYS.every((key) => roundCents(a.money[key]) === roundCents(b.money[key]))
+
+/**
+ * Baris kedua untuk polis dan asuransi yang sama. Cicilan bernomor beda di kolom Instl boleh dan
+ * dijumlah. Selain itu ditahan supaya user yang memutuskan: di rekap Januari-Juni 2026, 52 dari 54
+ * baris bernilai kembar adalah cicilan sah, jadi menjumlah maupun membuang diam-diam sama-sama
+ * salah.
+ */
+function repeatIssues(
+  group: readonly ParsedRow[]
+): { row: number; message: string; sameAs: number | null }[] {
+  const issues = new Map<number, { row: number; message: string; sameAs: number | null }>()
+  const report = (row: number, message: string, sameAs: number | null = null) => {
+    if (!issues.has(row)) issues.set(row, { row, message, sameAs })
+  }
+  const byInsurer = new Map<string, ParsedRow[]>()
+  for (const r of group) byInsurer.set(r.insurer, [...(byInsurer.get(r.insurer) ?? []), r])
+  for (const list of byInsurer.values()) {
+    const blank = list.filter((r) => r.installment == null)
+    if (blank.length && blank.length < list.length) {
+      for (const r of blank) {
+        report(r.row, "Instl-nya kosong, padahal baris lain asuransi yang sama bernomor cicilan; isi nomornya, atau hapus baris ini bila itu totalnya")
+      }
+      continue
+    }
+    list.forEach((r, i) => {
+      const before = list.slice(0, i).filter((x) => x.installment === r.installment)
+      if (!before.length) return
+      const same = before.find((x) => sameMoney(x, r))
+      if (same) {
+        report(
+          r.row,
+          `sama persis dengan baris ${same.row} (dobel). Hapus salah satu${r.installment == null ? "; bila itu cicilan, isi nomornya di kolom Instl" : ""}`,
+          same.row
+        )
+        return
+      }
+      const twin = before[0]
+      const zero = [r, twin].find((x) => x.money.gross === 0 && x.money.commission !== 0)
+      const other = zero === r ? twin : r
+      if (zero && roundCents(other.money.fee) === roundCents(zero.money.commission)) {
+        report(
+          zero.row,
+          `premi 0 dan Commission_OC ${zero.money.commission.toLocaleString("id-ID")} sama dengan EF_OC baris ${other.row}: EF itu sudah tercatat di sana, hapus baris ini`
+        )
+      } else if (zero) {
+        report(
+          zero.row,
+          `premi 0 tapi Commission_OC terisi. Bila itu EF, pindahkan nilainya ke EF_OC baris ${other.row} lalu hapus baris ini`
+        )
+      } else {
+        report(
+          r.row,
+          `memakai polis dan asuransi yang sama dengan baris ${twin.row}, tapi nilainya beda. Gabungkan jadi satu baris${r.installment == null ? ", atau isi nomor cicilan di kolom Instl" : ""}`
+        )
+      }
+    })
+  }
+  return [...issues.values()].sort((a, b) => a.row - b.row)
 }
 
 /**
@@ -816,7 +913,7 @@ export function fillPolicyImportTemplate(wb: Workbook) {
   help.getColumn(1).width = 34
   help.getColumn(2).width = 110
   const lines: [string, string][] = [
-    ["Upload polis", "Satu baris = satu polis per asuransi, sama dengan sheet Per Polis di Rekap Produksi. Polis co-insurance: satu baris per asuransi dengan no. polis yang sama; share dihitung dari Premium_Gross_OC. Baris dengan no. polis dan asuransi yang sama dijumlah, misalnya rekap per cicilan."],
+    ["Upload polis", "Satu baris = satu polis per asuransi, sama dengan sheet Per Polis di Rekap Produksi. Polis co-insurance: satu baris per asuransi dengan no. polis yang sama; share dihitung dari Premium_Gross_OC."],
     ["Kolom kuning", "Wajib diisi."],
     ["Kolom abu-abu", "Diisi sistem di Rekap Produksi (pdate, rate, spil/non spil, source file, Group New Source Rev, kolom _IDR, (Income)/Beban, Cek Dobel) dan diabaikan saat upload."],
     ["policyno", "No. polis. Endorsement, pembatalan, dan deklarasi MOP: no. polis induknya."],
@@ -831,12 +928,14 @@ export function fillPolicyImportTemplate(wb: Workbook) {
     ["Grouping Insured, Object", "Grouping insured dan objek/lokasi risiko polis. Boleh kosong."],
     ["TSI", "Sum insured polis. Boleh kosong."],
     ["No. Polis Sebelumnya", "Untuk RENEWAL: no. polis tahun lalu. Boleh kosong."],
+    ["Instl", "Nomor cicilan (1, 2, …) bila satu polis di satu asuransi ditulis beberapa baris per cicilan; nilainya dijumlah. Kosong = satu baris untuk seluruh premi."],
     ["Premium_Gross_OC", "Premi bagian asuransi ini dalam mata uang polis. Pengembalian premi negatif."],
     ["Premium_Discount_OC", "Diskon, ditulis negatif (potongan dari premi)."],
     ["Commission_OC, EF_OC", "Komisi dan EF, ditulis negatif (pendapatan). Disimpan sebagai persen brokerage polis dan persen fee asuransi, sebelum PPN."],
     ["O/I-MARGIN_OC", "Margin deklarasi MOP, ditulis negatif. Hanya untuk deklarasi."],
     ["O/I-SPONSORSHIP_OC", "Sponsorship, ditulis negatif (pendapatan)."],
     ["Kolom beban", "EXPENSE-COMMISIONS_OC, MARKETING-CASHBACK_OC, MARKETING-REFERRAL FEE_OC, MARKETING-PREMI BEBAN LCH_OC, dan MARKETING-DISCOUNT BEBAN LCH_OC ditulis positif. Discount beban LCH hanya untuk NEW dan RENEWAL."],
+    ["Baris kedua", "Baris kedua untuk polis dan asuransi yang sama tanpa nomor cicilan tidak disimpan dan ditandai: baris yang sama persis adalah dobel, yang nilainya beda perlu digabung. EF ditulis di EF_OC baris yang sama, bukan baris sendiri di Commission_OC."],
     ["Dobel", "No. polis yang sudah ada di Policy Database dilewati. Polis yang isinya sama dengan polis lain (tipe, tertanggung, COB, asuransi, periode, mata uang, premi) tetap disimpan dan ditandai Dobel? di Rekap Produksi."],
     ["Polis induk", "Polis induk endorsement dan pembatalan harus sudah ada di Policy Database atau ada di file yang sama. Deklarasi hanya di bawah polis MOP dari slip open cover yang sudah ada."],
     ["Batas", `Maksimal ${POLICY_IMPORT_LIMIT.toLocaleString("id-ID")} baris per file.`],
