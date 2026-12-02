@@ -2,7 +2,7 @@
 
 - **Tanggal:** 2026-12-02
 - **Branch:** `feat/polis-per-tahun`
-- **PR:** (diisi setelah PR dibuat)
+- **PR:** #343
 - **Dikerjakan oleh:** Agus Susanto dengan Claude Code
 
 ## Latar belakang
