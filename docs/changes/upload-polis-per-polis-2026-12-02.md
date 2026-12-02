@@ -2,7 +2,7 @@
 
 - **Tanggal:** 2026-12-02
 - **Branch:** `feat/upload-polis-per-polis`
-- **PR:** #<nomor> (isi setelah PR dibuka)
+- **PR:** #348
 - **Dikerjakan oleh:** Agus Susanto dengan Claude Code
 
 ## Latar belakang
