@@ -2,7 +2,7 @@
 
 - **Tanggal:** 2026-12-03
 - **Branch:** `feat/filter-tanggal-dibuat-polis`
-- **PR:** #<nomor> (isi setelah PR dibuka)
+- **PR:** #350
 - **Dikerjakan oleh:** Agus Susanto dengan Claude Code
 
 ## Latar belakang
