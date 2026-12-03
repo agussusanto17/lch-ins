@@ -16,7 +16,7 @@ import type {
 import { policyFileKindLabel } from "@/lib/policy-files"
 import { additionalFeeFor, additionalFeePanelText, weightedFeePct } from "@/lib/calc"
 import { parseSlipPart, policyParts, slipPartLabel } from "@/lib/policy-parts"
-import { addDays } from "@/lib/date"
+import { addDays, wibDate } from "@/lib/date"
 import { normalizeCob } from "@/lib/format"
 import { cleanInstallments, installmentAuditLines, installmentsError } from "@/lib/premium-installments"
 import { prisma } from "@/lib/prisma"
@@ -42,7 +42,7 @@ import { loadCancelledPolicies } from "@/lib/server/cancelled-policies"
 export type PolicyRecord = Policy
 export type PolicyInput = Omit<
   Policy,
-  "id" | "files" | "endorsementSeq" | "placingSlipNo" | "participantCount" | "cancelled"
+  "id" | "files" | "endorsementSeq" | "placingSlipNo" | "participantCount" | "cancelled" | "createdDate"
 > & {
   /** Perubahan peserta PA grup, hanya untuk endorsement baru. */
   participantChanges?: ParticipantChanges
@@ -152,6 +152,7 @@ function toPolicyRecord(
     })),
     participantCount: row._count?.participants ?? 0,
     cancelled: cancelled.has(row.id),
+    createdDate: wibDate(row.createdAt),
   }
 }
 

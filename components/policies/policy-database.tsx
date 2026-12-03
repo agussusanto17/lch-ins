@@ -81,6 +81,12 @@ import { parentPolicyNote } from "@/lib/policy-parent"
 import { InstallmentSchedule } from "@/components/policies/installment-schedule"
 import { installmentLabel, installmentScheduleText } from "@/lib/premium-installments"
 import { declarationMargin, declarationPreset, isOpenCoverMaster } from "@/lib/open-cover"
+import {
+  ALL_CREATED,
+  createdPeriodItems,
+  createdPeriodText,
+  inCreatedPeriod,
+} from "@/lib/created-period"
 import { isRenewable } from "@/lib/renewal"
 import type { PolicyFormOptions } from "@/lib/server/policies"
 import { store } from "@/lib/store"
@@ -161,6 +167,14 @@ export function PolicyDatabase({
   const [cob, setCob] = React.useState("all")
   const [status, setStatus] = React.useState("all")
   const [fileFilter, setFileFilter] = React.useState("all")
+  // Bulan atau tahun polis dicatat di sistem (Agus, 3 Desember 2026).
+  const [created, setCreated] = React.useState(ALL_CREATED)
+  const createdItems = React.useMemo(
+    () => createdPeriodItems(policies.map((p) => p.createdDate)),
+    [policies]
+  )
+  // Bulan yang polis terakhirnya baru dihapus tidak lagi ada di pilihan.
+  const createdPeriod = createdItems.some((i) => i.value === created) ? created : ALL_CREATED
   const [tab, setTab] = React.useState<"all" | PolicyType>("all")
   const [form, setForm] = React.useState<FormState | null>(() =>
     linked && canManage ? { key: 1, policy: linked } : null
@@ -210,12 +224,13 @@ export function PolicyDatabase({
         (fileFilter === "uploaded") !== Boolean(latestPolicyFile(p.files, "Policy"))
       )
         return false
+      if (!inCreatedPeriod(p.createdDate, createdPeriod)) return false
       if (!q) return true
       return [p.policyNo, p.insuredName, p.insurer, p.riskLocation].some((v) =>
         v.toLowerCase().includes(q)
       )
     })
-  }, [policies, query, cob, status, fileFilter, today])
+  }, [policies, query, cob, status, fileFilter, createdPeriod, today])
 
   const rows = tab === "all" ? base : base.filter((p) => p.type === tab)
   const totalPremium = rows.reduce((a, p) => a + premiumIdr(p), 0)
@@ -551,6 +566,28 @@ export function PolicyDatabase({
             <SelectContent>
               <SelectGroup>
                 {POLICY_FILE_ITEMS.map((i) => (
+                  <SelectItem key={i.value} value={i.value}>
+                    {i.label}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+          <Select
+            items={createdItems}
+            value={createdPeriod}
+            onValueChange={(v) => setCreated(v as string)}
+          >
+            <SelectTrigger
+              size="sm"
+              className="w-48"
+              aria-label="Filter bulan dan tahun dibuat"
+            >
+              <SelectValue>{createdPeriodText(createdPeriod)}</SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                {createdItems.map((i) => (
                   <SelectItem key={i.value} value={i.value}>
                     {i.label}
                   </SelectItem>
