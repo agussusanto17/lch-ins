@@ -1,6 +1,7 @@
 import "server-only"
 
 import type { ClientBranch } from "@/lib/data/types"
+import { wibDate } from "@/lib/date"
 import {
   BRANCH_SOURCE_CODES,
   CLIENT_BRANCH_CODES,
@@ -12,8 +13,6 @@ import { cleanInstallments } from "@/lib/premium-installments"
 import { recapObject, type RecapPolicy } from "@/lib/production-recap"
 
 const isoDate = (d: Date) => d.toISOString().slice(0, 10)
-/** Tanggal WIB dari timestamp, untuk tanggal record dicatat. */
-const wibDate = (d: Date) => new Date(d.getTime() + 7 * 3600_000).toISOString().slice(0, 10)
 
 /**
  * Polis yang mulai berlaku di periode, sama seperti Report Operational, dengan

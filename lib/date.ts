@@ -16,6 +16,14 @@ export function todayIso(now: Date = new Date()) {
   }).format(now)
 }
 
+/**
+ * Tanggal WIB "YYYY-MM-DD" dari timestamp. WIB selalu UTC+7, jadi tanpa Intl yang lambat untuk
+ * ribuan baris.
+ */
+export function wibDate(d: Date) {
+  return new Date(d.getTime() + 7 * 3_600_000).toISOString().slice(0, 10)
+}
+
 /** Nomor hari sejak epoch untuk tanggal ISO, bebas zona waktu. */
 function dayNumber(iso: string) {
   const [y, m, d] = iso.slice(0, 10).split("-").map(Number)

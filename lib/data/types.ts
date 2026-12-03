@@ -745,6 +745,8 @@ export interface Policy {
    * Dihitung server dari seluruh tabel polis, tidak disimpan (lihat `cancelledPolicies`).
    */
   cancelled?: boolean
+  /** Tanggal record dicatat di sistem, WIB "YYYY-MM-DD"; dipakai filter bulan dan tahun dibuat. */
+  createdDate?: string
 }
 
 /** Satu asuransi pada polis klaim, dari panel security polis. */
