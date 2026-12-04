@@ -2,7 +2,7 @@
 
 - **Tanggal:** 2026-12-04
 - **Branch:** `feat/rekap-sum-insured-pembayaran-premi`
-- **PR:** (diisi setelah PR dibuka)
+- **PR:** #356
 - **Dikerjakan oleh:** Agus Susanto dengan Claude Code
 
 ## Latar belakang
