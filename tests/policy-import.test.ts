@@ -8,13 +8,17 @@ import { momReport } from "../lib/mom-report"
 import {
   draftForSave,
   fillPolicyImportTemplate,
+  markPolicyImportErrors,
   matchCob,
   matchInsurer,
   matchPaymentModel,
   parseRecapDate,
   policiesFromRows,
+  POLICY_IMPORT_ERROR_HEADER,
+  policyImportSheet,
   POLICY_TEMPLATE_EXTRA,
   rowRanges,
+  sheetRows,
   stripCode,
   type ExistingPolicy,
   type PolicyImportContext,
@@ -886,4 +890,90 @@ test("Model Pembayaran Premi: premi non direct dibayar via rekening LCH", () => 
   for (const text of ["Direct", "DIRECT", "Langsung ke asuransi", "direct ke asuransi"]) {
     assert.equal(matchPaymentModel(text, models), "direct", text)
   }
+})
+
+test("file error: baris gagal diwarnai merah dengan Keterangan Error dan bisa diupload ulang", async () => {
+  // Agus, 4 Desember 2026: error upload ditarik ke Excel, diwarnai merah, user tinggal merevisi.
+  const template = new ExcelJS.Workbook()
+  fillPolicyImportTemplate(template)
+  const sheet = template.getWorksheet("Per Polis")!
+  const col = (h: string) => TEMPLATE_HEADERS.indexOf(h) + 1
+  const values = {
+    ...base,
+    Premium_Gross_OC: 10_000_000,
+    Premium_Discount_OC: 0,
+    Commission_OC: -1_000_000,
+    EF_OC: 0,
+  } as Record<string, unknown>
+  const lines: Record<string, unknown>[] = [
+    values,
+    // Baris 3: EF_OC kosong.
+    { ...values, policyno: "PAR/2026/0002", EF_OC: null },
+    // Baris 4–5: co-insurance, asuransi baris 5 tidak dikenal, jadi baris 4 ikut tertahan.
+    { ...values, policyno: "PAR/2026/0003" },
+    { ...values, policyno: "PAR/2026/0003", asuransi: "PT Asuransi Tidak Ada" },
+    // Baris 6–7: kembar tanpa CERTIFICATENO dan Instl.
+    { ...values, policyno: "PAR/2026/0004" },
+    { ...values, policyno: "PAR/2026/0004" },
+  ]
+  lines.forEach((line, i) => {
+    for (const [h, v] of Object.entries(line)) sheet.getRow(i + 2).getCell(col(h)).value = v as ExcelJS.CellValue
+  })
+  // Format angka satu kolom: setelah disimpan dan dibuka lagi, sel-selnya memakai style yang sama.
+  for (let r = 2; r <= 7; r++) sheet.getRow(r).getCell(col("Premium_Gross_OC")).numFmt = "#,##0"
+  const load = async (wb: ExcelJS.Workbook) => {
+    const copy = new ExcelJS.Workbook()
+    await copy.xlsx.load(await wb.xlsx.writeBuffer())
+    return copy
+  }
+  const parse = (wb: ExcelJS.Workbook) => policiesFromRows(sheetRows(policyImportSheet(wb)), context())
+
+  const upload = await load(template)
+  const first = parse(upload)
+  assert.deepEqual(first.drafts.map((d) => d.policyNo), ["PAR/2026/0001"])
+  assert.equal(first.failed, 5)
+  assert.deepEqual(
+    first.rowErrors.map((e) => e.row),
+    [3, 4, 5, 6, 7]
+  )
+  const message = (row: number) => first.rowErrors.find((e) => e.row === row)!.message
+  assert.equal(message(3), "EF_OC kosong; isi 0 bila tidak ada")
+  assert.equal(message(4), "PAR/2026/0003: baris 5 polis ini gagal, jadi polisnya tidak disimpan")
+  assert.match(message(5), /^asuransi "PT Asuransi Tidak Ada" tidak ada di Master Data/)
+  assert.equal(message(6), "PAR/2026/0004 belum disimpan karena baris 7")
+  assert.match(message(7), /^PAR\/2026\/0004 sama persis dengan baris 6 \(dobel\)/)
+
+  assert.equal(markPolicyImportErrors(upload, first.rowErrors), true)
+  const marked = await load(upload)
+  const ws = marked.getWorksheet("Per Polis")!
+  const errorCol = TEMPLATE_HEADERS.length + 1
+  assert.equal(ws.getRow(1).getCell(errorCol).value, POLICY_IMPORT_ERROR_HEADER)
+  const fill = (row: number, column: number) =>
+    (ws.getRow(row).getCell(column).fill as { fgColor?: { argb?: string } } | undefined)?.fgColor?.argb
+  assert.equal(fill(3, 1), "FFFFC7CE")
+  assert.equal(fill(3, errorCol), "FFFFC7CE")
+  assert.equal(ws.getRow(3).getCell(errorCol).value, "EF_OC kosong; isi 0 bila tidak ada")
+  // Baris yang benar tidak ikut merah, termasuk sel yang stylenya dipakai bersama baris merah.
+  assert.equal(fill(2, col("Premium_Gross_OC")), undefined)
+  assert.equal(fill(2, 1), undefined)
+  assert.equal(ws.getRow(2).getCell(errorCol).value, null)
+
+  // Upload ulang file error: kolom Keterangan Error diabaikan, hasilnya sama.
+  const again = parse(marked)
+  assert.deepEqual(again.fileErrors, [])
+  assert.deepEqual(again.rowErrors, first.rowErrors)
+
+  // Baris 3 diperbaiki: tanda merah dan keterangannya hilang di file error berikutnya.
+  ws.getRow(3).getCell(col("EF_OC")).value = 0
+  const fixed = parse(marked)
+  assert.deepEqual(fixed.rowErrors.map((e) => e.row), [4, 5, 6, 7])
+  assert.equal(markPolicyImportErrors(marked, fixed.rowErrors), true)
+  const next = (await load(marked)).getWorksheet("Per Polis")!
+  assert.equal(next.getRow(1).getCell(errorCol).value, POLICY_IMPORT_ERROR_HEADER)
+  assert.equal(next.getRow(1).getCell(errorCol + 1).value, null)
+  const nextFill = (row: number) =>
+    (next.getRow(row).getCell(1).fill as { fgColor?: { argb?: string } } | undefined)?.fgColor?.argb
+  assert.equal(nextFill(3), undefined)
+  assert.equal(next.getRow(3).getCell(errorCol).value, null)
+  assert.equal(nextFill(4), "FFFFC7CE")
 })
