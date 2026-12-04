@@ -145,6 +145,7 @@ import { Field, FieldDescription, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { letterheadFor } from "@/lib/document-dates"
 import { NumberInput } from "@/components/ui/number-input"
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import {
   Select,
   SelectContent,
@@ -169,6 +170,7 @@ import {
   calculateParEqvet,
   discountAmount,
   effectiveBrokeragePct,
+  referralFeeFor,
   sgCommissionShare,
   insurerAdditionalFee,
   internalTotalPayable,
@@ -535,6 +537,8 @@ function SlipEditor({
   const [confirmDestroy, setConfirmDestroy] = React.useState(false)
   const [confirmClose, setConfirmClose] = React.useState(false)
   const [confirmCloseChange, setConfirmCloseChange] = React.useState(false)
+  // Referral fee persen atau nominal (Agus, 4 Desember 2026). Sebelum dipilih, mengikuti isian slip.
+  const [referralModeChoice, setReferralModeChoice] = React.useState<"pct" | "amount" | null>(null)
   // Upload kendaraan Excel (MoM poin 20); kunci daftar rate kendaraan diganti supaya kartu terlipat.
   const [vehicleUploadOpen, setVehicleUploadOpen] = React.useState(false)
   const [objectUploadOpen, setObjectUploadOpen] = React.useState(false)
@@ -821,6 +825,14 @@ function SlipEditor({
   const lchCharges = slipChargesPaidByLch(slip)
   // Premi installment (Agus, 20 November 2026): bukan untuk open cover dan slip perubahan.
   const installmentsEnabled = !usesOpenCover(slip) && !changeSlip
+  // Referral fee dari brokerage (Agus, 4 Desember 2026). Open cover hanya persen: brokerage dan
+  // referral fee-nya dihitung per deklarasi.
+  const referralMode: "pct" | "amount" = usesOpenCover(slip)
+    ? "pct"
+    : (referralModeChoice ?? (slip.referralFeeAmount ? "amount" : "pct"))
+  const referralFee = usesOpenCover(slip) ? 0 : referralFeeFor(brokerageAmount(slip), slip)
+  const referralOverBrokerage =
+    !usesOpenCover(slip) && !changeSlip && referralFee > 0 && referralFee > brokerageAmount(slip)
   // Slip PAR + EQVET: Admin Cost dan Stamp Duty dikenakan per polis yang
   // berpremi, jadi ringkasan menyebut jumlah polisnya.
   const parEqvet = isParEqvetSlip(slip) ? calculateParEqvet(slip) : null
@@ -2970,6 +2982,82 @@ function SlipEditor({
                   Persen dari brokerage yang di-sharing ke LCH Insurance Brokers Pte Ltd; kosong
                   bila tidak ada sharing. Tidak dicetak di dokumen; tercatat sebagai beban komisi
                   di Rekap Produksi.
+                </p>
+              </div>
+              {/* Referral fee diambil dari brokerage, persen atau nominal (Agus, 4 Desember 2026). */}
+              <div className="grid grid-cols-1 items-start gap-3 sm:grid-cols-3">
+                <Field>
+                  <FieldLabel htmlFor="referral-fee">Referral Fee</FieldLabel>
+                  <div className="flex items-center gap-2">
+                    <ToggleGroup
+                      value={[referralMode]}
+                      aria-label="Referral fee dalam persen atau nominal"
+                      onValueChange={(v) => {
+                        const next = (v as string[])[0] as "pct" | "amount" | undefined
+                        if (!next || next === referralMode) return
+                        setReferralModeChoice(next)
+                        set({ referralFeePct: 0, referralFeeAmount: 0 })
+                      }}
+                    >
+                      <ToggleGroupItem value="pct" aria-label="Persen dari brokerage">
+                        %
+                      </ToggleGroupItem>
+                      <ToggleGroupItem
+                        value="amount"
+                        disabled={usesOpenCover(slip)}
+                        aria-label={`Nominal ${slip.currency || "IDR"}`}
+                      >
+                        {slip.currency || "IDR"}
+                      </ToggleGroupItem>
+                    </ToggleGroup>
+                    {referralMode === "amount" ? (
+                      <NumberInput
+                        id="referral-fee"
+                        preset="money"
+                        min={0}
+                        invalid={(slip.referralFeeAmount ?? 0) < 0 || referralOverBrokerage}
+                        value={slip.referralFeeAmount || null}
+                        onValueChange={(v) => set({ referralFeeAmount: v ?? 0, referralFeePct: 0 })}
+                      />
+                    ) : (
+                      <NumberInput
+                        id="referral-fee"
+                        preset="percent"
+                        min={0}
+                        max={100}
+                        invalid={
+                          (slip.referralFeePct ?? 0) < 0 || (slip.referralFeePct ?? 0) > 100
+                        }
+                        value={slip.referralFeePct || null}
+                        onValueChange={(v) => set({ referralFeePct: v ?? 0, referralFeeAmount: 0 })}
+                      />
+                    )}
+                  </div>
+                </Field>
+                <p
+                  className={cn(
+                    "text-xs sm:col-span-2 sm:pt-7",
+                    referralOverBrokerage ? "text-destructive" : "text-muted-foreground"
+                  )}
+                >
+                  {referralOverBrokerage
+                    ? `Referral fee ${money(referralFee, slip.currency)} melebihi brokerage ${money(
+                        brokerageAmount(slip),
+                        slip.currency
+                      )}. `
+                    : referralFee && !usesOpenCover(slip) && !changeSlip
+                      ? `Referral fee ${money(referralFee, slip.currency)} · brokerage LCH setelah referral fee ${money(
+                          brokerageAmount(slip) - referralFee,
+                          slip.currency
+                        )}. `
+                      : ""}
+                  {usesOpenCover(slip)
+                    ? "Slip open cover: persen dari brokerage tiap deklarasi. "
+                    : changeSlip
+                      ? "Persen dihitung dari brokerage selisih premi; pengembalian premi membalik referral fee. "
+                      : "Persen dari brokerage sebelum PPN, atau nominal. "}
+                  Kosong bila tidak ada. Tidak dicetak di dokumen; tercatat sebagai beban
+                  MARKETING-REFERRAL FEE di Rekap Produksi.
                 </p>
               </div>
               {usesAdditionalFee(slip.cob) ? (

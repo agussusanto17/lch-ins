@@ -146,18 +146,38 @@ export function ClosingSummaryPanel({
             strong
           />
         </div>
-        {/* Sharing brokerage ke kantor LCH Singapore (Agus, 22 November 2026). */}
-        {s.sgShare ? (
+        {/* Sharing brokerage ke kantor LCH Singapore (Agus, 22 November 2026) dan referral fee
+            dari brokerage (Agus, 4 Desember 2026). */}
+        {s.sgShare || s.referralFee ? (
           <div className="border-t pt-1">
-            <Row
-              label={`Sharing komisi LCH Singapore ${num(slip.commissionShareSgPct || 0, 2)}%`}
-              hint="Dari brokerage sebelum PPN; beban komisi LCH Indonesia"
-              value={`− ${money(s.sgShare, currency)}`}
-            />
+            {s.sgShare ? (
+              <Row
+                label={`Sharing komisi LCH Singapore ${num(slip.commissionShareSgPct || 0, 2)}%`}
+                hint="Dari brokerage sebelum PPN; beban komisi LCH Indonesia"
+                value={`− ${money(s.sgShare, currency)}`}
+              />
+            ) : null}
+            {s.referralFee ? (
+              <Row
+                label={
+                  slip.referralFeeAmount
+                    ? "Referral fee"
+                    : `Referral fee ${num(slip.referralFeePct || 0, 2)}%`
+                }
+                hint={
+                  slip.referralFeeAmount
+                    ? "Nominal dari brokerage; beban marketing LCH"
+                    : "Dari brokerage sebelum PPN; beban marketing LCH"
+                }
+                value={`− ${money(s.referralFee, currency)}`}
+              />
+            ) : null}
             <Row
               label="Pendapatan LCH Indonesia"
-              hint="Pendapatan LCH − sharing komisi LCH Singapore"
-              value={money(s.income - s.sgShare, currency)}
+              hint={`Pendapatan LCH${s.sgShare ? " − sharing komisi LCH Singapore" : ""}${
+                s.referralFee ? " − referral fee" : ""
+              }`}
+              value={money(s.income - s.sgShare - s.referralFee, currency)}
               strong
             />
           </div>

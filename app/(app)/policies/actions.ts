@@ -96,6 +96,14 @@ const policyInputSchema = z
       .min(0, "Sharing komisi LCH Singapore tidak boleh negatif")
       .max(100, "Sharing komisi LCH Singapore maksimal 100%")
       .optional(),
+    // Referral fee dari brokerage, persen atau nominal (Agus, 4 Desember 2026). Nominal boleh negatif
+    // untuk pengembalian, seperti upload Per Polis; server menyimpan salah satu.
+    referralFeePct: z
+      .number()
+      .min(0, "Referral fee tidak boleh negatif")
+      .max(100, "Referral fee maksimal 100% dari brokerage")
+      .optional(),
+    referralFeeAmount: z.number().finite("Nilai harus angka").optional(),
     // Nominal fee dihitung server dari premi dan fee (%) per asuransi.
     additionalFee: z.number().optional(),
     additionalFeePct: z.number().min(0, "Additional fee tidak boleh negatif").max(100, "Additional fee maksimal 100%").optional(),

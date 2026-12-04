@@ -186,7 +186,7 @@ export const RESERVE_NOTES = [
   "Pendapatan dari Rekap Produksi bulan ini (tanggal mulai polis), dikelompokkan per Grouping Insured, dalam IDR dengan kurs tetap report. Pendapatan ditulis negatif dan beban positif.",
   "COMM VIA INTERCO: komisi polis dengan Source LCH-SG (LCH Insurance Brokers Pte Ltd). O/I-MARGIN: margin rate deklarasi MOP, nilai gross sebelum cashback.",
   "MARKETING EXP-DISCOUNT: additional discount Quotation polis (persen dari gross premium), ditanggung LCH; polis yang dibayar penuh LCH juga memasukkan admin cost dan stamp duty.",
-  "O/I-SPONSORSHIP, MARKETING EXP-COMM, MARKETING EXP-CASHBACK, MARKETING EXP-REFERRAL FEE, dan MARKETING EXP-PREMI BEBAN LCH: dari upload polis Per Polis di Policy Database; polis yang diinput lewat form berisi 0. Sel yang kosong bisa diisi langsung di file ini; TOTAL, %, RESERVE, ROUNDING, dan TOTAL BEBAN + RESERVE ikut terhitung ulang.",
+  "O/I-SPONSORSHIP, MARKETING EXP-COMM, MARKETING EXP-CASHBACK, MARKETING EXP-REFERRAL FEE, dan MARKETING EXP-PREMI BEBAN LCH: dari upload polis Per Polis di Policy Database; polis yang diinput lewat form berisi 0. REFERRAL FEE juga diisi dari referral fee placing slip dan form polis. Sel yang kosong bisa diisi langsung di file ini; TOTAL, %, RESERVE, ROUNDING, dan TOTAL BEBAN + RESERVE ikut terhitung ulang.",
   "RESERVE = 40% TOTAL revenue − TOTAL expenses (rumus sel: H×40% + N karena pendapatan negatif). Template Team LCH menulis + M (premi beban LCH), tetapi angka ROUNDING di contohnya cocok dengan TOTAL expenses (N), jadi rumus memakai N.",
   "ROUNDING: RESERVE dibulatkan ke juta ke arah nol. TOTAL BEBAN + RESERVE = ROUNDING + TOTAL expenses; persentasenya maksimal 40% dari revenue.",
 ] as const

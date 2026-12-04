@@ -15,6 +15,7 @@ import {
   insurerFeeBeforeVat,
   magFeeRule,
   pph23,
+  referralFeeFor,
   roundCents,
   sgCommissionShare,
   slipDiscountAmount,
@@ -79,6 +80,11 @@ export interface ClosingSummary {
    * Beban komisi LCH Indonesia; tidak mengubah net ke asuransi.
    */
   sgShare: number
+  /**
+   * Referral fee yang diambil dari brokerage (Agus, 4 Desember 2026): nominal slip, atau brokerage
+   * sebelum PPN × persen. Beban marketing LCH; tidak mengubah net ke asuransi.
+   */
+  referralFee: number
   /** Ada asuransi EF (MAG) dengan fee incl. VAT: EF-nya dihitung seperti produksi MAG. */
   magFee: boolean
   /** Rincian per asuransi untuk co-insurance; kosong bila hanya satu asuransi. */
@@ -187,6 +193,7 @@ export function closingSummary(
     income: roundCents(brokerage + fee + vat - tax),
     incomeVat: vat,
     sgShare: sgCommissionShare(brokerage, slip.commissionShareSgPct),
+    referralFee: referralFeeFor(brokerage, slip),
     magFee: withFee && slip.securityPanel.some((r) => (r.share || 0) > 0 && magFeeRule(r)),
     insurers,
   }

@@ -38,7 +38,7 @@ import {
 import { BRANCH_SOURCE_CODES, CLIENT_BRANCH_CODES } from "@/lib/form-options"
 import { normalizeCob } from "@/lib/format"
 import { cleanDetailRows } from "@/lib/slip-details"
-import { cleanOpenCoverRates } from "@/lib/open-cover"
+import { cleanOpenCoverRates, usesOpenCover } from "@/lib/open-cover"
 import { cleanInstallments, installmentsError } from "@/lib/premium-installments"
 import { cleanPaBenefitLimits } from "@/lib/pa-benefits"
 import { loadCancelledPolicies } from "@/lib/server/cancelled-policies"
@@ -196,6 +196,8 @@ export interface PlacingSlipInput {
   additionalDiscountPct?: number
   multiYearDepreciationPct?: number
   commissionShareSgPct?: number
+  referralFeePct?: number
+  referralFeeAmount?: number
   /** Jadwal premi installment; undefined berarti tidak diubah. */
   premiumInstallments?: PremiumInstallment[]
   /** Jadwal kapal Marine Hull; null berarti tanpa jadwal, undefined berarti tidak diubah. */
@@ -785,6 +787,8 @@ function toPlacingSlipRecord(
     additionalDiscountPct: Number(raw.additionalDiscountPct) || undefined,
     multiYearDepreciationPct: Number(raw.multiYearDepreciationPct) || undefined,
     commissionShareSgPct: Number(raw.commissionShareSgPct) || undefined,
+    referralFeePct: Number(raw.referralFeePct) || undefined,
+    referralFeeAmount: Number(raw.referralFeeAmount) || undefined,
     premiumInstallments: cleanInstallments(raw.premiumInstallments),
     hullSchedule: normCob === HULL_COB ? cleanHullSchedule(raw.hullSchedule) : null,
     benefitSchedule: cleanBenefitSchedule(raw.benefitSchedule),
@@ -938,6 +942,8 @@ export function copySlipInput(source: PlacingSlipRecord): PlacingSlipInput {
     additionalDiscountPct: source.additionalDiscountPct,
     multiYearDepreciationPct: source.multiYearDepreciationPct,
     commissionShareSgPct: source.commissionShareSgPct,
+    referralFeePct: source.referralFeePct,
+    referralFeeAmount: source.referralFeeAmount,
     premiumInstallments: source.premiumInstallments,
     hullSchedule: source.hullSchedule,
     benefitSchedule: source.benefitSchedule,
@@ -1056,6 +1062,9 @@ export async function createEndorsementSlip(
       beforeCalc: slipCalc(source) as unknown as Prisma.InputJsonValue,
       // Premi endorsement dan pembatalan dibayar sekaligus.
       premiumInstallments: [],
+      // Referral fee nominal sudah tercatat di polis asalnya; persen tetap ikut dan dihitung dari
+      // brokerage selisih premi (Agus, 4 Desember 2026).
+      referralFeeAmount: new Prisma.Decimal(0),
     },
   })
   const full = await getPlacingSlipById(created.dbId)
@@ -1122,6 +1131,23 @@ function installmentsData(
   const error = installmentsError(clean)
   if (error) throw new Error(error)
   return clean.map((r) => ({ no: r.no, dueDate: r.dueDate, pct: r.pct }))
+}
+
+/**
+ * Referral fee slip (Agus, 4 Desember 2026): persen atau nominal, salah satu saja; nominal
+ * diutamakan. Slip open cover hanya persen, karena brokerage-nya dihitung per deklarasi.
+ */
+function referralFeeData(
+  input: Pick<PlacingSlipInput, "referralFeePct" | "referralFeeAmount" | "openCover">,
+  cobName: string,
+  openCover: boolean | undefined
+) {
+  const cover = usesOpenCover({ cob: normalizeCob(cobName as CobType), openCover })
+  const amount = cover ? 0 : (input.referralFeeAmount ?? 0)
+  return {
+    referralFeePct: new Prisma.Decimal(amount ? 0 : (input.referralFeePct ?? 0)),
+    referralFeeAmount: new Prisma.Decimal(amount),
+  }
 }
 
 /** Jadwal kapal untuk kolom JSON: undefined tidak diubah; slip selain Marine Hull disimpan NULL. */
@@ -1591,6 +1617,7 @@ export async function createPlacingSlip(
         additionalDiscountPct: new Prisma.Decimal(input.additionalDiscountPct ?? 0),
         multiYearDepreciationPct: new Prisma.Decimal(input.multiYearDepreciationPct ?? 0),
         commissionShareSgPct: new Prisma.Decimal(input.commissionShareSgPct ?? 0),
+        ...referralFeeData(input, resolvedCob.name, input.openCover),
         premiumInstallments: installmentsData(input.premiumInstallments, { openCover: input.openCover }),
         hullSchedule: hullScheduleData(input.hullSchedule, resolvedCob.name),
         benefitSchedule: benefitScheduleData(input.benefitSchedule),
@@ -2035,6 +2062,7 @@ export async function updatePlacingSlip(
         additionalDiscountPct: new Prisma.Decimal(input.additionalDiscountPct ?? 0),
         multiYearDepreciationPct: new Prisma.Decimal(input.multiYearDepreciationPct ?? 0),
         commissionShareSgPct: new Prisma.Decimal(input.commissionShareSgPct ?? 0),
+        ...referralFeeData(input, resolvedCob.name, input.openCover ?? before.openCover),
         premiumInstallments: installmentsData(input.premiumInstallments, {
           openCover: input.openCover ?? before.openCover,
           changeSlip: Boolean(before.kind && before.kind !== "Placing"),
