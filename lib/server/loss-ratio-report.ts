@@ -25,7 +25,7 @@ export async function listLossRatioReport(start: string, end: string): Promise<L
       includeVat: true,
       insuredName: true,
       groupingInsured: true,
-      client: { select: { name: true } },
+      client: { select: { name: true, groupingInsured: { select: { name: true } } } },
       policyType: { select: { code: true, name: true } },
       cob: { select: { code: true, name: true } },
       insurers: {
@@ -68,9 +68,13 @@ export async function listLossRatioReport(start: string, end: string): Promise<L
       type: typeOf(r),
       cobCode: r.cob.code,
       cob: r.cob.name.toUpperCase(),
-      // Akun = grouping insured polis induk (Team LCH: "D BEST GROUP", "SPIL Warehouse").
+      // Akun = grouping insured polis induk (Team LCH: "D BEST GROUP", "SPIL Warehouse"), lalu
+      // Grouping Insured kliennya bila polis induk belum diisi (4 Desember 2026).
       account:
-        root.groupingInsured?.trim() || root.client?.name?.trim() || root.insuredName.trim(),
+        root.groupingInsured?.trim() ||
+        root.client?.groupingInsured?.name.trim() ||
+        root.client?.name?.trim() ||
+        root.insuredName.trim(),
       currency: r.currencyCode,
       premium: Number(r.premium),
       discount: Number(r.discountAmount),

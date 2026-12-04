@@ -103,7 +103,7 @@ export function ClientTable({ onEdit, initialClients }: ClientTableProps) {
       if (status !== "all" && c.status !== status) return false
       if (branch !== "all" && (c.branch ?? "Jakarta") !== branch) return false
       if (!q) return true
-      return [c.name, c.contactPerson, c.email, c.phone, c.npwp].some((v) =>
+      return [c.name, c.contactPerson, c.email, c.phone, c.npwp, c.groupingInsured].some((v) =>
         (v ?? "").toLowerCase().includes(q)
       )
     })
@@ -199,6 +199,7 @@ export function ClientTable({ onEdit, initialClients }: ClientTableProps) {
       { header: "Telepon", value: (c) => c.phone },
       { header: "NPWP", value: (c) => c.npwp },
       { header: "Occupation / Bisnis Utama", value: (c) => c.businessLine ?? "", width: 32 },
+      { header: "Grouping Insured", value: (c) => c.groupingInsured ?? "", width: 32 },
       { header: "Cabang", value: (c) => branchLabel(c.branch) },
       { header: "Status", value: (c) => c.status },
       { header: "Tanggal KYC", value: (c) => c.kycDate, type: "date" },
@@ -216,7 +217,7 @@ export function ClientTable({ onEdit, initialClients }: ClientTableProps) {
         <SearchInput
           value={query}
           onValueChange={setQuery}
-          placeholder="Cari nama klien, kontak, email, nomor telepon, NPWP…"
+          placeholder="Cari nama klien, kontak, email, nomor telepon, NPWP, grup…"
         />
         <Select
           items={businessItems}

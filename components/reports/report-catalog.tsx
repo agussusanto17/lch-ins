@@ -324,7 +324,7 @@ export function ReportCatalog() {
                   setError(null)
                 }}
                 placeholder={accounts === null ? "Memuat daftar akun…" : "Ketik nama akun…"}
-                description="Grouping Insured polis, atau nama klien bila kosong."
+                description="Grouping Insured polis, lalu Grouping Insured klien, lalu nama klien."
               />
             ) : null}
             {error ? (

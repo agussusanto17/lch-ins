@@ -19,7 +19,7 @@ import type {
   WordingForm,
 } from "@/lib/generated/prisma/client"
 
-import { isFixedLookupType } from "@/lib/form-options"
+import { FORM_LOOKUP_TYPES, isFixedLookupType } from "@/lib/form-options"
 import { prisma } from "@/lib/prisma"
 import { cleanDetailLabels } from "@/lib/slip-details"
 import { recordAudit } from "@/server/services/audit"
@@ -249,7 +249,9 @@ export async function listDistinctLookupTypes(): Promise<string[]> {
     distinct: ["lookupType"],
     orderBy: { lookupType: "asc" },
   })
-  return types.map((t) => t.lookupType)
+  // Jenis pilihan form tetap tampil walau belum ada isinya, misalnya Grouping Insured di
+  // database baru, supaya nilai pertamanya bisa ditambah dari Master Data.
+  return [...new Set([...types.map((t) => t.lookupType), ...FORM_LOOKUP_TYPES])].sort()
 }
 
 export async function listOccupations(params?: {
@@ -1000,6 +1002,11 @@ export async function updateLookupValue(
         isActive: fixed ? before.isActive : (input.isActive ?? before.isActive),
       },
     })
+    // Polis menyimpan nama Grouping Insured sebagai teks: nama yang diganti di Master Data ikut
+    // diganti di polis, supaya Rekap Produksi dan Loss Ratio tetap membaca satu grup.
+    if (before.lookupType === "grouping_insured" && updated.name !== before.name.trim()) {
+      await tx.$executeRaw`UPDATE "policies" SET "grouping_insured" = ${updated.name} WHERE btrim("grouping_insured") = ${before.name.trim()}`
+    }
     await recordAudit(tx, {
       userId,
       entity: "lookup_values",

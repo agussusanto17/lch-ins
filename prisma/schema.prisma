@@ -305,6 +305,7 @@ model LookupValue {
   clientStatuses        Client[]            @relation("client_status")
   clientBranches        Client[]            @relation("client_branch")
   clientBusinessLines   Client[]            @relation("business_line")
+  clientGroupings       Client[]            @relation("grouping_insured")
   addressTypes          ClientAddress[]     @relation("address_type")
   clientDocumentTypes   ClientDocument[]    @relation("client_document_type")
   slipSecurityRoles     SlipSecurityPanel[] @relation("security_role_slip")
@@ -881,6 +882,9 @@ model Client {
   /// lookup client_branch: cabang LCH yang melayani klien, Jakarta atau Singapore (MoM review
   /// Phase 1, 17 November 2026). Perorangan selalu Jakarta; isian awal Source di placing slip.
   branchId              String?   @map("branch_id") @db.Uuid
+  /// lookup grouping_insured: grup tertanggung untuk Rekap Produksi dan Loss Ratio, isian awal
+  /// Grouping Insured di polis klien ini (Team LCH, 4 Desember 2026).
+  groupingInsuredId     String?   @map("grouping_insured_id") @db.Uuid
   /// lookup client_status: Prospect, Active, Inactive.
   statusId              String    @map("status_id") @db.Uuid
   /// Klien program SPIL: kolom spil/non spil di Rekap Produksi. Tidak ada daftar resmi, LCH
@@ -899,6 +903,7 @@ model Client {
   cob              ClassOfBusiness? @relation(fields: [cobId], references: [id])
   branch           LookupValue?     @relation("client_branch", fields: [branchId], references: [id])
   businessLine     LookupValue?     @relation("business_line", fields: [businessLineId], references: [id])
+  groupingInsured  LookupValue?     @relation("grouping_insured", fields: [groupingInsuredId], references: [id])
 
   addresses    ClientAddress[]
   documents    ClientDocument[]
@@ -913,6 +918,7 @@ model Client {
   @@index([statusId])
   @@index([branchId])
   @@index([businessLineId])
+  @@index([groupingInsuredId])
   @@map("clients")
 }
 
@@ -1569,7 +1575,8 @@ model Policy {
   cobOjkClassId       String?  @map("cob_ojk_class_id") @db.Uuid
   /// lookup placement_location: Dalam Negeri, Luar Negeri.
   placementLocationId String?  @map("placement_location_id") @db.Uuid
-  /// Pengelompokan klien untuk laporan produksi.
+  /// Pengelompokan klien untuk laporan produksi. Nama dari lookup grouping_insured (disimpan
+  /// sebagai teks); kosong berarti ikut Grouping Insured klien di report.
   groupingInsured     String?  @map("grouping_insured")
   /// Limit manfaat PA, disalin dari slip saat polis dibuat.
   paBenefitLimits     Json?    @map("pa_benefit_limits") @db.JsonB

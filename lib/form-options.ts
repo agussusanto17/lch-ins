@@ -53,7 +53,7 @@ export interface CurrencyOption {
   name: string
 }
 
-/** Jenis lookup yang dipakai sebagai pilihan di form klien. */
+/** Jenis lookup yang dipakai sebagai pilihan di form klien (Grouping Insured juga di form polis). */
 export const FORM_LOOKUP_TYPES = [
   "id_type",
   "income_source",
@@ -61,6 +61,7 @@ export const FORM_LOOKUP_TYPES = [
   "address_type",
   "client_document_type",
   "business_line",
+  "grouping_insured",
 ] as const
 
 export type FormLookupType = (typeof FORM_LOOKUP_TYPES)[number]
@@ -241,6 +242,7 @@ export const EMPTY_FORM_OPTIONS: FormOptions = {
     address_type: [],
     client_document_type: [],
     business_line: [],
+    grouping_insured: [],
   },
   paBenefits: [],
   systemLookups: {
@@ -261,6 +263,32 @@ export const EMPTY_FORM_OPTIONS: FormOptions = {
 export function withCurrent(values: string[], current?: string | null) {
   if (!current || values.includes(current)) return values
   return [current, ...values]
+}
+
+/**
+ * Kode lookup grouping_insured untuk nama grup baru dari upload polis. Aturannya sama dengan
+ * migrasi daftar awal (20261204100000): huruf besar, selain huruf dan angka jadi _, lalu akhiran
+ * _2, _3 bila kodenya sudah dipakai.
+ */
+export function groupingInsuredCode(name: string, taken: ReadonlySet<string>) {
+  const slug =
+    name
+      .toUpperCase()
+      .replace(/[^A-Z0-9]+/g, "_")
+      .replace(/^_+|_+$/g, "")
+      .slice(0, 56) || "GRUP"
+  if (!taken.has(slug)) return slug
+  for (let n = 2; ; n++) if (!taken.has(`${slug}_${n}`)) return `${slug}_${n}`
+}
+
+/**
+ * Pilihan Grouping Insured untuk SearchSelect: nama dari Master Data (tanpa nama kembar) plus
+ * grup tersimpan yang sudah dinonaktifkan atau belum ada di daftar.
+ */
+export function groupingInsuredItems(options: FormOptions, current?: string | null) {
+  return [...new Set(withCurrent(options.lookups.grouping_insured, current?.trim() || null))].map(
+    (name) => ({ label: name, value: name })
+  )
 }
 
 export function cobLabels(options: FormOptions) {

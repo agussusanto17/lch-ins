@@ -186,6 +186,7 @@ export function PolicyUpload({
     const total = drafts.length
     let done = 0
     let alreadySaved = 0
+    let newGroupings = 0
     setProgress({ done, total })
     try {
       for (const batch of batches) {
@@ -219,6 +220,7 @@ export function PolicyUpload({
         }
         for (const record of res.data.created) store.upsert("policies", record)
         alreadySaved += res.data.skipped.length
+        newGroupings += res.data.newGroupings.length
         done += batch.length
         setProgress({ done, total })
       }
@@ -231,19 +233,22 @@ export function PolicyUpload({
         ? `${count(skipped.length + alreadySaved)} polis sudah ada di Policy Database dan dilewati. `
         : ""
     const duplicateNote = duplicates.length
-      ? `${count(duplicates.length)} polis ditandai Dobel? di Rekap Produksi.`
+      ? `${count(duplicates.length)} polis ditandai Dobel? di Rekap Produksi. `
+      : ""
+    const groupingNote = newGroupings
+      ? `${count(newGroupings)} Grouping Insured baru masuk Master Data.`
       : ""
     if (failed) {
       // Ada baris gagal: drawer tetap terbuka dengan ringkasan supaya baris yang belum masuk terlihat.
       setDrafts([])
       setResult({ saved, failed, skipped: skippedRows, errors })
       toast.warning(`${count(saved)} polis tersimpan, ${count(failed)} baris gagal`, {
-        description: `${skippedNote}${duplicateNote}`,
+        description: `${skippedNote}${duplicateNote}${groupingNote}`.trim(),
       })
       return false
     }
     toast.success(`${count(saved)} polis tersimpan dari ${count(rowCount(drafts))} baris Excel`, {
-      description: `${skippedNote}${duplicateNote}` || undefined,
+      description: `${skippedNote}${duplicateNote}${groupingNote}`.trim() || undefined,
     })
     onOpenChange(false)
   }

@@ -1,9 +1,11 @@
 import "server-only"
 
 import type { ClassOfBusiness } from "@/lib/data/types"
+import { groupingInsuredCode } from "@/lib/form-options"
 import type { PolicyImportSave } from "@/lib/policy-import"
 import { prisma } from "@/lib/prisma"
 import { createPolicies, type PolicyInput, type PolicyRecord } from "@/lib/server/policies"
+import { recordAudit } from "@/server/services/audit"
 
 const isoDate = (d: Date) => d.toISOString().slice(0, 10)
 
@@ -24,11 +26,13 @@ async function policiesByNo(numbers: readonly string[]) {
  * polis ikut berlaku. Asuransi dan mata uang harus sudah ada di Master Data: simpan polis biasa
  * membuat asuransi baru dari nama yang belum dikenal, dan itu tidak boleh terjadi dari file.
  * Polis induk dicari per nomor; induk di file yang sama sudah tersimpan di kelompok sebelumnya.
+ * Grouping Insured ditulis dengan ejaan Master Data; nama grup yang belum ada ditambahkan ke
+ * Master Data setelah polisnya tersimpan (Team LCH, 4 Desember 2026).
  */
 export async function importPolicyDrafts(
   drafts: readonly PolicyImportSave[],
   userId: string
-): Promise<{ created: PolicyRecord[]; skipped: string[] }> {
+): Promise<{ created: PolicyRecord[]; skipped: string[]; newGroupings: string[] }> {
   const insurerNames = [...new Set(drafts.flatMap((d) => d.insurers.map((i) => i.insurer.trim())))]
   const insurers = await prisma.insurer.findMany({
     where: { OR: insurerNames.map((name) => ({ name: { equals: name, mode: "insensitive" as const } })) },
@@ -43,6 +47,18 @@ export async function importPolicyDrafts(
       })
     ).map((c) => c.code)
   )
+
+  const groupings = await prisma.lookupValue.findMany({
+    where: { lookupType: "grouping_insured" },
+    select: { code: true, name: true, isActive: true },
+    // Nama sama yang aktif menang atas yang nonaktif.
+    orderBy: { isActive: "asc" },
+  })
+  const groupingName = new Map(groupings.map((g) => [g.name.trim().toLowerCase(), g.name]))
+  const grouping = (name: string) => {
+    const trimmed = name.trim()
+    return trimmed ? (groupingName.get(trimmed.toLowerCase()) ?? trimmed) : ""
+  }
 
   const existing = await policiesByNo(drafts.map((d) => d.policyNo))
   const parents = await policiesByNo(
@@ -125,7 +141,7 @@ export async function importPolicyDrafts(
       riskLocation: d.riskLocation,
       cobOjkClassId: null,
       placementLocationId: null,
-      groupingInsured: d.groupingInsured,
+      groupingInsured: grouping(d.groupingInsured),
       premiumPaidDate: null,
       remarks: null,
       sponsorshipAmount: d.sponsorshipAmount,
@@ -136,5 +152,33 @@ export async function importPolicyDrafts(
     })
   }
   const created = inputs.length ? await createPolicies(inputs, userId) : []
-  return { created, skipped }
+
+  const newGroupings = [
+    ...new Map(
+      inputs
+        .map((i) => i.groupingInsured ?? "")
+        .filter((name) => name && !groupingName.has(name.toLowerCase()))
+        .map((name) => [name.toLowerCase(), name])
+    ).values(),
+  ]
+  if (newGroupings.length) {
+    const taken = new Set(groupings.map((g) => g.code))
+    await prisma.$transaction(async (tx) => {
+      for (const name of newGroupings) {
+        const code = groupingInsuredCode(name, taken)
+        taken.add(code)
+        const row = await tx.lookupValue.create({
+          data: { lookupType: "grouping_insured", code, name, sortOrder: 0, isSystem: false, isActive: true },
+        })
+        await recordAudit(tx, {
+          userId,
+          entity: "lookup_values",
+          entityId: row.id,
+          action: "Create",
+          after: row,
+        })
+      }
+    })
+  }
+  return { created, skipped, newGroupings }
 }

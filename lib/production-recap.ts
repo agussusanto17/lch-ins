@@ -227,7 +227,10 @@ export const SUB_ACCOUNT = {
  */
 export const feeSubAccount = (label?: string | null) => label?.trim() || SUB_ACCOUNT.fee
 
-/** Akun (kolom Grouping Insured): grouping insured polis, atau nama klien/tertanggung bila kosong. */
+/**
+ * Akun (kolom Grouping Insured): grouping insured polis, polis induk, atau grup klien (diisi
+ * server), lalu nama klien/tertanggung bila semuanya kosong.
+ */
 export const recapAccount = (
   p: Pick<RecapPolicy, "groupingInsured" | "clientName" | "insuredName">
 ) => p.groupingInsured?.trim() || p.clientName?.trim() || p.insuredName

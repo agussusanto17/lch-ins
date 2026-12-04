@@ -12,7 +12,7 @@ import {
 } from "@/app/(app)/marketing/actions"
 import { uploadInParts } from "@/lib/upload-client"
 import { FormDrawer } from "@/components/shared/form-drawer"
-import { SelectInput, TextField } from "@/components/shared/form-fields"
+import { SearchSelect, SelectInput, TextField } from "@/components/shared/form-fields"
 import { useFormOptions } from "@/components/shared/form-options-provider"
 import { Button } from "@/components/ui/button"
 import {
@@ -39,6 +39,7 @@ import {
   cobLabels,
   dynamicLookupItems,
   fixedLookupItems,
+  groupingInsuredItems,
   withCurrent,
   type FormOptions,
 } from "@/lib/form-options"
@@ -310,6 +311,7 @@ export function ClientForm({
       insurancePurposeNote: draft.insurancePurposeNote || null,
       kycDate: draft.kycDate || null,
       businessLine: draft.businessLine || null,
+      groupingInsured: draft.groupingInsured || null,
       // Perorangan selalu Jakarta; server memakai aturan yang sama.
       branch: corporate ? (draft.branch ?? "Jakarta") : "Jakarta",
       spilProgram: Boolean(draft.spilProgram),
@@ -443,6 +445,17 @@ export function ClientForm({
               onValueChange={(v) => set({ branch: v as ClientBranch })}
             />
           ) : null}
+          {/* Grup tertanggung dari Master Data, untuk Rekap Produksi dan Loss Ratio (Team LCH,
+              4 Desember 2026). */}
+          <SearchSelect
+            label="Grouping Insured"
+            description="Isian awal Grouping Insured di polis klien ini."
+            items={groupingInsuredItems(options, draft.groupingInsured)}
+            value={draft.groupingInsured ?? ""}
+            onValueChange={(v) => set({ groupingInsured: v || undefined })}
+            placeholder="Cari grup"
+            emptyMessage="Grup tidak ada. Tambahkan di Master Data."
+          />
           {/* Kolom spil/non spil di Rekap Produksi. Tidak ada daftar resmi, LCH menandai sendiri
               (22 November 2026). */}
           <Field orientation="horizontal" className="w-fit">

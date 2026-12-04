@@ -35,6 +35,7 @@ export async function listProductionRecap(start: string, end: string): Promise<R
         select: {
           name: true,
           spilProgram: true,
+          groupingInsured: { select: { name: true } },
           clientType: { select: { name: true } },
           branch: { select: { code: true } },
           insurerCodes: { select: { code: true, insurer: { select: { name: true } } } },
@@ -128,12 +129,13 @@ export async function listProductionRecap(start: string, end: string): Promise<R
       clientPremium: row.clientPremium == null ? null : Number(row.clientPremium),
       brokeragePct: Number(row.brokeragePct),
       remarks: row.remarks,
-      // Polis dari CI menyimpan grouping kosong (""); endorsement, pembatalan, dan deklarasi yang
-      // kosong memakai grouping polis induknya.
+      // Endorsement, pembatalan, dan deklarasi yang kosong memakai grouping polis induknya; polis
+      // yang tetap kosong memakai Grouping Insured klien di Database Klien (4 Desember 2026).
       groupingInsured:
         row.groupingInsured?.trim() ||
         parent?.groupingInsured?.trim() ||
         parent?.parentPolicy?.groupingInsured?.trim() ||
+        row.client?.groupingInsured?.name.trim() ||
         null,
       object: recapObject(
         (row.placingSlip?.items ?? []).map((i) => i.description),
