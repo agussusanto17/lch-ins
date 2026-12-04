@@ -22,7 +22,7 @@ import {
 } from "../lib/policy-import"
 import {
   RECAP_POLICY_HEADERS,
-  RECAP_POLICY_SUM_INSURED,
+  RECAP_POLICY_SYSTEM_VALUES,
   recapPolicyRows,
   recapRows,
   type RecapPolicy,
@@ -78,7 +78,7 @@ const context = (policies: ExistingPolicy[] = []): PolicyImportContext => ({
 
 const HEADERS = [...RECAP_POLICY_HEADERS, ...POLICY_TEMPLATE_EXTRA] as string[]
 /** Template upload: tanpa kolom sum insured bagian asuransi, TSI polis di kolom TSI. */
-const TEMPLATE_HEADERS = HEADERS.filter((h) => !RECAP_POLICY_SUM_INSURED.includes(h))
+const TEMPLATE_HEADERS = HEADERS.filter((h) => !RECAP_POLICY_SYSTEM_VALUES.includes(h))
 
 /** Kolom nilai wajib (Harry, 4 Desember 2026) yang di file diisi 0 bila tidak ada. */
 const ZERO_REQUIRED: Record<string, number> = { Premium_Discount_OC: 0, Commission_OC: 0, EF_OC: 0 }
@@ -667,8 +667,14 @@ test("Model Pembayaran Premi dari file: nama, kode, atau singkatan Master Data; 
 
   const rows = [
     HEADERS,
-    // Kolom sum insured Per Polis (bagian asuransi) diabaikan, bukan kolom nilai tak dikenal.
-    row({ ...base, Premium_Gross_OC: 10_000_000, Sum_Insured_OC: 5_000_000, "Model Pembayaran Premi": "Direct" }),
+    // Kolom sum insured Per Polis (bagian asuransi) dan PPh 23 diabaikan, bukan kolom nilai tak dikenal.
+    row({
+      ...base,
+      Premium_Gross_OC: 10_000_000,
+      Sum_Insured_OC: 5_000_000,
+      PPh23_OC: 30_000,
+      "Model Pembayaran Premi": "Direct",
+    }),
     row({
       ...base,
       tipe: "ENDORSE",
