@@ -2,7 +2,7 @@
 
 - **Tanggal:** 2026-12-04
 - **Branch:** `fix/upload-polis-sertifikat`
-- **PR:** (diisi setelah PR dibuka)
+- **PR:** #351
 - **Dikerjakan oleh:** Agus Susanto dengan Claude Code
 
 ## Latar belakang
