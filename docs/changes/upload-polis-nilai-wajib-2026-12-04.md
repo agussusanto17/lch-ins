@@ -2,7 +2,7 @@
 
 - **Tanggal:** 2026-12-04
 - **Branch:** `feat/upload-polis-nilai-wajib`
-- **PR:** (diisi setelah PR dibuka)
+- **PR:** #352
 - **Dikerjakan oleh:** Agus Susanto dengan Claude Code
 
 ## Latar belakang
