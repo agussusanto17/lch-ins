@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import { FileSpreadsheet, Upload } from "lucide-react"
+import { Download, FileSpreadsheet, Upload } from "lucide-react"
 import { toast } from "sonner"
 
 import { importPoliciesAction } from "@/app/(app)/policies/actions"
@@ -20,13 +20,17 @@ import { dateShort, money, num } from "@/lib/format"
 import {
   draftForSave,
   fillPolicyImportTemplate,
+  markPolicyImportErrors,
   rowRanges,
   POLICY_IMPORT_LIMIT,
   POLICY_SAVE_BATCH,
   policiesFromRows,
+  policyImportSheet,
+  sheetRows,
   type PolicyImportContext,
   type PolicyImportDraft,
   type PolicyImportResult,
+  type PolicyImportRowError,
 } from "@/lib/policy-import"
 import { store } from "@/lib/store"
 
@@ -42,24 +46,14 @@ const TYPE_LABEL: Record<PolicyImportDraft["type"], string> = {
 }
 
 /** Isi sheet Per Polis, atau sheet pertama, sebagai larik baris. */
-async function readSheetRows(file: File) {
+async function readSheetRows(buffer: ArrayBuffer) {
   const { default: ExcelJS } = await import("exceljs")
   const wb = new ExcelJS.Workbook()
-  await wb.xlsx.load(await file.arrayBuffer())
-  const ws = wb.getWorksheet("Per Polis") ?? wb.worksheets[0]
-  const rows: unknown[][] = []
-  ws?.eachRow({ includeEmpty: true }, (row, n) => {
-    rows[n - 1] = (row.values as unknown[]).slice(1)
-  })
-  return Array.from(rows, (r) => r ?? [])
+  await wb.xlsx.load(buffer)
+  return sheetRows(policyImportSheet(wb))
 }
 
-async function downloadTemplate() {
-  const { default: ExcelJS } = await import("exceljs")
-  const wb = new ExcelJS.Workbook()
-  wb.creator = "PT. LCH Insurance Brokers"
-  fillPolicyImportTemplate(wb)
-  const buffer = await wb.xlsx.writeBuffer()
+function saveWorkbook(buffer: ArrayBuffer, fileName: string) {
   const url = URL.createObjectURL(
     new Blob([buffer], {
       type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -67,11 +61,19 @@ async function downloadTemplate() {
   )
   const a = document.createElement("a")
   a.href = url
-  a.download = "template-upload-polis-per-polis.xlsx"
+  a.download = fileName
   document.body.appendChild(a)
   a.click()
   a.remove()
   setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+async function downloadTemplate() {
+  const { default: ExcelJS } = await import("exceljs")
+  const wb = new ExcelJS.Workbook()
+  wb.creator = "PT. LCH Insurance Brokers"
+  fillPolicyImportTemplate(wb)
+  saveWorkbook(await wb.xlsx.writeBuffer(), "template-upload-polis-per-polis.xlsx")
 }
 
 /** Simpan per kelompok tanpa mencampur polis Baru/Renewal dengan perubahannya. */
@@ -105,6 +107,8 @@ export function PolicyUpload({
   onOpenChange: (open: boolean) => void
 }) {
   const fileRef = React.useRef<HTMLInputElement>(null)
+  /** Isi file yang dipilih, untuk file error yang diunduh user. */
+  const fileBuffer = React.useRef<ArrayBuffer | null>(null)
   const [fileName, setFileName] = React.useState<string | null>(null)
   const [drafts, setDrafts] = React.useState<PolicyImportDraft[]>([])
   const [skipped, setSkipped] = React.useState<{ rows: number[]; policyNo: string }[]>([])
@@ -112,6 +116,7 @@ export function PolicyUpload({
   const [duplicateRows, setDuplicateRows] = React.useState<PolicyImportResult["duplicateRows"]>([])
   const [mergedTypes, setMergedTypes] = React.useState<PolicyImportResult["mergedTypes"]>([])
   const [errors, setErrors] = React.useState<string[]>([])
+  const [rowErrors, setRowErrors] = React.useState<PolicyImportRowError[]>([])
   const [fileErrors, setFileErrors] = React.useState<string[]>([])
   const [read, setRead] = React.useState(0)
   const [failed, setFailed] = React.useState(0)
@@ -120,6 +125,7 @@ export function PolicyUpload({
     failed: number
     skipped: number
     errors: string[]
+    rowErrors: PolicyImportRowError[]
   } | null>(null)
   const [reading, setReading] = React.useState(false)
   const [progress, setProgress] = React.useState<{ done: number; total: number } | null>(null)
@@ -146,12 +152,16 @@ export function PolicyUpload({
     setDuplicateRows([])
     setMergedTypes([])
     setErrors([])
+    setRowErrors([])
     setFileErrors([])
     setRead(0)
     setFailed(0)
     setResult(null)
+    fileBuffer.current = null
     try {
-      const parsed = policiesFromRows(await readSheetRows(file), context)
+      const buffer = await file.arrayBuffer()
+      fileBuffer.current = buffer
+      const parsed = policiesFromRows(await readSheetRows(buffer), context)
       if (parsed.fileErrors.length) {
         setFileErrors(parsed.fileErrors)
         return
@@ -162,6 +172,7 @@ export function PolicyUpload({
       setDuplicateRows(parsed.duplicateRows)
       setMergedTypes(parsed.mergedTypes)
       setErrors(parsed.errors)
+      setRowErrors(parsed.rowErrors)
       setRead(parsed.read)
       setFailed(parsed.failed)
     } catch {
@@ -202,6 +213,7 @@ export function PolicyUpload({
           // Kelompok sebelumnya sudah tersimpan; file yang sama bisa diupload lagi karena nomor
           // yang sudah tersimpan akan dilewati.
           const remaining = drafts.slice(done)
+          const reason = res.error ?? "gagal disimpan"
           setDrafts(remaining)
           setResult({
             saved: done - alreadySaved,
@@ -209,8 +221,14 @@ export function PolicyUpload({
             skipped: skippedRows,
             errors: [
               ...errors,
-              `${count(remaining.length)} polis mulai ${remaining[0].policyNo} (baris ${remaining[0].rows[0]}) belum tersimpan: ${res.error ?? "gagal disimpan"}`,
+              `${count(remaining.length)} polis mulai ${remaining[0].policyNo} (baris ${remaining[0].rows[0]}) belum tersimpan: ${reason}`,
             ],
+            rowErrors: [
+              ...rowErrors,
+              ...remaining.flatMap((d) =>
+                d.rows.map((row) => ({ row, message: `${d.policyNo} belum tersimpan: ${reason}` }))
+              ),
+            ].sort((a, b) => a.row - b.row),
           })
           toast.error(
             done ? `${count(done - alreadySaved)} polis tersimpan, ${count(remaining.length)} belum` : "Polis belum tersimpan",
@@ -241,7 +259,7 @@ export function PolicyUpload({
     if (failed) {
       // Ada baris gagal: drawer tetap terbuka dengan ringkasan supaya baris yang belum masuk terlihat.
       setDrafts([])
-      setResult({ saved, failed, skipped: skippedRows, errors })
+      setResult({ saved, failed, skipped: skippedRows, errors, rowErrors })
       toast.warning(`${count(saved)} polis tersimpan, ${count(failed)} baris gagal`, {
         description: `${skippedNote}${duplicateNote}${groupingNote}`.trim(),
       })
@@ -252,6 +270,41 @@ export function PolicyUpload({
     })
     onOpenChange(false)
   }
+
+  /**
+   * File yang diupload dengan baris gagal diwarnai merah dan alasannya di kolom Keterangan Error
+   * (Agus, 4 Desember 2026); user memperbaikinya lalu mengupload ulang file itu.
+   */
+  async function downloadErrors(list: readonly PolicyImportRowError[]) {
+    const buffer = fileBuffer.current
+    if (!buffer || !fileName) return
+    try {
+      const { default: ExcelJS } = await import("exceljs")
+      const wb = new ExcelJS.Workbook()
+      await wb.xlsx.load(buffer)
+      if (!markPolicyImportErrors(wb, list)) throw new Error("Sheet Per Polis tidak ditemukan")
+      const base = fileName.replace(/\.xlsx$/i, "").replace(/-error$/i, "")
+      saveWorkbook(await wb.xlsx.writeBuffer(), `${base}-error.xlsx`)
+    } catch {
+      toast.error("File error belum bisa dibuat", {
+        description: "Perbaiki baris sesuai daftar di dialog upload.",
+      })
+    }
+  }
+
+  const errorFileButton = (list: readonly PolicyImportRowError[]) =>
+    list.length ? (
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        className="bg-background"
+        onClick={() => void downloadErrors(list)}
+      >
+        <Download data-icon="inline-start" />
+        Unduh Excel baris gagal
+      </Button>
+    ) : null
 
   const preview = drafts.slice(0, PREVIEW_LIMIT)
   const byType = drafts.reduce<Record<string, number>>((acc, d) => {
@@ -335,6 +388,7 @@ export function PolicyUpload({
             failed={result.failed}
             skipped={result.skipped}
             errors={result.errors}
+            action={errorFileButton(result.rowErrors)}
             note="Polis tersimpan dihitung per polis; Dibaca, Gagal, dan Dilewati dihitung per baris Excel. Beberapa baris bisa jadi satu polis."
 
             hint="Baris berikut belum tersimpan. Perbaiki di file yang sama lalu upload lagi; polis yang sudah tersimpan akan dilewati."
@@ -348,6 +402,7 @@ export function PolicyUpload({
             failed={failed}
             skipped={skippedRows}
             errors={errors}
+            action={errorFileButton(rowErrors)}
             hint="Baris berikut gagal dan tidak ikut disimpan. Perbaiki di file yang sama lalu upload lagi; polis yang sudah tersimpan akan dilewati."
             note={
               !drafts.length && !failed

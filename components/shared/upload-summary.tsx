@@ -3,6 +3,8 @@
  * baris yang gagal beserta alasannya. Dipakai upload deklarasi MOP dan impor peserta PA supaya
  * baris yang terlewat atau gagal selalu terlihat (Agus, 17 November 2026).
  */
+import type * as React from "react"
+
 import { cn } from "@/lib/utils"
 
 const count = (n: number) => n.toLocaleString("id-ID")
@@ -36,6 +38,7 @@ export function UploadSummary({
   errors,
   hint,
   note,
+  action,
 }: {
   title: string
   /** Baris berisi yang dibaca dari file. */
@@ -52,6 +55,8 @@ export function UploadSummary({
   hint?: string
   /** Kalimat tambahan di bawah angka. */
   note?: string
+  /** Tombol di bawah daftar kesalahan, misalnya unduh file error. */
+  action?: React.ReactNode
 }) {
   return (
     <div
@@ -78,6 +83,7 @@ export function UploadSummary({
               <li key={e}>{e}</li>
             ))}
           </ul>
+          {action ? <div className="pt-1">{action}</div> : null}
         </div>
       ) : null}
     </div>

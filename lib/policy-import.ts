@@ -10,7 +10,7 @@
  * Nilai mengikuti tanda Rekap Produksi: pendapatan negatif, beban positif. Komisi dan EF disimpan
  * sebagai persen brokerage dan fee polis, jadi Rekap Produksi menghitung ulang nilai yang sama.
  */
-import type { Workbook } from "exceljs"
+import type { Fill, Workbook, Worksheet } from "exceljs"
 
 import { roundCents } from "./calc"
 import type { Policy, PolicyType, PremiumInstallment } from "./data/types"
@@ -147,6 +147,10 @@ const SYSTEM_VALUE_HEADERS = new Set(RECAP_POLICY_SYSTEM_VALUES.map((h) => h.toL
 
 const headerKey = (text: string) => text.toLowerCase().replace(/\s+/g, " ").trim()
 
+/** Indeks baris judul kolom: baris pertama dari 20 baris teratas yang memuat policyno; -1 bila tidak ada. */
+const headerRowIndex = (rows: readonly unknown[][]) =>
+  rows.slice(0, 20).findIndex((r) => r.some((c) => headerKey(cellText(c)) === "policyno"))
+
 /** Polis di Database Polis yang dipakai saat membaca file. */
 export type ExistingPolicy = Pick<
   Policy,
@@ -256,6 +260,12 @@ export const draftForSave = (d: PolicyImportDraft): PolicyImportSave =>
     Object.entries(d).filter(([key]) => key !== "rows" && key !== "duplicate")
   ) as PolicyImportSave
 
+/** Satu baris Excel yang gagal dan alasannya. */
+export interface PolicyImportRowError {
+  row: number
+  message: string
+}
+
 export interface PolicyImportResult {
   /** Polis Baru dan Renewal lebih dulu, supaya polis induk di file tersimpan sebelum perubahannya. */
   drafts: PolicyImportDraft[]
@@ -271,6 +281,11 @@ export interface PolicyImportResult {
   mergedTypes: { policyNo: string; baru: number; renewal: number }[]
   /** Kesalahan per baris ("Baris N: ..."); polisnya tidak ikut disimpan. */
   errors: string[]
+  /**
+   * Alasan gagal per baris Excel, urut nomor baris: dasar file error yang diunduh user, baris merah
+   * dengan kolom Keterangan Error (`markPolicyImportErrors`).
+   */
+  rowErrors: PolicyImportRowError[]
   /** Kesalahan tingkat file; seluruh file tidak diproses. */
   fileErrors: string[]
   /** Baris berisi yang dibaca. */
@@ -521,13 +536,12 @@ export function policiesFromRows(
     duplicateRows: [],
     mergedTypes: [],
     errors: [],
+    rowErrors: [],
     fileErrors,
     read: 0,
     failed: 0,
   })
-  const headerIndex = rows
-    .slice(0, 20)
-    .findIndex((r) => r.some((c) => headerKey(cellText(c)) === "policyno"))
+  const headerIndex = headerRowIndex(rows)
   if (headerIndex < 0) {
     return empty(["Judul kolom policyno tidak ditemukan. Pakai template Per Polis dari tombol Template Excel."])
   }
@@ -576,9 +590,16 @@ export function policiesFromRows(
 
   const errors: string[] = []
   const failedRows = new Set<number>()
+  // Alasan per baris untuk file error; daftar `errors` menyebut baris pertama polisnya saja.
+  const rowMessages = new Map<number, string[]>()
+  const note = (row: number, message: string) => {
+    failedRows.add(row)
+    const list = rowMessages.get(row) ?? []
+    if (!list.includes(message)) rowMessages.set(row, [...list, message])
+  }
   const fail = (rowNos: number | number[], message: string) => {
     const list = Array.isArray(rowNos) ? rowNos : [rowNos]
-    list.forEach((r) => failedRows.add(r))
+    list.forEach((r) => note(r, message))
     errors.push(`Baris ${list[0]}${list.length > 1 ? ` (dan ${list.length - 1} baris lain polis ini)` : ""}: ${message}`)
   }
   const currencies = new Set(context.currencies.map((c) => c.toUpperCase()))
@@ -774,11 +795,18 @@ export function policiesFromRows(
     }
     const { issues, repeats } = repeatIssues(group)
     if (issues.length) {
-      rowNos.forEach((r) => failedRows.add(r))
       for (const issue of issues) {
-        errors.push(`Baris ${issue.row}: ${first.policyNo} ${issue.message}. Polisnya belum disimpan.`)
+        const message = `${first.policyNo} ${issue.message}. Polisnya belum disimpan.`
+        errors.push(`Baris ${issue.row}: ${message}`)
+        note(issue.row, message)
         if (issue.sameAs != null) {
           duplicateRows.push({ row: issue.row, sameAs: issue.sameAs, policyNo: first.policyNo, held: true })
+        }
+      }
+      const issueRows = issues.map((i) => i.row)
+      for (const r of rowNos) {
+        if (!issueRows.includes(r)) {
+          note(r, `${first.policyNo} belum disimpan karena baris ${rowRanges(issueRows)}`)
         }
       }
       continue
@@ -893,6 +921,9 @@ export function policiesFromRows(
     duplicateRows,
     mergedTypes,
     errors: mergeRowErrors(errors),
+    rowErrors: [...rowMessages.entries()]
+      .sort((a, b) => a[0] - b[0])
+      .map(([row, list]) => ({ row, message: list.join("; ") })),
     fileErrors: [],
     read,
     failed: failedRows.size,
@@ -1187,6 +1218,84 @@ function installmentSchedule(group: readonly ParsedRow[]): PremiumInstallment[] 
   rows[rows.length - 1].pct = Math.round((100 - before) * 1e10) / 1e10
   const error = installmentsError(rows)
   return error ? `jadwal cicilan dari Instl dan Jatuh Tempo Cicilan: ${error}` : rows
+}
+
+/** Sheet yang dibaca upload: Per Polis, atau sheet pertama. */
+export function policyImportSheet(wb: Workbook): Worksheet | undefined {
+  return wb.getWorksheet("Per Polis") ?? wb.worksheets[0]
+}
+
+/** Isi sheet sebagai larik baris, termasuk baris kosong: indeks + 1 = nomor baris Excel. */
+export function sheetRows(ws: Worksheet | undefined): unknown[][] {
+  const rows: unknown[][] = []
+  ws?.eachRow({ includeEmpty: true }, (row, n) => {
+    rows[n - 1] = (row.values as unknown[]).slice(1)
+  })
+  return Array.from(rows, (r) => r ?? [])
+}
+
+/** Judul kolom alasan gagal di file error; diabaikan saat file itu diupload ulang. */
+export const POLICY_IMPORT_ERROR_HEADER = "Keterangan Error"
+/** Merah muda dengan teks merah tua, seperti format "Light Red Fill with Dark Red Text" Excel. */
+const ERROR_FILL = "FFFFC7CE"
+const ERROR_TEXT = "FF9C0006"
+const errorFill: Fill = { type: "pattern", pattern: "solid", fgColor: { argb: ERROR_FILL } }
+
+/**
+ * File error untuk user (Agus, 4 Desember 2026): workbook yang diupload dengan baris gagal diwarnai
+ * merah dan alasannya di kolom Keterangan Error, jadi user cukup memperbaiki baris merah lalu
+ * mengupload ulang file yang sama; polis yang sudah tersimpan dilewati. Tanda dari file error
+ * sebelumnya dihapus dulu, supaya baris yang sudah benar tidak merah lagi. Mengembalikan false bila
+ * sheet atau judul kolomnya tidak ditemukan.
+ *
+ * Style sel hasil load ExcelJS dipakai bersama sel lain yang formatnya sama, jadi tiap sel diberi
+ * objek style baru; mengubah `cell.fill` langsung ikut mewarnai sel lain.
+ */
+export function markPolicyImportErrors(wb: Workbook, rowErrors: readonly PolicyImportRowError[]) {
+  const ws = policyImportSheet(wb)
+  const rows = sheetRows(ws)
+  const headerIndex = headerRowIndex(rows)
+  if (!ws || headerIndex < 0) return false
+  const errorKey = headerKey(POLICY_IMPORT_ERROR_HEADER)
+  const existing = rows[headerIndex].findIndex((c) => headerKey(cellText(c)) === errorKey)
+  if (existing >= 0) {
+    ws.eachRow((row, n) => {
+      if (n <= headerIndex + 1) return
+      row.getCell(existing + 1).value = null
+      row.eachCell((cell) => {
+        if ((cell.fill as { fgColor?: { argb?: string } } | undefined)?.fgColor?.argb === ERROR_FILL) {
+          cell.style = { ...cell.style, fill: { type: "pattern", pattern: "none" } }
+        }
+      })
+    })
+  }
+  // Kolom baru di kanan kolom terakhir yang berisi, supaya tidak menimpa isian user.
+  const lastUsed = rows.reduce((max, r) => {
+    for (let i = r.length - 1; i >= max; i--) {
+      if (i !== existing && cellText(r[i]) !== "") return i + 1
+    }
+    return max
+  }, 0)
+  const column = existing >= 0 ? existing + 1 : lastUsed + 1
+  const header = ws.getRow(headerIndex + 1).getCell(column)
+  header.value = POLICY_IMPORT_ERROR_HEADER
+  header.style = { ...header.style, font: { bold: true, color: { argb: ERROR_TEXT } }, fill: errorFill }
+  ws.getColumn(column).width = 80
+  for (const { row, message } of rowErrors) {
+    const line = ws.getRow(row)
+    for (let c = 1; c <= column; c++) {
+      const cell = line.getCell(c)
+      cell.style = { ...cell.style, fill: errorFill }
+    }
+    const cell = line.getCell(column)
+    cell.value = message
+    cell.style = {
+      ...cell.style,
+      font: { color: { argb: ERROR_TEXT } },
+      alignment: { wrapText: true, vertical: "top" },
+    }
+  }
+  return true
 }
 
 /** Template upload: sheet Per Polis Rekap Produksi plus kolom tambahan, dan sheet Petunjuk. */
