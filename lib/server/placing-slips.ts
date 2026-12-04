@@ -198,6 +198,7 @@ export interface PlacingSlipInput {
   commissionShareSgPct?: number
   referralFeePct?: number
   referralFeeAmount?: number
+  referralFeeRecipient?: string | null
   /** Jadwal premi installment; undefined berarti tidak diubah. */
   premiumInstallments?: PremiumInstallment[]
   /** Jadwal kapal Marine Hull; null berarti tanpa jadwal, undefined berarti tidak diubah. */
@@ -789,6 +790,7 @@ function toPlacingSlipRecord(
     commissionShareSgPct: Number(raw.commissionShareSgPct) || undefined,
     referralFeePct: Number(raw.referralFeePct) || undefined,
     referralFeeAmount: Number(raw.referralFeeAmount) || undefined,
+    referralFeeRecipient: raw.referralFeeRecipient || undefined,
     premiumInstallments: cleanInstallments(raw.premiumInstallments),
     hullSchedule: normCob === HULL_COB ? cleanHullSchedule(raw.hullSchedule) : null,
     benefitSchedule: cleanBenefitSchedule(raw.benefitSchedule),
@@ -944,6 +946,7 @@ export function copySlipInput(source: PlacingSlipRecord): PlacingSlipInput {
     commissionShareSgPct: source.commissionShareSgPct,
     referralFeePct: source.referralFeePct,
     referralFeeAmount: source.referralFeeAmount,
+    referralFeeRecipient: source.referralFeeRecipient,
     premiumInstallments: source.premiumInstallments,
     hullSchedule: source.hullSchedule,
     benefitSchedule: source.benefitSchedule,
@@ -1138,7 +1141,10 @@ function installmentsData(
  * diutamakan. Slip open cover hanya persen, karena brokerage-nya dihitung per deklarasi.
  */
 function referralFeeData(
-  input: Pick<PlacingSlipInput, "referralFeePct" | "referralFeeAmount" | "openCover">,
+  input: Pick<
+    PlacingSlipInput,
+    "referralFeePct" | "referralFeeAmount" | "referralFeeRecipient" | "openCover"
+  >,
   cobName: string,
   openCover: boolean | undefined
 ) {
@@ -1147,6 +1153,8 @@ function referralFeeData(
   return {
     referralFeePct: new Prisma.Decimal(amount ? 0 : (input.referralFeePct ?? 0)),
     referralFeeAmount: new Prisma.Decimal(amount),
+    // Nama penerima, isian bebas (Agus, 4 Desember 2026).
+    referralFeeRecipient: input.referralFeeRecipient?.trim() || null,
   }
 }
 

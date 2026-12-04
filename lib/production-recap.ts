@@ -113,6 +113,8 @@ export interface RecapPolicy {
    * nominal ada di `other.referralFee`.
    */
   referralFeePct?: number
+  /** Nama penerima referral fee, isian bebas (Agus, 4 Desember 2026). */
+  referralFeeRecipient?: string | null
   /** Bagian slip PAR + EQVET, supaya kedua polisnya tidak dianggap dobel. */
   slipPart?: string | null
   /** Brokerage sudah termasuk PPN 2,2%; sharing dihitung dari brokerage sebelum PPN. */
@@ -516,7 +518,8 @@ function baseRow(line: InsurerLine): RecapRow {
     "spil/non spil": spilClass(p),
     "source file": recapSourceFile(p),
     asuransi: ins.insurer,
-    // Penerima beban komisi (agen, referral, broker lain) belum dicatat di sistem.
+    // Penerima beban: LCH Singapore di baris sharing komisi dan nama penerima di baris referral fee.
+    // Penerima beban komisi dari upload (agen, broker lain) belum dicatat di sistem.
     "sub akun comm exp": "",
     Note: p.remarks ?? "",
     "Insured Name": insured,
@@ -685,14 +688,16 @@ export function recapRows(
       })
     }
     // Pendapatan dan beban lain dari upload Per Polis (2 Desember 2026), satu baris per sub akun.
-    const others: [number, string, string][] = [
-      [line.sponsorship, PNL_INCOME, OTHER_SUB_ACCOUNT.sponsorship],
-      [line.commissionExpense, PNL_EXPENSE, COMM_EXPENSE],
-      [line.cashback, PNL_EXPENSE, OTHER_SUB_ACCOUNT.cashback],
-      [line.referralFee, PNL_EXPENSE, OTHER_SUB_ACCOUNT.referralFee],
-      [line.lchPremiumExpense, PNL_EXPENSE, OTHER_SUB_ACCOUNT.lchPremiumExpense],
+    // Kolom keempat: penerimanya di sub akun comm exp. Nama penerima referral fee dari slip atau
+    // form polis (Agus, 4 Desember 2026), seperti LCH Singapore di baris sharing komisi.
+    const others: [number, string, string, string][] = [
+      [line.sponsorship, PNL_INCOME, OTHER_SUB_ACCOUNT.sponsorship, ""],
+      [line.commissionExpense, PNL_EXPENSE, COMM_EXPENSE, ""],
+      [line.cashback, PNL_EXPENSE, OTHER_SUB_ACCOUNT.cashback, ""],
+      [line.referralFee, PNL_EXPENSE, OTHER_SUB_ACCOUNT.referralFee, p.referralFeeRecipient?.trim() ?? ""],
+      [line.lchPremiumExpense, PNL_EXPENSE, OTHER_SUB_ACCOUNT.lchPremiumExpense, ""],
     ]
-    for (const [value, account, subAccount] of others) {
+    for (const [value, account, subAccount, recipient] of others) {
       if (!value) continue
       rows.push({
         ...base,
@@ -700,6 +705,7 @@ export function recapRows(
         Percentage: gross ? value / line.gross : 0,
         "akun pnl": account,
         "sub akun pnl": subAccount,
+        "sub akun comm exp": recipient,
       })
     }
     return splitInstallments(rows, p.premiumInstallments ?? [])
@@ -1038,7 +1044,7 @@ export const RECAP_NOTES = [
   "Per Polis: format alternatif Team LCH, satu baris per polis per asuransi dengan kolom nilai per sub akun. Sum insured, PPh 23, admin cost, dan stamp duty diisi sistem dan tidak dibaca saat upload.",
   "Beban komisi: sharing brokerage ke LCH Singapore (isian Sharing Komisi LCH Singapore di placing slip/polis) ditulis sebagai baris EXPENSE / COMM EXPENSE dengan sub akun comm exp LCH Insurance Brokers Pte Ltd, dan kolom EXPENSE-COMMISIONS di sheet Per Polis.",
   "MARKETING-DISCOUNT BEBAN LCH: additional discount Quotation di polis (persen dari gross premium), ditanggung LCH dan tidak mengurangi premi ke asuransi. Polis yang dibayar penuh LCH (discount + additional discount 100%) juga memasukkan admin cost dan stamp duty. Ditulis sebagai baris EXPENSE dan kolom MARKETING-DISCOUNT BEBAN LCH di sheet Per Polis. Di sheet Rekap Produksi, additional discount-nya juga ditulis di kolom Additional_Discount_OC dan Additional_Discount baris itu, seperti kolom margin di baris O/I-MARGIN; admin cost dan stamp duty polis yang dibayar penuh LCH tidak termasuk di kolom ini.",
-  "O/I-SPONSORSHIP (pendapatan) dan beban MARKETING-CASHBACK, MARKETING-REFERRAL FEE, MARKETING-PREMI BEBAN LCH, serta beban komisi di luar sharing LCH Singapore berasal dari upload polis Per Polis di Policy Database. Nilainya dibagi ke asuransi sesuai share dan ditulis sebagai baris sub akunnya sendiri; beban komisi dari upload memakai sub akun COMM EXPENSE tanpa penerima di sub akun comm exp. Polis yang diinput lewat form berisi 0, kecuali MARKETING-REFERRAL FEE: referral fee placing slip dan form polis ikut ditulis, berupa nominal yang dibagi sesuai share atau persen × brokerage sebelum PPN bagian asuransi itu.",
+  "O/I-SPONSORSHIP (pendapatan) dan beban MARKETING-CASHBACK, MARKETING-REFERRAL FEE, MARKETING-PREMI BEBAN LCH, serta beban komisi di luar sharing LCH Singapore berasal dari upload polis Per Polis di Policy Database. Nilainya dibagi ke asuransi sesuai share dan ditulis sebagai baris sub akunnya sendiri; beban komisi dari upload memakai sub akun COMM EXPENSE tanpa penerima di sub akun comm exp. Polis yang diinput lewat form berisi 0, kecuali MARKETING-REFERRAL FEE: referral fee placing slip dan form polis ikut ditulis, berupa nominal yang dibagi sesuai share atau persen × brokerage sebelum PPN bagian asuransi itu. Nama penerima referral fee (isian placing slip atau form polis) ditulis di sub akun comm exp baris MARKETING-REFERRAL FEE.",
 ] as const
 
 /** Warna baris yang bertanda dobel. */

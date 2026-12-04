@@ -212,18 +212,22 @@ test("endorsement dan pembatalan dari ES/CS: persen ikut, nominal bertanda sama 
   assert.deepEqual(changeSlipReferralFee({ referralFeePct: 10 }, 1_000_000), {
     referralFeePct: 10,
     referralFeeAmount: 0,
+    referralFeeRecipient: null,
   })
   assert.deepEqual(changeSlipReferralFee({ referralFeePct: 10 }, -1_000_000), {
     referralFeePct: 10,
     referralFeeAmount: 0,
+    referralFeeRecipient: null,
   })
   assert.deepEqual(changeSlipReferralFee({ referralFeeAmount: 500_000 }, 2_000_000), {
     referralFeePct: 0,
     referralFeeAmount: 500_000,
+    referralFeeRecipient: null,
   })
   assert.deepEqual(changeSlipReferralFee({ referralFeeAmount: 500_000 }, -2_000_000), {
     referralFeePct: 0,
     referralFeeAmount: -500_000,
+    referralFeeRecipient: null,
   })
   assert.ok(Object.is(changeSlipReferralFee({}, -1_000_000).referralFeeAmount, 0))
 })
@@ -281,5 +285,66 @@ test("Rekap Produksi: referral fee persen dari brokerage sebelum PPN tiap asuran
   assert.equal(
     month.rows.reduce((sum, r) => sum + r.referralFee, 0),
     15_000
+  )
+})
+
+test("nama penerima referral fee: slip → polis, revisi slip, ES/CS, deklarasi, sub akun comm exp", () => {
+  // Slip → polis: spasi di ujung dibuang, isian kosong jadi null.
+  const named = closedSlip({ referralFeePct: 10, referralFeeRecipient: "  PT Mitra Referral  " })
+  assert.equal(policyFieldsFromSlip(named, null).referralFeeRecipient, "PT Mitra Referral")
+  assert.equal(policyFieldsFromSlip(closedSlip({ referralFeeRecipient: "   " }), null).referralFeeRecipient, null)
+  assert.equal(policyFieldsFromSlip(closedSlip(), null).referralFeeRecipient, null)
+
+  // Revisi nama di slip setelah CI terbit ikut ke polis bernomor sementara.
+  assert.deepEqual(
+    changedSlipFields(
+      policyFieldsFromSlip(closedSlip({ referralFeePct: 10, referralFeeRecipient: "Budi" }), null),
+      policyFieldsFromSlip(closedSlip({ referralFeePct: 10, referralFeeRecipient: "Budi Santoso" }), null)
+    ),
+    { referralFeeRecipient: "Budi Santoso" }
+  )
+
+  // ES/CS: nama dari endorsement slip-nya, juga saat pengembalian premi.
+  assert.equal(
+    changeSlipReferralFee({ referralFeePct: 10, referralFeeRecipient: "Budi" }, -1_000_000).referralFeeRecipient,
+    "Budi"
+  )
+
+  // Deklarasi MOP: nama dari polis MOP-nya.
+  const master = {
+    id: "mop-1",
+    insurers: [],
+    referralFeePct: 7.5,
+    referralFeeRecipient: "Budi",
+  } as unknown as Policy
+  assert.equal(declarationPreset(master).referralFeeRecipient, "Budi")
+
+  // Rekap Produksi versi 1 dan 2: nama di sub akun comm exp baris MARKETING-REFERRAL FEE, LCH
+  // Singapore tetap di baris sharing komisi, baris lain kosong.
+  const policy = recapPolicy({ referralFeePct: 10, commissionShareSgPct: 50, referralFeeRecipient: "Budi" })
+  for (const version of [1, 2] as const) {
+    const rows = recapRows([policy], undefined, version)
+    const recipients = (sub: string) =>
+      rows.filter((r) => r["sub akun pnl"] === sub).map((r) => r["sub akun comm exp"])
+    assert.deepEqual(recipients("MARKETING-REFERRAL FEE"), ["Budi", "Budi"])
+    assert.deepEqual(recipients("COMM EXPENSE"), [
+      "LCH Insurance Brokers Pte Ltd",
+      "LCH Insurance Brokers Pte Ltd",
+    ])
+    assert.deepEqual(
+      rows
+        .filter((r) => r["sub akun pnl"] !== "MARKETING-REFERRAL FEE" && r["sub akun pnl"] !== "COMM EXPENSE")
+        .map((r) => r["sub akun comm exp"])
+        .filter(Boolean),
+      []
+    )
+  }
+  // Nominal dari upload tanpa nama: kolomnya kosong.
+  const other = { sponsorship: 0, cashback: 0, commissionExpense: 0, referralFee: 500_000, lchPremiumExpense: 0 }
+  assert.deepEqual(
+    recapRows([recapPolicy({ other })])
+      .filter((r) => r["sub akun pnl"] === "MARKETING-REFERRAL FEE")
+      .map((r) => r["sub akun comm exp"]),
+    ["", ""]
   )
 })

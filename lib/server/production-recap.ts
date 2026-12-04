@@ -204,6 +204,7 @@ function toRecapPolicy(
     slipPart: row.slipPart,
     commissionShareSgPct: Number(row.commissionShareSgPct),
     referralFeePct: Number(row.referralFeePct),
+    referralFeeRecipient: row.referralFeeRecipient,
     includeVat: row.includeVat,
     // Pendapatan dan beban lain dari upload Per Polis (2 Desember 2026).
     other: {

@@ -30,7 +30,7 @@ export function isOpenCoverMaster(
 
 /**
  * Isian deklarasi yang ikut polis MOP: tertanggung, asuransi, brokerage, fee, additional discount,
- * referral fee persen, dan akhir periode.
+ * referral fee persen dan penerimanya, dan akhir periode.
  * Dipakai form Tambah deklarasi dan upload deklarasi dari Excel supaya keduanya sama.
  */
 export function declarationPreset(master: Policy) {
@@ -52,6 +52,7 @@ export function declarationPreset(master: Policy) {
     // Referral fee persen slip open cover, dihitung dari brokerage tiap deklarasi (Agus, 4 Desember
     // 2026). Nominal polis MOP tidak ikut.
     referralFeePct: master.referralFeePct ?? 0,
+    referralFeeRecipient: master.referralFeeRecipient ?? null,
     // Additional discount slip open cover, dihitung dari premi tiap deklarasi (Agus, 4 Desember 2026).
     additionalDiscountPct: master.additionalDiscountPct ?? 0,
     additionalFeePct: master.additionalFeePct,

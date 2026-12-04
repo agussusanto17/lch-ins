@@ -166,6 +166,7 @@ export function slipAuditSummary(
     commissionShareSgPct: slip.commissionShareSgPct ?? 0,
     referralFeePct: slip.referralFeePct ?? 0,
     referralFeeAmount: slip.referralFeeAmount ?? 0,
+    referralFeeRecipient: text(slip.referralFeeRecipient),
     premiumInstallments: installmentAuditLines(slip.premiumInstallments).join("\n"),
     hullSchedule: slip.hullSchedule ? hullAuditLines(slip.hullSchedule, slip.currency) : "",
     benefitSchedule: slip.benefitSchedule ? benefitAuditLines(slip.benefitSchedule) : "",

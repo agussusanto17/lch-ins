@@ -563,6 +563,8 @@ export interface PlacingSlip {
    */
   referralFeePct?: number
   referralFeeAmount?: number
+  /** Nama penerima referral fee, isian bebas (Agus, 4 Desember 2026). */
+  referralFeeRecipient?: string | null
   createdAt: string
   updatedAt: string
   /**
@@ -689,6 +691,8 @@ export interface Policy {
    * nominal ada di `referralFeeAmount`; polis memakai salah satu.
    */
   referralFeePct?: number
+  /** Nama penerima referral fee, isian bebas, mengikuti slip (Agus, 4 Desember 2026). */
+  referralFeeRecipient?: string | null
   /**
    * Nominal fee di luar brokerage dalam mata uang polis, ikut report produksi: premi × fee (%)
    * per asuransi, dihitung server. Negatif pada pembatalan atau pengurangan premi.

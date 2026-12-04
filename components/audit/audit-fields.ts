@@ -131,6 +131,7 @@ const FIELD_LABELS: Record<string, string> = {
   commissionShareSgPct: "Sharing komisi LCH Singapore (%)",
   referralFeePct: "Referral fee (% brokerage)",
   referralFeeAmount: "Referral fee (nominal)",
+  referralFeeRecipient: "Penerima referral fee",
   multiYearDepreciationPct: "Penyusutan nilai per tahun polis (%)",
   multiYearValues: "Nilai casco manual per tahun polis",
   premiumInstallments: "Premi installment",
