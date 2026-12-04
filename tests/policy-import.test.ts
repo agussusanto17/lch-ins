@@ -745,3 +745,145 @@ test("year's dan bulan prod LCH: bulan produksi dari file, bulan yang sudah ditu
   assert.deepEqual(admin.errors, [])
   assert.equal(admin.drafts.find((d) => d.policyNo === "PAR/2026/0003")?.productionMonth, "2026-01")
 })
+
+test("Jatuh Tempo Cicilan: polis NEW dan RENEWAL bercicilan tersimpan sebagai premi installment", async () => {
+  // Agus, 4 Desember 2026: kolom jatuh tempo di sebelah Instl pada template upload.
+  const wb = new ExcelJS.Workbook()
+  fillPolicyImportTemplate(wb)
+  const template = (wb.getWorksheet("Per Polis")!.getRow(1).values as unknown[]).slice(1)
+  assert.equal(template[template.indexOf("Instl") + 1], "Jatuh Tempo Cicilan")
+  const help = wb.getWorksheet("Petunjuk")!.getColumn(1).values.map(String)
+  assert.ok(help.includes("Jatuh Tempo Cicilan"))
+
+  // Co-insurance MAG 60% dan Astra 40%, tiga cicilan 50/30/20, diskon 5%.
+  const part = (insurer: string, instl: number, gross: number, due: unknown) => ({
+    ...base,
+    asuransi: insurer,
+    Instl: instl,
+    "Jatuh Tempo Cicilan": due,
+    Premium_Gross_OC: gross,
+    Premium_Discount_OC: -gross * 0.05,
+    Commission_OC: -gross * 0.15,
+  })
+  const schedule = [
+    part(MAG, 1, 30_000_000, "01/15/2026"),
+    part(MAG, 2, 18_000_000, "04/15/2026"),
+    part(MAG, 3, 12_000_000, "07/15/2026"),
+    // Sel tanggal Excel dibaca sama dengan teks MM/DD/YYYY.
+    part(ASTRA, 1, 20_000_000, new Date(Date.UTC(2026, 0, 15))),
+    part(ASTRA, 2, 12_000_000, "04/15/2026"),
+    part(ASTRA, 3, 8_000_000, "07/15/2026"),
+  ]
+  const run = (...list: Record<string, unknown>[]) => policiesFromRows([HEADERS, ...list.map(row)], context())
+  const ok = run(...schedule)
+  assert.deepEqual(ok.errors, [])
+  const [d] = ok.drafts
+  assert.deepEqual([d.premium, d.discountAmount, d.brokeragePct], [100_000_000, 5_000_000, 15])
+  assert.deepEqual(d.premiumInstallments, [
+    { no: 1, dueDate: "2026-01-15", pct: 50 },
+    { no: 2, dueDate: "2026-04-15", pct: 30 },
+    { no: 3, dueDate: "2026-07-15", pct: 20 },
+  ])
+  assert.deepEqual(draftForSave(d).premiumInstallments, d.premiumInstallments)
+
+  // Rekap Produksi menulis cicilan dan jatuh temponya seperti file.
+  const recap: RecapPolicy = {
+    policyNo: d.policyNo,
+    parentPolicyNo: null,
+    slipNo: null,
+    type: d.type,
+    endorsementSeq: null,
+    insuredName: d.insuredName,
+    clientName: null,
+    clientType: null,
+    clientCodes: {},
+    sourceCode: null,
+    sourceName: null,
+    cobCode: "01",
+    cobName: "PROPERTY",
+    coverCode: null,
+    coverName: null,
+    periodStart: d.inceptionDate,
+    periodEnd: d.expiryDate,
+    productionDate: d.inceptionDate,
+    recordedDate: "2026-12-04",
+    paidDate: null,
+    currency: d.currency,
+    premium: d.premium,
+    discount: d.discountAmount,
+    additionalDiscountPct: d.additionalDiscountPct,
+    brokeragePct: d.brokeragePct,
+    remarks: null,
+    groupingInsured: null,
+    cobOjkClass: null,
+    placementLocation: null,
+    insurers: d.insurers.map((i) => ({ insurer: i.insurer, share: i.share, additionalFeePct: i.additionalFeePct })),
+    premiumInstallments: d.premiumInstallments,
+  }
+  const comm = recapRows([recap])
+    .filter((r) => r.asuransi === MAG && r["sub akun pnl"] === "COMM")
+    .map((r) => [r.Instl, r["Jatuh Tempo Cicilan"], r.Premium_Gross_OC, r.Premium_Discount_OC, r.Premium_Commission_OC])
+  assert.deepEqual(comm, [
+    [1, "01/15/2026", 30_000_000, -1_500_000, -4_500_000],
+    [2, "04/15/2026", 18_000_000, -900_000, -2_700_000],
+    [3, "07/15/2026", 12_000_000, -600_000, -1_800_000],
+  ])
+
+  // Tanpa jatuh tempo: dibayar sekaligus seperti sebelumnya. Satu cicilan saja juga sekaligus.
+  const noDue = run(...schedule.map((r) => ({ ...r, "Jatuh Tempo Cicilan": null })))
+  assert.deepEqual([noDue.errors, noDue.drafts[0].premiumInstallments], [[], []])
+  assert.deepEqual(run(schedule[0]).drafts[0].premiumInstallments, [])
+  // Endorsement tidak punya jadwal sendiri: jatuh temponya diabaikan.
+  const endorse = { ...base, tipe: "ENDORSE", CERTIFICATENO: "PAR/2026/0001-END1", "Tanggal Berlaku": "03/01/2026" }
+  const changes = run(
+    ...schedule,
+    { ...endorse, Instl: 1, "Jatuh Tempo Cicilan": "03/01/2026", Premium_Gross_OC: 500_000 },
+    { ...endorse, Instl: 2, "Jatuh Tempo Cicilan": "06/01/2026", Premium_Gross_OC: 500_000 }
+  )
+  assert.deepEqual(changes.errors, [])
+  assert.deepEqual(changes.drafts.map((x) => [x.type, x.premium, x.premiumInstallments.length]), [
+    ["Baru", 100_000_000, 3],
+    ["Endorsement", 1_000_000, 0],
+  ])
+
+  // Jadwal yang tidak bisa dicatat menahan polisnya.
+  const error = (...list: Record<string, unknown>[]) => {
+    const result = run(...list)
+    assert.equal(result.drafts.length, 0)
+    return result.errors.join("\n")
+  }
+  const [m1, m2, m3, a1, a2, a3] = schedule
+  assert.match(error(m1, { ...m2, "Jatuh Tempo Cicilan": null }, m3, a1, { ...a2, "Jatuh Tempo Cicilan": null }, a3), /Jatuh Tempo Cicilan Instl 2 kosong/)
+  assert.match(
+    error(m1, m2, m3, a1, { ...a2, "Jatuh Tempo Cicilan": "04/30/2026" }, a3),
+    /Jatuh Tempo Cicilan Instl 2 beda antar baris \(15 April 2026, 30 April 2026\)/
+  )
+  assert.match(
+    error({ ...m1, "Jatuh Tempo Cicilan": "05/15/2026" }, m2, m3, { ...a1, "Jatuh Tempo Cicilan": "05/15/2026" }, a2, a3),
+    /Jatuh tempo cicilan ke-2 tidak boleh sebelum cicilan ke-1/
+  )
+  assert.match(error({ ...m1, "Jatuh Tempo Cicilan": "akhir Januari" }), /Jatuh Tempo Cicilan bukan tanggal/)
+  const monthly = Array.from({ length: 11 }, (_, i) =>
+    part(MAG, i + 1, 1_000_000, `${String(i + 1).padStart(2, "0")}/15/2026`)
+  )
+  assert.match(error(...monthly), /cicilan maksimal 10 kali, polis ini 11 cicilan/)
+  // Asuransi lain tanpa Instl: bagiannya tidak bisa dibagi ke cicilan.
+  assert.match(
+    error(m1, m2, m3, { ...a1, Instl: null, "Jatuh Tempo Cicilan": null, Premium_Gross_OC: 40_000_000 }),
+    /baris 5 tanpa Instl, padahal polis ini dicicil/
+  )
+})
+
+test("Model Pembayaran Premi: premi non direct dibayar via rekening LCH", () => {
+  // Agus, 4 Desember 2026: "premi direct dan non direct" di template upload.
+  const models = [
+    { code: "via_lch", name: "Via rekening LCH" },
+    { code: "direct", name: "Langsung ke asuransi" },
+  ]
+  for (const text of ["Non Direct", "NON DIRECT", "non-direct", "Nondirect", "Tidak langsung", "Bukan direct"]) {
+    assert.equal(matchPaymentModel(text, models), "via_lch", text)
+  }
+  for (const text of ["Direct", "DIRECT", "Langsung ke asuransi", "direct ke asuransi"]) {
+    assert.equal(matchPaymentModel(text, models), "direct", text)
+  }
+})

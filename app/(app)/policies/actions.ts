@@ -274,6 +274,17 @@ const importDraftSchema = z
     groupingInsured: z.string().trim().max(200, "Grouping insured maksimal 200 karakter"),
     // Kode lookup payment_model (Harry, 4 Desember 2026).
     paymentModel: z.string().trim().max(50).nullable().default(null),
+    // Jadwal cicilan dari Instl dan Jatuh Tempo Cicilan (4 Desember 2026); server memeriksa ulang.
+    premiumInstallments: z
+      .array(
+        z.object({
+          no: z.number().int(),
+          dueDate: isoDate.nullable(),
+          pct: z.number().min(0, "Persen cicilan tidak boleh negatif").max(100, "Persen cicilan maksimal 100%"),
+        })
+      )
+      .max(10, "Cicilan premi maksimal 10 kali")
+      .default([]),
     // Bulan produksi dari year's dan bulan prod LCH (cut off tanggal 5, 4 Desember 2026).
     productionMonth: z
       .string()
