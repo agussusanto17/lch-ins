@@ -3,14 +3,14 @@
  * - LR 01: per lini usaha OJK dan lokasi penempatan: jumlah polis, premi, pendapatan jasa
  *   keperantaraan, dan persentase pendapatan terhadap premi.
  * - LR 02: per penanggung, lini usaha, dan lokasi penempatan.
- * Datanya sama dengan Rekap Produksi (polis yang mulai berlaku di periode), nilai dalam IDR
- * dengan kurs tetap report.
+ * Datanya sama dengan Rekap Produksi (polis dengan bulan produksi di periode, cut off tanggal 5
+ * bulan berikutnya), nilai dalam IDR dengan kurs tetap report.
  */
 import type { Workbook, Worksheet } from "exceljs"
 
 import { beforeVat, feeBeforeVat, FX, magCommissionVat, roundCents } from "./calc"
 import { dateShort } from "./format"
-import type { RecapPolicy } from "./production-recap"
+import { recapMonth, type RecapPolicy } from "./production-recap"
 
 /** Isian kosong di polis: lini usaha OJK atau lokasi penempatan belum dipilih. */
 export const OJK_MISSING = "(belum diisi)"
@@ -251,7 +251,7 @@ export function fillOjkProduction(
   // Rincian per polis per asuransi, untuk mencocokkan angka LR 01 dan LR 02.
   const detail = wb.addWorksheet("Rincian")
   detail.columns = [
-    { width: 26 }, { width: 14 }, { width: 13 }, { width: 36 }, { width: 36 }, { width: 9 },
+    { width: 26 }, { width: 14 }, { width: 13 }, { width: 14 }, { width: 36 }, { width: 36 }, { width: 9 },
     { width: 28 }, { width: 18 }, { width: 9 }, { width: 18 }, { width: 18 }, { width: 18 }, { width: 18 }, { width: 18 },
   ]
   const rows: Cell[][] = []
@@ -270,6 +270,7 @@ export function fillOjkProduction(
         p.policyNo,
         p.type,
         p.productionDate,
+        recapMonth(p),
         p.insuredName,
         ins.insurer,
         ins.share / 100,
@@ -287,15 +288,15 @@ export function fillOjkProduction(
   writeTable(
     detail,
     1,
-    ["No. Polis", "Tipe", "Tanggal Mulai", "Tertanggung", "Penanggung", "Share", "Lini Usaha", "Lokasi Penempatan", "Mata Uang", "Premi (mata uang polis)", "Premi (IDR)", "Brokerage (IDR)", "Additional Fee / EF (IDR)", "Pendapatan (IDR)"],
+    ["No. Polis", "Tipe", "Tanggal Mulai", "Bulan Produksi", "Tertanggung", "Penanggung", "Share", "Lini Usaha", "Lokasi Penempatan", "Mata Uang", "Premi (mata uang polis)", "Premi (IDR)", "Brokerage (IDR)", "Additional Fee / EF (IDR)", "Pendapatan (IDR)"],
     rows,
-    [null, null, null, null, null, "0.00%", null, null, null, "#,##0.00", IDR_FMT, IDR_FMT, IDR_FMT, IDR_FMT],
+    [null, null, null, null, null, null, "0.00%", null, null, null, "#,##0.00", IDR_FMT, IDR_FMT, IDR_FMT, IDR_FMT],
     [
-      "Total", null, null, null, null, null, null, null, null, null,
-      roundCents(rows.reduce((s, r) => s + Number(r[10]), 0)),
+      "Total", null, null, null, null, null, null, null, null, null, null,
       roundCents(rows.reduce((s, r) => s + Number(r[11]), 0)),
       roundCents(rows.reduce((s, r) => s + Number(r[12]), 0)),
       roundCents(rows.reduce((s, r) => s + Number(r[13]), 0)),
+      roundCents(rows.reduce((s, r) => s + Number(r[14]), 0)),
     ]
   )
   return data

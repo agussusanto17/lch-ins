@@ -695,3 +695,45 @@ test("Model Pembayaran Premi dari file: nama, kode, atau singkatan Master Data; 
   // Sum insured polis tetap dari kolom TSI, bukan kolom bagian asuransi.
   assert.equal(result.drafts[0].sumInsured, 0)
 })
+
+test("year's dan bulan prod LCH: bulan produksi dari file, bulan yang sudah ditutup hanya untuk Admin", () => {
+  // Cut off produksi tanggal 5 bulan berikutnya (Harry dan Agus, 4 Desember 2026).
+  const rows = [
+    HEADERS,
+    // Kosong: bulan produksi otomatis di server.
+    row({ ...base, Premium_Gross_OC: 1_000_000 }),
+    // November masih terbuka sampai 5 Desember.
+    row({ ...base, policyno: "PAR/2026/0002", Premium_Gross_OC: 1_000_000, "year's": 2026, "bulan prod LCH": 11 }),
+    // Januari sudah ditutup.
+    row({ ...base, policyno: "PAR/2026/0003", Premium_Gross_OC: 1_000_000, "year's": "2026", "bulan prod LCH": "1" }),
+    // Hanya satu kolom terisi.
+    row({ ...base, policyno: "PAR/2026/0004", Premium_Gross_OC: 1_000_000, "year's": 2026 }),
+    // Co-insurance dengan bulan berbeda antar baris.
+    row({ ...base, policyno: "PAR/2026/0005", Premium_Gross_OC: 600_000, "year's": 2026, "bulan prod LCH": 11 }),
+    row({
+      ...base,
+      policyno: "PAR/2026/0005",
+      asuransi: ASTRA,
+      Premium_Gross_OC: 400_000,
+      "year's": 2026,
+      "bulan prod LCH": 12,
+    }),
+  ]
+  const result = policiesFromRows(rows, { ...context(), today: "2026-12-04", admin: false })
+  assert.deepEqual(
+    result.drafts.map((d) => [d.policyNo, d.productionMonth]),
+    [
+      ["PAR/2026/0001", null],
+      ["PAR/2026/0002", "2026-11"],
+    ]
+  )
+  assert.deepEqual(result.errors, [
+    "Baris 4: bulan produksi Januari 2026 sudah ditutup (cut off 5 Februari 2026); kosongkan year's dan bulan prod LCH supaya masuk bulan produksi berjalan, atau minta Admin yang mengunggah",
+    "Baris 5: isi year's dan bulan prod LCH bersamaan, atau kosongkan keduanya",
+    "Baris 6 (dan 1 baris lain polis ini): PAR/2026/0005: year's dan bulan prod LCH berbeda antar baris polis ini; satu polis satu bulan produksi",
+  ])
+  // Admin boleh mengunggah ke bulan yang sudah ditutup, misalnya data produksi lama.
+  const admin = policiesFromRows(rows.slice(0, 4), { ...context(), today: "2026-12-04", admin: true })
+  assert.deepEqual(admin.errors, [])
+  assert.equal(admin.drafts.find((d) => d.policyNo === "PAR/2026/0003")?.productionMonth, "2026-01")
+})

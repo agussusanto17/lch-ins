@@ -151,6 +151,8 @@ export async function importPolicyDrafts(
       cobOjkClassId: null,
       placementLocationId: null,
       paymentModelId: d.paymentModel ? (paymentModelId.get(d.paymentModel) ?? null) : null,
+      // Kosong: otomatis dari tanggal mulai; bulan yang sudah ditutup ditolak kecuali Admin.
+      productionMonth: d.productionMonth ?? undefined,
       groupingInsured: grouping(d.groupingInsured),
       premiumPaidDate: null,
       remarks: null,

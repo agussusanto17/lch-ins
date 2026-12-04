@@ -1507,6 +1507,11 @@ model Policy {
   riskLocation        String?  @map("risk_location")
   inceptionDate       DateTime @map("inception_date") @db.Date
   expiryDate          DateTime @map("expiry_date") @db.Date
+  /// Bulan produksi (tanggal 1), dasar Rekap Produksi, Reserve Basis, dan Laporan MOM. Cut off
+  /// produksi tanggal 5 bulan berikutnya (Harry dan Agus, 4 Desember 2026): bulan tanggal mulai,
+  /// atau bulan terbuka paling awal kalau polis dicatat sesudah bulan itu ditutup. Lihat
+  /// lib/production-cutoff.ts.
+  productionMonth     DateTime @map("production_month") @db.Date
   currencyCode        String   @map("currency_code")
   sumInsured          Decimal  @default(0) @map("sum_insured") @db.Decimal(18, 2)
   /// Negatif untuk pengembalian premi pada pembatalan.
@@ -1624,6 +1629,7 @@ model Policy {
   @@unique([parentPolicyId, endorsementSeq])
   @@index([clientId])
   @@index([expiryDate])
+  @@index([productionMonth])
   @@map("policies")
 }
 

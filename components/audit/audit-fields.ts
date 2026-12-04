@@ -174,6 +174,7 @@ const FIELD_LABELS: Record<string, string> = {
   placementLocationId: "Lokasi penempatan",
   paymentModelId: "Model pembayaran premi",
   efNotePolicyId: "Polis nota EF MAG",
+  productionMonth: "Bulan produksi",
   wordingFormId: "Wording",
   vehicleBrandId: "Merek kendaraan",
   brandId: "Merek kendaraan",

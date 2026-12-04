@@ -11,6 +11,7 @@ import {
 } from "@/lib/form-options"
 import { prisma } from "@/lib/prisma"
 import { cleanInstallments } from "@/lib/premium-installments"
+import { monthOf, monthStartIso } from "@/lib/production-cutoff"
 import { recapObject, type RecapPolicy } from "@/lib/production-recap"
 
 const isoDate = (d: Date) => d.toISOString().slice(0, 10)
@@ -87,8 +88,10 @@ function efNotePolicyIdOf(row: RecapPolicyRow) {
 }
 
 /**
- * Polis yang mulai berlaku di periode, sama seperti Report Operational, dengan
- * data yang dibutuhkan rekap produksi format LCH (lihat `lib/production-recap.ts`).
+ * Polis yang bulan produksinya di periode, dengan data yang dibutuhkan rekap produksi format LCH
+ * (lihat `lib/production-recap.ts`). Bulan produksi memakai cut off tanggal 5
+ * (lib/production-cutoff.ts); periode dibulatkan ke bulan penuh. Dipakai juga Reserve Basis dan
+ * Laporan MOM.
  */
 export async function listProductionRecap(start: string, end: string): Promise<RecapPolicy[]> {
   // Source per cabang klien, untuk slip yang Source-nya kosong (MoM review Phase 1, 17 November 2026).
@@ -101,9 +104,11 @@ export async function listProductionRecap(start: string, end: string): Promise<R
     return sources.find((s) => s.code === BRANCH_SOURCE_CODES[branch]) ?? null
   }
   const rows = await prisma.policy.findMany({
-    where: { inceptionDate: { gte: new Date(start), lte: new Date(end) } },
+    where: {
+      productionMonth: { gte: new Date(monthStartIso(monthOf(start))), lte: new Date(end) },
+    },
     include: recapInclude,
-    orderBy: [{ inceptionDate: "asc" }, { policyNo: "asc" }],
+    orderBy: [{ productionMonth: "asc" }, { inceptionDate: "asc" }, { policyNo: "asc" }],
   })
   // Polis nota EF MAG untuk Rekap Produksi versi 2; bisa di luar periode (4 Desember 2026).
   const noteIds = [...new Set(rows.map(efNotePolicyIdOf).filter((id): id is string => Boolean(id)))]
@@ -149,6 +154,7 @@ function toRecapPolicy(
     periodStart: isoDate(parent?.inceptionDate ?? row.inceptionDate),
     periodEnd: isoDate(parent?.expiryDate ?? row.expiryDate),
     productionDate: isoDate(row.inceptionDate),
+    productionMonth: monthOf(isoDate(row.productionMonth)),
     recordedDate: wibDate(row.createdAt),
     paidDate: row.premiumPaidDate ? isoDate(row.premiumPaidDate) : null,
     currency: row.currencyCode,

@@ -122,6 +122,13 @@ test("workbook OJK: sheet LR 01, LR 02, dan Rincian", async () => {
   )
   const lr02 = read.getWorksheet("LR 02")!
   assert.equal(lr02.getCell("A6").value, "Penanggung")
+  // Bulan produksi (cut off tanggal 5) di sebelah tanggal mulai, untuk mencocokkan polis yang dicatat terlambat.
+  const detail = read.getWorksheet("Rincian")!
+  assert.deepEqual(
+    ["C1", "D1", "E1"].map((c) => detail.getCell(c).value),
+    ["Tanggal Mulai", "Bulan Produksi", "Tertanggung"]
+  )
+  assert.equal(detail.getCell("D2").value, String(detail.getCell("C2").value).slice(0, 7))
 })
 
 // Loss ratio

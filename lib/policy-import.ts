@@ -15,6 +15,8 @@ import type { Workbook } from "exceljs"
 import { roundCents } from "./calc"
 import type { Policy, PolicyType } from "./data/types"
 import type { CobOption } from "./form-options"
+import { dateLong } from "./format"
+import { cutoffDate, isMonthClosed, parseProductionMonth, productionMonthLabel } from "./production-cutoff"
 import { duplicateFlags, type DuplicateCandidate } from "./production-duplicates"
 import { RECAP_POLICY_HEADERS, RECAP_POLICY_SUM_INSURED } from "./production-recap"
 import { cellText, cellValue, parseParticipantAmount } from "./slip-participants"
@@ -46,6 +48,8 @@ type ColumnKey =
   | "previousPolicyNo"
   | "installment"
   | "paymentModel"
+  | "productionYear"
+  | "productionMonth"
   | MoneyKey
 
 type MoneyKey =
@@ -91,6 +95,9 @@ const COLUMNS: readonly ColumnDef[] = [
   { key: "type", names: ["tipe"], required: true },
   { key: "start", names: ["sdate"], required: true },
   { key: "end", names: ["edate"], required: true },
+  // Bulan produksi seperti rekap LCH; kosong berarti otomatis dari tanggal mulai (cut off tanggal 5).
+  { key: "productionYear", names: ["year's"] },
+  { key: "productionMonth", names: ["bulan prod LCH"] },
   { key: "effective", names: ["Tanggal Berlaku"] },
   { key: "insured", names: ["insured"], required: true },
   { key: "grouping", names: ["Grouping Insured"] },
@@ -155,6 +162,12 @@ export interface PolicyImportContext {
   clients: readonly { id: string; name: string; groupingInsured?: string | null }[]
   /** Lookup payment_model Master Data untuk kolom Model Pembayaran Premi. */
   paymentModels?: readonly { code: string; name: string }[]
+  /**
+   * Tanggal WIB hari ini dan apakah pengunggah Admin: bulan produksi (year's, bulan prod LCH) yang
+   * sudah ditutup hanya boleh diunggah Admin (cut off tanggal 5). Server memeriksa ulang.
+   */
+  today?: string
+  admin?: boolean
   /** Polis yang sudah ada: nomor yang dilewati, polis induk, dan Cek Dobel. */
   policies: readonly ExistingPolicy[]
   /**
@@ -189,6 +202,11 @@ export interface PolicyImportDraft {
    * RENEWAL, kosong berarti belum diisi (Harry, 4 Desember 2026).
    */
   paymentModel: string | null
+  /**
+   * Bulan produksi "YYYY-MM" dari kolom year's dan bulan prod LCH; kosong berarti otomatis dari
+   * tanggal mulai dengan cut off tanggal 5 (lib/production-cutoff.ts).
+   */
+  productionMonth: string | null
   /** Label COB seperti pilihan form polis. */
   cob: string
   typeOfCover: string
@@ -427,6 +445,8 @@ interface ParsedRow {
   currency: string
   /** Kode lookup payment_model, lihat `matchPaymentModel`. */
   paymentModel: string | null
+  /** Bulan produksi "YYYY-MM" dari year's dan bulan prod LCH, kosong = otomatis. */
+  productionMonth: string | null
   start: string
   end: string
   effective: string | null
@@ -614,6 +634,15 @@ export function policiesFromRows(
       )
     }
 
+    const production = parseProductionMonth(text("productionYear"), text("productionMonth"))
+    const productionMonth = "month" in production ? production.month : null
+    if ("error" in production) problems.push(production.error)
+    if (productionMonth && !context.admin && context.today && isMonthClosed(productionMonth, context.today)) {
+      problems.push(
+        `bulan produksi ${productionMonthLabel(productionMonth)} sudah ditutup (cut off ${dateLong(cutoffDate(productionMonth))}); kosongkan year's dan bulan prod LCH supaya masuk bulan produksi berjalan, atau minta Admin yang mengunggah`
+      )
+    }
+
     const money = {} as Record<MoneyKey, number>
     const blankMoney: string[] = []
     for (const key of MONEY_KEYS) {
@@ -653,6 +682,7 @@ export function policiesFromRows(
       insurer,
       currency,
       paymentModel,
+      productionMonth,
       start,
       end,
       effective,
@@ -1039,6 +1069,9 @@ function draftFromGroup(group: readonly ParsedRow[]): Omit<PolicyImportDraft, "c
 
   const inceptionDate = first.effective ?? first.start
   if (first.end < inceptionDate) return "edate sebelum tanggal mulai"
+  if (new Set(group.map((r) => r.productionMonth ?? "")).size > 1) {
+    return "year's dan bulan prod LCH berbeda antar baris polis ini; satu polis satu bulan produksi"
+  }
 
   const cover = group.find((r) => r.coverText)?.coverText ?? ""
   const sumInsured = group.find((r) => r.sumInsured != null)?.sumInsured ?? 0
@@ -1058,6 +1091,7 @@ function draftFromGroup(group: readonly ParsedRow[]): Omit<PolicyImportDraft, "c
       type === "Baru" || type === "Renewal"
         ? (group.find((r) => r.paymentModel)?.paymentModel ?? null)
         : null,
+    productionMonth: first.productionMonth,
     cob: first.cob.label,
     typeOfCover: cover ? matchCover(cover, first.cob).slice(0, 200) : "",
     inceptionDate,
@@ -1108,7 +1142,8 @@ export function fillPolicyImportTemplate(wb: Workbook) {
     ["CERTIFICATENO", "ENDORSE dan CANCEL: no. endorsement atau pembatalan, wajib. NEW dan RENEWAL: no. sertifikat bagian polis (kapal, lokasi, objek); sertifikat berbeda dijumlah jadi satu polis, boleh kosong. Deklarasi MOP: no. sertifikat pengiriman."],
     ["tipe", "NEW, RENEWAL, ENDORSE, atau CANCEL. NEW dengan CERTIFICATENO adalah deklarasi bila no. polisnya polis MOP di sistem atau COB-nya Marine Cargo. Sertifikat NEW dan RENEWAL di no. polis yang sama digabung jadi satu polis Renewal."],
     ["sdate, edate", "Periode polis. Teks MM/DD/YYYY seperti Rekap Produksi (05/01/2026 = 1 Mei 2026), atau sel tanggal Excel."],
-    ["Tanggal Berlaku", "Tanggal mulai endorsement, pembatalan, atau deklarasi; wajib untuk tipe itu. Polis NEW dan RENEWAL boleh kosong (memakai sdate). Bulan produksi di report mengikuti tanggal ini."],
+    ["year's, bulan prod LCH", "Bulan produksi LCH: tahun (2026) dan bulan (1–12), seperti rekap LCH. Boleh kosong keduanya: bulan produksi otomatis dari tanggal mulai, atau bulan produksi terbuka paling awal kalau bulan itu sudah lewat cut off (tanggal 5 bulan berikutnya). Bulan yang sudah ditutup hanya bisa diunggah Admin, misalnya untuk data produksi lama. Semua baris satu polis harus sama."],
+    ["Tanggal Berlaku", "Tanggal mulai endorsement, pembatalan, atau deklarasi; wajib untuk tipe itu. Polis NEW dan RENEWAL boleh kosong (memakai sdate). Bulan produksi otomatis mengikuti tanggal ini bila year's dan bulan prod LCH kosong."],
     ["insured", "Tertanggung. Kode di depan nama (\"D45BL00001 - \") dibuang. Bila namanya sama dengan klien di Database Klien, polis ditautkan ke klien itu."],
     ["cob, toc", "COB dan type of cover: kode atau nama Master Data, misalnya \"03 - MARINE CARGO\" dan \"0301 - …\". toc boleh kosong."],
     ["asuransi", "Nama asuransi di Master Data > Asuransi, atau singkatannya bila hanya satu yang cocok (MAG = PT Asuransi Multi Artha Guna Tbk)."],

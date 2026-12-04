@@ -196,8 +196,11 @@ export function PolicyDatabase({
       mopPolicyNos: policies
         .filter((p) => isOpenCoverMaster(p, (id) => slips.find((s) => s.id === id)))
         .map((p) => p.policyNo),
+      // Bulan produksi yang sudah ditutup hanya untuk Admin (cut off tanggal 5).
+      today,
+      admin: permission.roles.includes("admin"),
     }),
-    [masterOptions.cobs, formOptions, clientOptions, policies, slips]
+    [masterOptions.cobs, formOptions, clientOptions, policies, slips, today, permission.roles]
   )
 
   const uploadMaster = uploadFor ? (policies.find((p) => p.id === uploadFor) ?? null) : null
@@ -441,6 +444,8 @@ export function PolicyDatabase({
       { header: "COB", value: (p) => p.cob },
       { header: "Mulai", value: (p) => p.inceptionDate, type: "date" },
       { header: "Berakhir", value: (p) => p.expiryDate, type: "date" },
+      // Dasar Rekap Produksi, cut off tanggal 5 bulan berikutnya (4 Desember 2026).
+      { header: "Bulan Produksi", value: (p) => p.productionMonth ?? "" },
       { header: "Mata Uang", value: (p) => p.currency },
       { header: "Sum Insured", value: (p) => p.sumInsured, type: "money" },
       { header: "Gross Premium", value: (p) => grossPremium(p), type: "money" },

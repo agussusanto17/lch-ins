@@ -652,6 +652,11 @@ export interface Policy {
   typeOfCover?: string
   inceptionDate: string
   expiryDate: string
+  /**
+   * Bulan produksi "YYYY-MM" untuk cut off tanggal 5 (lib/production-cutoff.ts). Diisi server;
+   * di input upload berarti bulan dari kolom year's dan bulan prod LCH.
+   */
+  productionMonth?: string
   currency: string
   sumInsured: number
   /** Tambahan premi positif, pengembalian premi negatif (endorsement dan pembatalan). */

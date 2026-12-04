@@ -274,6 +274,12 @@ const importDraftSchema = z
     groupingInsured: z.string().trim().max(200, "Grouping insured maksimal 200 karakter"),
     // Kode lookup payment_model (Harry, 4 Desember 2026).
     paymentModel: z.string().trim().max(50).nullable().default(null),
+    // Bulan produksi dari year's dan bulan prod LCH (cut off tanggal 5, 4 Desember 2026).
+    productionMonth: z
+      .string()
+      .regex(/^\d{4}-(0[1-9]|1[0-2])$/, "Bulan produksi tidak valid")
+      .nullable()
+      .default(null),
     cob: z.string().trim().min(1, "COB wajib diisi"),
     typeOfCover: z.string().trim().max(200),
     inceptionDate: isoDate,

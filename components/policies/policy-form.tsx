@@ -10,6 +10,8 @@ import {
   createPolicyAction,
   updatePolicyAction,
 } from "@/app/(app)/policies/actions"
+import { usePermission } from "@/components/auth/permission-provider"
+import { useToday } from "@/components/layout/today-provider"
 import { FormDrawer } from "@/components/shared/form-drawer"
 import { useFormOptions } from "@/components/shared/form-options-provider"
 import {
@@ -83,6 +85,15 @@ import {
 import { parentPolicyIssue, parentPolicyLabel } from "@/lib/policy-parent"
 import { cancellationSuggestion } from "@/lib/policy-cancellation"
 import { isProvisionalPolicyNo, policyFieldsFromSlip } from "@/lib/policy-from-slip"
+import {
+  AFTER_CUTOFF_FIELDS,
+  closedMonthText,
+  cutoffDate,
+  isMonthClosed,
+  monthOf,
+  productionMonthFor,
+  productionMonthLabel,
+} from "@/lib/production-cutoff"
 import {
   installmentsError,
   policyInstallmentBase,
@@ -419,6 +430,29 @@ export function PolicyForm({
     ? (slips.find((s) => s.id === draft.placingSlipId) ?? null)
     : null
   const slipLocked = Boolean(draft.placingSlipId)
+  // Cut off produksi tanggal 5 bulan berikutnya (Harry dan Agus, 4 Desember 2026): polis yang bulan
+  // produksinya sudah ditutup hanya bisa diubah isian administrasinya, kecuali oleh Admin. Server
+  // menerapkan aturan yang sama.
+  const permission = usePermission()
+  const today = useToday()
+  const savedMonth = policy?.productionMonth ?? null
+  const productionLocked =
+    savedMonth != null && !permission.roles.includes("admin") && isMonthClosed(savedMonth, today)
+  // Bulan produksi setelah disimpan: tetap, kecuali tanggal mulai pindah ke bulan lain.
+  const validStart = /^\d{4}-\d{2}-\d{2}$/.test(draft.inceptionDate)
+  const nextMonth =
+    savedMonth && (!validStart || monthOf(draft.inceptionDate) === monthOf(policy?.inceptionDate ?? ""))
+      ? savedMonth
+      : validStart
+        ? productionMonthFor(draft.inceptionDate, today)
+        : null
+  const productionNote = nextMonth
+    ? `Bulan produksi ${productionMonthLabel(nextMonth)}${
+        isMonthClosed(nextMonth, today)
+          ? " (sudah ditutup)."
+          : `, bisa direvisi sampai ${dateShort(cutoffDate(nextMonth))}.`
+      }`
+    : null
   // Nominal brokerage dan additional fee dari premi, dengan status PPN-nya
   // (Harry, 12 November 2026: persen dan nominal Rupiah tampil bersama).
   const brokerageNominal = (draft.premium * (draft.brokeragePct || 0)) / 100
@@ -727,7 +761,7 @@ export function PolicyForm({
       }
     }
     store.upsert("policies", record)
-    toast.success(id ? "Polis diperbarui" : "Polis tersimpan", {
+    toast.success(id ? (productionLocked ? "Isian administrasi polis diperbarui" : "Polis diperbarui") : "Polis tersimpan", {
       description: `${record.policyNo} · ${record.insuredName}`,
     })
     onOpenChange(false)
@@ -756,6 +790,12 @@ export function PolicyForm({
       onSubmit={submit}
     >
       <FieldGroup>
+        {productionLocked && savedMonth ? (
+          <p role="note" className="rounded-lg bg-warning/10 px-4 py-3 text-sm text-warning">
+            {closedMonthText(savedMonth)}. Nilai polis dikunci; yang masih bisa diubah:{" "}
+            {AFTER_CUTOFF_FIELDS.join(", ")}. Koreksi nilai lewat endorsement, atau minta Admin.
+          </p>
+        ) : null}
         {declaration ? (
           linkedSlip ? (
             <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
@@ -821,6 +861,7 @@ export function PolicyForm({
                   : undefined
             }
           />
+          <fieldset disabled={productionLocked} className="contents">
           <SelectInput
             label="Tipe Polis"
             required
@@ -868,6 +909,7 @@ export function PolicyForm({
               description="Isi bila polis sebelumnya belum ada di sistem. Data polis diisi manual."
             />
           ) : null}
+          </fieldset>
           {declaration ? (
             <TextField
               className="sm:col-span-2"
@@ -907,12 +949,12 @@ export function PolicyForm({
         <FieldSeparator />
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <fieldset disabled={slipLocked} className="contents">
+          <fieldset disabled={slipLocked || productionLocked} className="contents">
             <SearchSelect
               className="sm:col-span-2"
               label="Klien"
               required
-              disabled={slipLocked}
+              disabled={slipLocked || productionLocked}
               items={clientItems}
               value={draft.clientId}
               onValueChange={(id) => {
@@ -987,7 +1029,7 @@ export function PolicyForm({
               onValueChange={(v) => set({ typeOfCover: v })}
             />
           </fieldset>
-          <fieldset disabled={periodLocked} className="contents">
+          <fieldset disabled={periodLocked || productionLocked} className="contents">
             <TextField
               label={
                 changesParent
@@ -1002,13 +1044,19 @@ export function PolicyForm({
               onChange={(v) => set({ inceptionDate: v })}
               error={errors.inceptionDate}
               description={
-                draft.type === "Cancellation"
-                  ? "Polis dibatalkan terhitung sejak tanggal ini."
-                  : draft.type === "Endorsement"
-                    ? "Perubahan berlaku terhitung sejak tanggal ini."
-                    : declaration
-                      ? "Date of Issue sertifikat; menentukan bulan produksi."
-                      : undefined
+                [
+                  draft.type === "Cancellation"
+                    ? "Polis dibatalkan terhitung sejak tanggal ini."
+                    : draft.type === "Endorsement"
+                      ? "Perubahan berlaku terhitung sejak tanggal ini."
+                      : declaration
+                        ? "Date of Issue sertifikat."
+                        : null,
+                  // Bulan produksi dengan cut off tanggal 5, sama dengan hitungan server.
+                  productionNote,
+                ]
+                  .filter(Boolean)
+                  .join(" ") || undefined
               }
             />
             {/* Deklarasi MOP: ETD menggantikan Tanggal Berakhir, yang tetap mengikuti polis MOP
@@ -1038,7 +1086,7 @@ export function PolicyForm({
         <FieldSeparator />
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <fieldset disabled={slipLocked} className="contents">
+          <fieldset disabled={slipLocked || productionLocked} className="contents">
             <SelectInput
               label="Mata Uang"
               required
@@ -1047,7 +1095,7 @@ export function PolicyForm({
               onValueChange={(v) => set({ currency: v })}
             />
           </fieldset>
-          <fieldset disabled={slipLocked && !openCoverSlip} className="contents">
+          <fieldset disabled={(slipLocked && !openCoverSlip) || productionLocked} className="contents">
             <NumberField
               label={declaration ? "Nilai Deklarasi" : "Total Sum Insured"}
               value={draft.sumInsured}
@@ -1299,7 +1347,7 @@ export function PolicyForm({
                 currency={draft.currency}
                 inceptionDate={draft.inceptionDate}
                 expiryDate={draft.expiryDate}
-                disabled={slipLocked}
+                disabled={slipLocked || productionLocked}
                 note={
                   slipLocked
                     ? "Jadwal dari placing slip. Ubah lewat revisi slip."
@@ -1337,7 +1385,7 @@ export function PolicyForm({
               </Button>
             </div>
           ) : null}
-          <fieldset disabled={slipLocked} className="contents">
+          <fieldset disabled={slipLocked || productionLocked} className="contents">
             {/* Setiap persen bersama saklar PPN-nya, mengikuti slip (Harry, 12 November 2026). */}
             <div className="flex flex-col gap-3">
               <NumberField
