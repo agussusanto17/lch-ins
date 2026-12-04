@@ -812,7 +812,10 @@ function SlipEditor({
   const payable = totalPayable(slip)
   // Additional discount Quotation hanya untuk cetakan internal (MoM poin 7).
   const additionalPct = slip.additionalDiscountPct || 0
-  const additionalMax = maxAdditionalDiscountPct(slip)
+  // Open cover: deklarasi tidak berdiskon, jadi batasnya tidak dikurangi discount slip.
+  const additionalMax = usesOpenCover(slip)
+    ? MAX_ADDITIONAL_DISCOUNT_PCT
+    : maxAdditionalDiscountPct(slip)
   const internalPayable = internalTotalPayable(slip)
   // Polis dibayar penuh LCH: admin cost dan stamp duty ikut ditanggung LCH (Harry, 26 November 2026).
   const lchCharges = slipChargesPaidByLch(slip)
@@ -2594,6 +2597,36 @@ function SlipEditor({
                   locked={locked}
                   onChange={(rows) => set({ openCoverRates: rows })}
                 />
+              ) : null}
+
+              {/*
+               * Additional discount open cover, seperti Property (Agus, 4 Desember 2026): premi
+               * baru ada per deklarasi, jadi yang dicatat persennya saja.
+               */}
+              {usesOpenCover(slip) && (isQuotation || isClosing) ? (
+                <div className="grid grid-cols-1 items-start gap-3 rounded-lg border bg-muted/50 p-4 sm:grid-cols-3">
+                  <Field>
+                    <FieldLabel htmlFor="additional-disc">
+                      Additional Discount (%)
+                    </FieldLabel>
+                    <NumberInput
+                      id="additional-disc"
+                      preset="percent"
+                      className={PANEL_INPUT}
+                      min={0}
+                      max={additionalMax}
+                      disabled={locked}
+                      invalid={additionalPct < 0 || additionalPct > additionalMax}
+                      value={slip.additionalDiscountPct || null}
+                      onValueChange={(v) => set({ additionalDiscountPct: v ?? 0 })}
+                    />
+                  </Field>
+                  <p className="text-xs text-muted-foreground sm:col-span-2 sm:pt-7">
+                    Dihitung dari premi tiap deklarasi. Hanya dicetak di Quotation
+                    Slip Internal LCH. Persennya ikut ke polis MOP dan deklarasinya
+                    sebagai beban LCH, tidak mengurangi premi ke asuransi.
+                  </p>
+                </div>
               ) : null}
 
               {usesHealthPremium(slip) ? (

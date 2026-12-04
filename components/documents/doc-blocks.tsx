@@ -666,8 +666,23 @@ export function InterestBlock({ slip }: { slip: PlacingSlip }) {
  * Rate slip open cover per kategori, tanpa tabel premi dan Total Payable,
  * seperti CI MOP Rukma Padaya Trans dan container open cover Salam Pacific.
  */
-export function OpenCoverRateBlock({ slip }: { slip: PlacingSlip }) {
+export function OpenCoverRateBlock({
+  slip,
+  internal = false,
+}: {
+  slip: PlacingSlip
+  /** Quotation Slip Internal LCH: additional discount per deklarasi (Agus, 4 Desember 2026). */
+  internal?: boolean
+}) {
   const rates = (slip.openCoverRates ?? []).filter((r) => r.label.trim() || r.rate != null)
+  const additionalPct = internal ? slip.additionalDiscountPct || 0 : 0
+  const premiumRows: InfoRow[] = [["Premium", "As per declaration"]]
+  if (additionalPct > 0) {
+    premiumRows.push([
+      "Additional Discount",
+      `${num(additionalPct, 2)}% of premium per declaration`,
+    ])
+  }
   return (
     <>
       <SectionHeading>RATE</SectionHeading>
@@ -690,7 +705,7 @@ export function OpenCoverRateBlock({ slip }: { slip: PlacingSlip }) {
         </tbody>
       </table>
       <div className="mt-6">
-        <InfoTable rows={[["Premium", "As per declaration"]]} />
+        <InfoTable rows={premiumRows} />
       </div>
     </>
   )

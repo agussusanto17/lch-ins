@@ -480,6 +480,25 @@ export function PolicyForm({
       ? (linkedSlip.openCoverRates ?? []).filter((r) => r.rate != null && r.rate > 0)
       : []
   const ocRate = ocRates.find((r) => r.id === ocRateId) ?? null
+  // Additional discount: polis MOP tanpa premi deposit hanya menyimpan persen untuk deklarasinya,
+  // deklarasi menghitungnya dari premi ke asuransi (Agus, 4 Desember 2026).
+  const additionalBase = declaration ? "Premi ke Asuransi" : "Gross Premium"
+  const additionalTail = `Ditanggung LCH, tidak mengurangi ${
+    openCoverSlip ? "premi" : "Nett Premium"
+  } ke asuransi.`
+  const additionalDiscountNote =
+    openCoverSlip && !declaration && !draft.premium
+      ? `Persen dari premi tiap deklarasi; deklarasi baru di bawah polis MOP ini memakai persen ini. ${additionalTail}`
+      : draft.additionalDiscountPct
+        ? `${money(
+            additionalDiscountFor(draft.premium, draft.additionalDiscountPct),
+            draft.currency
+          )} dari ${additionalBase}${
+            lchCharges
+              ? ` + admin cost dan stamp duty ${money(lchCharges, draft.currency)} (polis dibayar penuh LCH)`
+              : ""
+          }. ${additionalTail}`
+        : `Diskon tambahan LCH dari Quotation Internal, persen dari ${additionalBase}. ${additionalTail}`
   const periodLocked =
     Boolean(linkedSlip?.inceptionDate && linkedSlip.expiryDate) && !openCoverSlip
   // COB dan type of cover dari master data. Nilai polis lama yang sudah tidak
@@ -549,7 +568,13 @@ export function PolicyForm({
     }
     const renewal = draft.type === "Renewal"
     set({
-      ...(declaration ? { placingSlipId: parent.placingSlipId } : {}),
+      // Deklarasi ikut slip open cover dan additional discount polis MOP-nya (4 Desember 2026).
+      ...(declaration
+        ? {
+            placingSlipId: parent.placingSlipId,
+            additionalDiscountPct: parent.additionalDiscountPct ?? 0,
+          }
+        : {}),
       parentPolicyId: parent.id,
       clientId: parent.clientId,
       insuredName: parent.insuredName,
@@ -1160,9 +1185,10 @@ export function PolicyForm({
                 }${brokeragePph23 ? " + PPh 23" : ""}).`}
               />
             )}
-            {draft.type === "Baru" || draft.type === "Renewal" ? (
+            {draft.type === "Baru" || draft.type === "Renewal" || declaration ? (
               // Additional discount Quotation ikut dari slip, ditanggung LCH: tidak mengurangi
-              // Nett Premium ke asuransi (Agus, 25 November 2026).
+              // Nett Premium ke asuransi (Agus, 25 November 2026). Deklarasi MOP memakai persen
+              // polis MOP, dihitung dari premi deklarasi (Agus, 4 Desember 2026).
               <NumberField
                 label="Additional Discount (%)"
                 preset="percent"
@@ -1171,18 +1197,7 @@ export function PolicyForm({
                 value={draft.additionalDiscountPct || null}
                 onValueChange={(v) => set({ additionalDiscountPct: v ?? 0 })}
                 error={errors.additionalDiscountPct}
-                description={
-                  draft.additionalDiscountPct
-                    ? `${money(
-                        additionalDiscountFor(draft.premium, draft.additionalDiscountPct),
-                        draft.currency
-                      )} dari Gross Premium${
-                        lchCharges
-                          ? ` + admin cost dan stamp duty ${money(lchCharges, draft.currency)} (polis dibayar penuh LCH)`
-                          : ""
-                      }. Ditanggung LCH, tidak mengurangi Nett Premium ke asuransi.`
-                    : "Diskon tambahan LCH dari Quotation Internal, persen dari Gross Premium. Ditanggung LCH, tidak mengurangi Nett Premium ke asuransi."
-                }
+                description={additionalDiscountNote}
               />
             ) : null}
             {isEndorsement ? (

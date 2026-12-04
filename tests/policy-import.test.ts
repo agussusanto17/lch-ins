@@ -355,6 +355,29 @@ test("deklarasi hanya di bawah polis MOP dari slip yang sudah ada", () => {
   assert.match(result.errors[0], /^Baris 3: MOP\/LAIN-1: polis MOP MOP\/LAIN belum ada/)
 })
 
+test("MARKETING-DISCOUNT BEBAN LCH boleh di deklarasi MOP, tidak di endorsement", () => {
+  // Deklarasi ikut additional discount slip open cover (4 Desember 2026).
+  const mop = existing({
+    id: "p-mop",
+    policyNo: "45031124000792",
+    cob: "Marine Cargo",
+    placingSlipId: "slip-1",
+  })
+  const cargo = { ...base, cob: "03 - MARINE CARGO", toc: "", policyno: "45031124000792" }
+  const rows = [
+    HEADERS,
+    row({ ...cargo, CERTIFICATENO: "45031124000792-2583", "Tanggal Berlaku": "02/10/2026", Premium_Gross_OC: 500_000, Commission_OC: -75_000, "MARKETING-DISCOUNT BEBAN LCH_OC": 50_000 }),
+    row({ ...base, tipe: "ENDORSE", policyno: "OLD/001", CERTIFICATENO: "OLD/001-E1", "Tanggal Berlaku": "03/01/2026", Premium_Gross_OC: 100_000, "MARKETING-DISCOUNT BEBAN LCH_OC": 5_000 }),
+  ]
+  const result = policiesFromRows(rows, context([mop, existing({})]))
+  assert.deepEqual(
+    result.drafts.map((d) => [d.type, d.policyNo, d.additionalDiscountPct]),
+    [["Deklarasi", "45031124000792-2583", 10]]
+  )
+  assert.equal(result.errors.length, 1)
+  assert.match(result.errors[0], /MARKETING-DISCOUNT BEBAN LCH hanya untuk polis NEW, RENEWAL, dan deklarasi MOP/)
+})
+
 test("baris salah dilaporkan per nomor baris dan tidak ikut disimpan", () => {
   const rows = [
     HEADERS,

@@ -543,6 +543,7 @@ test("deklarasi mengikuti isian polis MOP", () => {
     sumInsured: 0,
     premium: 0,
     brokeragePct: 12.5,
+    additionalDiscountPct: 10,
     type: "Baru" as const,
     riskLocation: "",
     files: [],
@@ -553,5 +554,8 @@ test("deklarasi mengikuti isian polis MOP", () => {
   assert.equal(preset.placingSlipId, "slip-7")
   assert.equal(preset.expiryDate, "2027-05-28")
   assert.equal(preset.brokeragePct, 12.5)
+  // Additional discount slip open cover ikut ke tiap deklarasi (Agus, 4 Desember 2026).
+  assert.equal(preset.additionalDiscountPct, 10)
+  assert.equal(declarationPreset({ ...master, additionalDiscountPct: undefined }).additionalDiscountPct, 0)
   assert.equal(preset.insurers, master.insurers)
 })

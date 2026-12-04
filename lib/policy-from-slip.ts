@@ -79,7 +79,9 @@ export function policyFieldsFromSlip(
     // Diskon slip ikut tercatat di polis (MoM review Phase 1, poin 19).
     discountAmount: openCover ? 0 : policyPartDiscount(slip, part),
     // Additional discount Quotation ikut ke polis sebagai beban LCH (Agus, 25 November 2026).
-    additionalDiscountPct: openCover ? 0 : slip.additionalDiscountPct || 0,
+    // Polis MOP menyimpannya untuk deklarasi, yang menghitungnya dari premi masing-masing
+    // (Agus, 4 Desember 2026).
+    additionalDiscountPct: slip.additionalDiscountPct || 0,
     // Admin cost dan stamp duty slip ikut ke polis dan masuk cicilan pertama (Agus, 22 November
     // 2026). PAR + EQVET: dikenakan per polis yang berpremi, seperti cetakan slip; periode polis
     // Marine Hull: hanya periode pertama.
