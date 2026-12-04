@@ -58,7 +58,7 @@ export const REPORTS: readonly ReportDefinition[] = [
       "Format kolom LCH per polis, per asuransi, dan per unsur pendapatan (COMM, EF, margin), plus sheet Per Polis. Nilai dalam mata uang polis dan IDR.",
     division: "Produksi",
     access: "/reports",
-    dateBasis: "tanggal mulai polis",
+    dateBasis: "bulan produksi (cut off tanggal 5 bulan berikutnya)",
   },
   // Versi 2 (Harry, 4 Desember 2026): EF MAG lewat nota manual atas nama polis lain.
   {
@@ -68,7 +68,7 @@ export const REPORTS: readonly ReportDefinition[] = [
       "Seperti Rekap Produksi, tetapi EF MAG ditulis sebagai komisi (COMM) atas nama Polis Nota EF MAG yang dipilih di Policy Database, dan EF asuransi lain sebagai O/I-SPONSORSHIP. Tanpa sheet Per Polis.",
     division: "Produksi",
     access: "/reports",
-    dateBasis: "tanggal mulai polis",
+    dateBasis: "bulan produksi (cut off tanggal 5 bulan berikutnya)",
   },
   {
     id: "statistik-klaim",
@@ -88,7 +88,7 @@ export const REPORTS: readonly ReportDefinition[] = [
       "Laporan triwulanan OJK: jumlah polis, premi, dan pendapatan jasa keperantaraan per lini usaha, lokasi penempatan, dan penanggung.",
     division: "Produksi",
     access: "/reports",
-    dateBasis: "tanggal mulai polis",
+    dateBasis: "bulan produksi (cut off tanggal 5 bulan berikutnya)",
     defaultPeriod: "quarter",
   },
   {
@@ -122,7 +122,7 @@ export const REPORTS: readonly ReportDefinition[] = [
       "Per insured per bulan: pendapatan (COMM, COMM via interco, EF, margin) dan kolom beban marketing untuk diisi, lalu reserve 40% pendapatan dikurangi beban.",
     division: "Finance",
     access: "/reports",
-    dateBasis: "tanggal mulai polis",
+    dateBasis: "bulan produksi (cut off tanggal 5 bulan berikutnya)",
   },
   // Template Laporan MOM Team LCH (23 November 2026), untuk meeting bulanan dengan LCH Singapore.
   {
@@ -132,7 +132,7 @@ export const REPORTS: readonly ReportDefinition[] = [
       "Per bulan, tahun ini dibanding tahun lalu: pendapatan, beban, dan NET bisnis LCH Indonesia, serta brokerage MAG dan Others bisnis LCH Singapore.",
     division: "Finance",
     access: "/reports",
-    dateBasis: "tanggal mulai polis, dibandingkan dengan tanggal yang sama tahun sebelumnya",
+    dateBasis: "bulan produksi (cut off tanggal 5 bulan berikutnya), dibandingkan dengan bulan yang sama tahun sebelumnya",
     defaultPeriod: "ytd",
     sameYear: true,
   },

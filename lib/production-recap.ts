@@ -52,6 +52,11 @@ export interface RecapPolicy {
   periodEnd: string
   /** Tanggal produksi "YYYY-MM-DD": tanggal mulai record, sama seperti Report Operational. */
   productionDate: string
+  /**
+   * Bulan produksi "YYYY-MM" dengan cut off tanggal 5 (lib/production-cutoff.ts), untuk kolom thn,
+   * mth, year's, dan bulan prod LCH. Kosong berarti bulan `productionDate`.
+   */
+  productionMonth?: string
   /** Tanggal record dicatat "YYYY-MM-DD". */
   recordedDate: string
   paidDate: string | null
@@ -410,10 +415,14 @@ function insurerLines(policies: readonly RecapPolicy[], fx: Record<string, numbe
   })
 }
 
+/** Bulan produksi "YYYY-MM" polis rekap, lihat `RecapPolicy.productionMonth`. */
+export const recapMonth = (p: Pick<RecapPolicy, "productionMonth" | "productionDate">) =>
+  p.productionMonth ?? p.productionDate.slice(0, 7)
+
 /** Kolom identitas satu baris, nilai uang 0. */
 function baseRow(line: InsurerLine): RecapRow {
   const { policy: p, insurer: ins, rate } = line
-  const [year, month] = p.productionDate.split("-").map(Number)
+  const [year, month] = recapMonth(p).split("-").map(Number)
   // Endorsement, pembatalan, dan deklarasi ditulis di bawah nomor polis induknya.
   const changeRecord =
     p.type === "Endorsement" || p.type === "Cancellation" || p.type === "Deklarasi"
@@ -733,6 +742,9 @@ export const RECAP_POLICY_HEADERS = [
   "pdate",
   "sdate",
   "edate",
+  // Bulan produksi dengan cut off tanggal 5 (Harry dan Agus, 4 Desember 2026); juga dibaca upload.
+  "year's",
+  "bulan prod LCH",
   "insured",
   "Grouping Insured",
   "cob",
@@ -799,6 +811,8 @@ export function recapPolicyRows(
       pdate: base.pdate,
       sdate: base.sdate,
       edate: base.edate,
+      "year's": base["year's"],
+      "bulan prod LCH": base["bulan prod LCH"],
       insured: base.insured,
       "Grouping Insured": base["Grouping Insured"],
       cob: base.cob,
@@ -885,7 +899,7 @@ export function recapIncome(
     const idr = (raw: number) => roundCents(raw * line.rate)
     return {
       account: recapAccount(line.policy),
-      month: line.policy.productionDate.slice(0, 7),
+      month: recapMonth(line.policy),
       sourceCode: line.policy.sourceCode,
       feeSubAccountCode: line.insurer.feeSubAccountCode ?? null,
       commission: idr(line.commission),
@@ -905,6 +919,7 @@ export function recapIncome(
 /** Penjelasan kolom yang ditambahkan untuk catatan Team LCH. */
 export const RECAP_NOTES = [
   "Rekap Produksi: satu baris per polis per asuransi per unsur pendapatan. Premi dan diskon hanya ditulis di baris COMM, jadi jumlah premi tidak dobel.",
+  "Bulan produksi (thn, mth, year's, bulan prod LCH) dan periode report: cut off produksi tanggal 5 bulan berikutnya. Polis masuk bulan tanggal mulainya, kecuali dicatat sesudah bulan itu ditutup: polis itu masuk bulan produksi terbuka paling awal. Setelah cut off, nilai polis di bulan itu tidak bisa diubah lagi kecuali oleh Admin; koreksinya lewat endorsement. Upload Per Polis bisa menentukan bulannya lewat kolom year's dan bulan prod LCH.",
   "akun pnl: INCOME untuk pendapatan dan EXPENSE untuk beban. Pendapatan ditulis negatif dan beban positif, seperti kolom (Income)/Beban contoh LCH.",
   "Instl: cicilan ke- untuk polis dengan premi installment; 0 = premi dibayar sekaligus. Polis installment ditulis satu baris per cicilan: premi, diskon, komisi, EF, margin, dan beban dibagi sesuai persen cicilan (cicilan terakhir menampung pembulatan), dan Jatuh Tempo Cicilan dari jadwal polis. Admin cost dan stamp duty yang ikut cicilan pertama tidak ditulis di rekap. Sheet Per Polis tetap satu baris per polis.",
   "Cek Dobel: tanda polis yang kemungkinan tercatat dua kali, barisnya berwarna oranye. Datanya tetap ditulis dan ikut dijumlah; cek di Policy Database lalu hapus atau perbaiki yang dobel. Aturannya: no. polis sama dipakai lebih dari satu data, atau tipe, tertanggung, COB, tanggal mulai dan berakhir, mata uang, dan premi sama dengan nomor polis berbeda (misalnya polis sementara dari CI yang juga diinput manual).",

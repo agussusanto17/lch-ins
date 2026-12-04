@@ -16,7 +16,7 @@ import type {
 import { policyFileKindLabel } from "@/lib/policy-files"
 import { additionalFeeFor, additionalFeePanelText, weightedFeePct } from "@/lib/calc"
 import { parseSlipPart, policyParts, slipPartLabel } from "@/lib/policy-parts"
-import { addDays, wibDate } from "@/lib/date"
+import { addDays, todayIso, wibDate } from "@/lib/date"
 import { normalizeCob } from "@/lib/format"
 import { cleanInstallments, installmentAuditLines, installmentsError } from "@/lib/premium-installments"
 import { prisma } from "@/lib/prisma"
@@ -38,6 +38,13 @@ import { shouldSeedMockData } from "@/lib/server/mock-seed"
 import { storedPreviousPolicyNo } from "@/lib/policy-parent"
 import { endorsementPremium } from "@/lib/endorsement-premium"
 import { loadCancelledPolicies } from "@/lib/server/cancelled-policies"
+import {
+  closedMonthText,
+  isMonthClosed,
+  monthOf,
+  monthStartIso,
+  productionMonthFor,
+} from "@/lib/production-cutoff"
 
 export type PolicyRecord = Policy
 export type PolicyInput = Omit<
@@ -110,6 +117,7 @@ function toPolicyRecord(
     typeOfCover: row.typeOfCover ?? undefined,
     inceptionDate: isoDate(row.inceptionDate),
     expiryDate: isoDate(row.expiryDate),
+    productionMonth: monthOf(isoDate(row.productionMonth)),
     currency: row.currencyCode,
     sumInsured: Number(row.sumInsured),
     premium: Number(row.premium),
@@ -168,6 +176,7 @@ function auditSnapshot(p: PolicyRecord) {
     insurer: p.insurer,
     inceptionDate: p.inceptionDate,
     expiryDate: p.expiryDate,
+    productionMonth: p.productionMonth ?? null,
     sumInsured: p.sumInsured,
     premium: p.premium,
     discountAmount: p.discountAmount ?? 0,
@@ -404,7 +413,8 @@ async function policyData(tx: Tx, input: PolicyInput) {
       input.type === "Endorsement" || input.type === "Cancellation" || input.type === "Deklarasi"
         ? input.remarks?.trim() || null
         : null,
-  } satisfies Prisma.PolicyUncheckedCreateInput
+    // Bulan produksi diisi saat create dan update (cut off tanggal 5, lihat `newProductionMonth`).
+  } satisfies Omit<Prisma.PolicyUncheckedCreateInput, "productionMonth">
 }
 
 async function findCobOjkClassId(tx: Tx, id: string | null | undefined) {
@@ -971,9 +981,73 @@ export async function listPolicyParticipants(policyId: string): Promise<PolicyPa
   }))
 }
 
+/** Tanggal 1 bulan produksi "YYYY-MM" untuk kolom production_month. */
+const monthDate = (month: string) => new Date(`${monthStartIso(month)}T00:00:00Z`)
+
+/** Admin boleh merevisi dan mencatat produksi di bulan yang sudah ditutup (cut off tanggal 5). */
+async function isAdminUser(tx: Tx, userId: string) {
+  const user = await tx.user.findUnique({
+    where: { id: userId },
+    select: { roles: true, role: { select: { code: true } } },
+  })
+  const roles = user?.roles.length ? user.roles : user?.role ? [user.role.code] : []
+  return roles.includes("admin")
+}
+
+/**
+ * Bulan produksi polis baru (cut off tanggal 5, Harry dan Agus, 4 Desember 2026): otomatis dari
+ * tanggal mulai, atau bulan dari kolom year's dan bulan prod LCH saat upload. Bulan yang sudah
+ * ditutup hanya boleh dipilih Admin, misalnya untuk memasukkan data produksi lama.
+ */
+async function newProductionMonth(tx: Tx, input: PolicyInput, userId: string) {
+  const today = todayIso()
+  const month = input.productionMonth
+  if (!month) return productionMonthFor(input.inceptionDate, today)
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new Error("Bulan produksi tidak valid.")
+  if (isMonthClosed(month, today) && !(await isAdminUser(tx, userId))) {
+    throw new Error(
+      `${closedMonthText(month)}. Kosongkan year's dan bulan prod LCH supaya masuk bulan produksi berjalan, atau minta Admin yang mengunggah.`
+    )
+  }
+  return month
+}
+
+/**
+ * Isian yang masih disimpan setelah bulan produksi polis ditutup (`AFTER_CUTOFF_FIELDS`):
+ * administrasi dan klasifikasi report, bukan nilai produksi. Aturannya sama dengan `policyData`;
+ * tipe polis tidak bisa diganti, jadi aturan per tipe memakai tipe tersimpan.
+ */
+async function afterCutoffData(tx: Tx, input: PolicyInput, before: PolicyRecord) {
+  const policyNo = input.policyNo.trim()
+  const duplicate = await tx.policy.findUnique({ where: { policyNo }, select: { id: true } })
+  if (duplicate && duplicate.id !== before.id) throw new Error(`No. polis ${policyNo} sudah terdaftar.`)
+  const efNotePolicyId = await findEfNotePolicyId(tx, input.efNotePolicyId)
+  if (efNotePolicyId === before.id) {
+    throw new Error("Polis nota EF MAG harus polis lain, bukan polis ini sendiri.")
+  }
+  const type = before.type
+  return {
+    policyNo,
+    cobOjkClassId: await findCobOjkClassId(tx, input.cobOjkClassId),
+    placementLocationId: await findPlacementLocationId(tx, input.placementLocationId),
+    paymentModelId:
+      type === "Baru" || type === "Renewal" ? await findPaymentModelId(tx, input.paymentModelId) : null,
+    efNotePolicyId,
+    groupingInsured: input.groupingInsured?.trim() || null,
+    premiumPaidDate: input.premiumPaidDate ? new Date(input.premiumPaidDate) : null,
+    remarks:
+      type === "Endorsement" || type === "Cancellation" || type === "Deklarasi"
+        ? input.remarks?.trim() || null
+        : null,
+  } satisfies Prisma.PolicyUncheckedUpdateInput
+}
+
 async function createPolicyIn(tx: Tx, input: PolicyInput, userId: string): Promise<PolicyRecord> {
   const { id } = await tx.policy.create({
-    data: await checkedPolicyData(tx, input),
+    data: {
+      ...(await checkedPolicyData(tx, input)),
+      productionMonth: monthDate(await newProductionMonth(tx, input, userId)),
+    },
     select: { id: true },
   })
   await writeInsurers(tx, id, input)
@@ -1028,9 +1102,25 @@ export async function updatePolicy(
 ): Promise<PolicyRecord> {
   return prisma.$transaction(async (tx) => {
     const before = await readPolicy(tx, id)
-    await tx.policy.update({ where: { id }, data: await checkedPolicyData(tx, input, id) })
-    await writeInsurers(tx, id, input)
-    await syncParticipantChanges(tx, id, before, input)
+    const today = todayIso()
+    const month = before.productionMonth ?? monthOf(before.inceptionDate)
+    if (isMonthClosed(month, today) && !(await isAdminUser(tx, userId))) {
+      // Bulan produksi sudah ditutup (cut off tanggal 5): nilai produksi tidak diubah, hanya isian
+      // administrasi yang disimpan. Form polis juga mengunci isian nilai.
+      await tx.policy.update({ where: { id }, data: await afterCutoffData(tx, input, before) })
+    } else {
+      // Tanggal mulai pindah ke bulan lain: bulan produksi dihitung ulang.
+      const productionMonth =
+        monthOf(input.inceptionDate) === monthOf(before.inceptionDate)
+          ? month
+          : productionMonthFor(input.inceptionDate, today)
+      await tx.policy.update({
+        where: { id },
+        data: { ...(await checkedPolicyData(tx, input, id)), productionMonth: monthDate(productionMonth) },
+      })
+      await writeInsurers(tx, id, input)
+      await syncParticipantChanges(tx, id, before, input)
+    }
     const record = await readPolicy(tx, id)
     await recordAudit(tx, {
       userId,
@@ -1061,6 +1151,12 @@ export async function deletePolicy(id: string, userId: string): Promise<void> {
       },
     })
     if (!existing) throw new Error("Polis tidak ditemukan.")
+    const month = monthOf(isoDate(existing.productionMonth))
+    if (isMonthClosed(month, todayIso()) && !(await isAdminUser(tx, userId))) {
+      throw new Error(
+        `${closedMonthText(month)}, jadi polis ini tidak dapat dihapus. Koreksi lewat endorsement atau pembatalan, atau minta Admin.`
+      )
+    }
     const { claims, debitNotes, childPolicies } = existing._count
     if (claims > 0) throw new Error("Polis sudah memiliki klaim dan tidak dapat dihapus.")
     if (debitNotes > 0) throw new Error("Polis sudah memiliki debit note dan tidak dapat dihapus.")
@@ -1166,6 +1262,7 @@ export async function seedInitialPoliciesIfEmpty(): Promise<number> {
         const { id } = await tx.policy.create({
           data: {
             ...data,
+            productionMonth: monthDate(monthOf(mock.inceptionDate)),
             endorsementSeq: await endorsementSeqFor(tx, mock.type, data.parentPolicyId),
           },
           select: { id: true },

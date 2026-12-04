@@ -11,6 +11,7 @@ import {
   RECAP_HEADERS,
   RECAP_POLICY_HEADERS,
   recapDate,
+  recapIncome,
   recapObject,
   recapPolicyRows,
   recapRows,
@@ -168,6 +169,20 @@ test("an endorsement row carries the parent policy number, sequence, and parent 
   assert.equal(row.edate, "04/30/2026")
   assert.equal(row.mth, 1)
   assert.equal(row.Note, "Additional accessories")
+})
+
+test("bulan produksi (cut off tanggal 5) mengisi thn, mth, year's, bulan prod LCH, dan bulan Reserve Basis/MOM", () => {
+  // Polis mulai 20 November yang dicatat 6 Desember masuk produksi Desember.
+  const late = policy({ productionDate: "2026-11-20", periodStart: "2026-11-20", productionMonth: "2026-12" })
+  const [row] = recapRows([late])
+  assert.deepEqual([row.thn, row.mth, row["year's"], row["bulan prod LCH"]], [2026, 12, 2026, 12])
+  assert.equal(row.sdate, "11/20/2026")
+  const [perPolis] = recapPolicyRows([late])
+  assert.deepEqual([perPolis["year's"], perPolis["bulan prod LCH"]], [2026, 12])
+  assert.equal(recapIncome([late])[0].month, "2026-12")
+  // Tanpa bulan produksi (data rekap lama): bulan tanggal mulai.
+  const [old] = recapRows([policy({ productionDate: "2026-11-20" })])
+  assert.deepEqual([old.thn, old.mth, old["bulan prod LCH"]], [2026, 11, 11])
 })
 
 test("an MOP declaration is a NEW row under the MOP policy number with its own certificate", () => {
@@ -328,7 +343,9 @@ test("Per Polis sheet: one row per policy per insurer with a value column per su
     [600_000, -60_000, -90_000, -60_000, -90_000, 0, -240_000]
   )
   assert.equal(rows[1].EF_IDR, 0)
-  assert.deepEqual(RECAP_POLICY_HEADERS.slice(17, 24), [
+  // Bulan produksi setelah edate (cut off tanggal 5, 4 Desember 2026).
+  assert.deepEqual(RECAP_POLICY_HEADERS.slice(5, 8), ["edate", "year's", "bulan prod LCH"])
+  assert.deepEqual(RECAP_POLICY_HEADERS.slice(19, 26), [
     "Model Pembayaran Premi",
     "Sum_Insured_OC",
     "Sum_Insured_IDR",
