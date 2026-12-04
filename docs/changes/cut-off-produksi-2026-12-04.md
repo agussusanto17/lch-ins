@@ -2,7 +2,7 @@
 
 - **Tanggal:** 2026-12-04
 - **Branch:** `feat/cut-off-produksi`
-- **PR:** (diisi setelah PR dibuka)
+- **PR:** #358 (base #357)
 - **Dikerjakan oleh:** Agus Susanto dengan Claude Code
 
 ## Latar belakang
