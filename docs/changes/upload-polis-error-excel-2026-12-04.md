@@ -2,7 +2,7 @@
 
 - **Tanggal:** 2026-12-04
 - **Branch:** `feat/upload-polis-error-excel`
-- **PR:** (diisi setelah PR dibuka)
+- **PR:** #362 (base #361)
 - **Dikerjakan oleh:** Agus Susanto dengan Claude Code
 
 ## Latar belakang
