@@ -2,7 +2,7 @@
 
 - **Tanggal:** 2026-12-04
 - **Branch:** `feat/additional-discount-cargo`
-- **PR:** #<nomor> (isi setelah PR dibuka)
+- **PR:** #355
 - **Dikerjakan oleh:** Agus Susanto dengan Claude Code
 
 ## Latar belakang
