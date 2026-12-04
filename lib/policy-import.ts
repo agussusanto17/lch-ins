@@ -13,9 +13,10 @@
 import type { Workbook } from "exceljs"
 
 import { roundCents } from "./calc"
-import type { Policy, PolicyType } from "./data/types"
+import type { Policy, PolicyType, PremiumInstallment } from "./data/types"
 import type { CobOption } from "./form-options"
 import { dateLong } from "./format"
+import { MAX_INSTALLMENTS, installmentsError } from "./premium-installments"
 import { cutoffDate, isMonthClosed, parseProductionMonth, productionMonthLabel } from "./production-cutoff"
 import { duplicateFlags, type DuplicateCandidate } from "./production-duplicates"
 import { RECAP_POLICY_HEADERS, RECAP_POLICY_SYSTEM_VALUES } from "./production-recap"
@@ -28,7 +29,13 @@ export const POLICY_IMPORT_LIMIT = 10_000
 export const POLICY_SAVE_BATCH = 100
 
 /** Kolom tambahan di ujung template, di luar sheet Per Polis. */
-export const POLICY_TEMPLATE_EXTRA = ["Tanggal Berlaku", "TSI", "No. Polis Sebelumnya", "Instl"] as const
+export const POLICY_TEMPLATE_EXTRA = [
+  "Tanggal Berlaku",
+  "TSI",
+  "No. Polis Sebelumnya",
+  "Instl",
+  "Jatuh Tempo Cicilan",
+] as const
 
 type ColumnKey =
   | "policyNo"
@@ -47,6 +54,7 @@ type ColumnKey =
   | "sumInsured"
   | "previousPolicyNo"
   | "installment"
+  | "installmentDue"
   | "paymentModel"
   | "productionYear"
   | "productionMonth"
@@ -109,6 +117,8 @@ const COLUMNS: readonly ColumnDef[] = [
   { key: "sumInsured", names: ["TSI"] },
   { key: "previousPolicyNo", names: ["No. Polis Sebelumnya"] },
   { key: "installment", names: ["Instl"] },
+  // Jadwal cicilan polis NEW dan RENEWAL (Agus, 4 Desember 2026), lihat `installmentSchedule`.
+  { key: "installmentDue", names: ["Jatuh Tempo Cicilan"] },
   { key: "paymentModel", names: ["Model Pembayaran Premi"] },
   { key: "gross", names: ["Premium_Gross_OC"], required: true },
   // Wajib diisi, 0 bila tidak ada (Harry, 4 Desember 2026): kosong tidak lagi dibaca 0 diam-diam.
@@ -205,6 +215,11 @@ export interface PolicyImportDraft {
    * RENEWAL, kosong berarti belum diisi (Harry, 4 Desember 2026).
    */
   paymentModel: string | null
+  /**
+   * Jadwal cicilan dari kolom Instl dan Jatuh Tempo Cicilan, hanya NEW dan RENEWAL; kosong berarti
+   * premi dibayar sekaligus. Lihat `installmentSchedule`.
+   */
+  premiumInstallments: PremiumInstallment[]
   /**
    * Bulan produksi "YYYY-MM" dari kolom year's dan bulan prod LCH; kosong berarti otomatis dari
    * tanggal mulai dengan cut off tanggal 5 (lib/production-cutoff.ts).
@@ -339,7 +354,8 @@ export function matchInsurer(text: string, insurers: readonly string[]): string 
 
 /**
  * Kode Model Pembayaran Premi untuk isian file: nama atau kode Master Data, atau singkatan yang
- * biasa ditulis ("Via LCH", "Direct", "Langsung"). Kosong atau tidak dikenal: null.
+ * biasa ditulis ("Via LCH", "Direct", "Langsung"). Premi non direct ("Non Direct", "Tidak
+ * langsung") dibayar via rekening LCH. Kosong atau tidak dikenal: null.
  */
 export function matchPaymentModel(
   text: string,
@@ -351,7 +367,10 @@ export function matchPaymentModel(
     (m) => looseName(m.name) === wanted || looseName(m.code).replace(/_/g, " ") === wanted
   )
   if (exact) return exact.code
-  const alias = /\blch\b/.test(wanted) ? "via_lch" : /\b(direct|langsung)\b/.test(wanted) ? "direct" : null
+  // "Non Direct" memuat kata direct, jadi bentuk ingkarnya diperiksa lebih dulu.
+  const indirect = /\b(non|tidak|bukan)[\s-]*(direct|langsung)\b|\bnondirect\b/.test(wanted)
+  const alias =
+    indirect || /\blch\b/.test(wanted) ? "via_lch" : /\b(direct|langsung)\b/.test(wanted) ? "direct" : null
   return alias && models.some((m) => m.code === alias) ? alias : null
 }
 
@@ -457,6 +476,8 @@ interface ParsedRow {
   sumInsured: number | null
   /** Nomor cicilan dari kolom Instl; null = dibayar sekaligus. */
   installment: number | null
+  /** Jatuh tempo cicilan ISO dari kolom Jatuh Tempo Cicilan; null = kosong. */
+  installmentDue: string | null
   money: Record<MoneyKey, number>
 }
 
@@ -665,6 +686,9 @@ export function policiesFromRows(
     if (installment != null && (!Number.isInteger(installment) || installment < 1 || installment > 99)) {
       problems.push(`Instl "${installmentText}" harus nomor cicilan (1, 2, …) atau kosong`)
     }
+    const dueRaw = raw("installmentDue")
+    const installmentDue = cellText(dueRaw) ? parseRecapDate(dueRaw) : null
+    if (cellText(dueRaw) && !installmentDue) problems.push("Jatuh Tempo Cicilan bukan tanggal")
 
     if (problems.length || !type || !cob || !insurer || !start || !end) {
       fail(row, problems.join("; "))
@@ -692,6 +716,7 @@ export function policiesFromRows(
       object: text("object").slice(0, 2000),
       sumInsured,
       installment,
+      installmentDue,
       money,
     })
   }
@@ -1075,6 +1100,9 @@ function draftFromGroup(group: readonly ParsedRow[]): Omit<PolicyImportDraft, "c
   if (new Set(group.map((r) => r.productionMonth ?? "")).size > 1) {
     return "year's dan bulan prod LCH berbeda antar baris polis ini; satu polis satu bulan produksi"
   }
+  // Endorsement, pembatalan, dan deklarasi tidak punya jadwal cicilan sendiri, sama dengan form polis.
+  const premiumInstallments = type === "Baru" || type === "Renewal" ? installmentSchedule(group) : []
+  if (typeof premiumInstallments === "string") return premiumInstallments
 
   const cover = group.find((r) => r.coverText)?.coverText ?? ""
   const sumInsured = group.find((r) => r.sumInsured != null)?.sumInsured ?? 0
@@ -1094,6 +1122,7 @@ function draftFromGroup(group: readonly ParsedRow[]): Omit<PolicyImportDraft, "c
       type === "Baru" || type === "Renewal"
         ? (group.find((r) => r.paymentModel)?.paymentModel ?? null)
         : null,
+    premiumInstallments,
     productionMonth: first.productionMonth,
     cob: first.cob.label,
     typeOfCover: cover ? matchCover(cover, first.cob).slice(0, 200) : "",
@@ -1112,6 +1141,52 @@ function draftFromGroup(group: readonly ParsedRow[]): Omit<PolicyImportDraft, "c
     insurers,
     duplicate: "",
   }
+}
+
+/**
+ * Jadwal cicilan polis NEW dan RENEWAL dari kolom Instl dan Jatuh Tempo Cicilan (Agus, 4 Desember
+ * 2026). Persen tiap cicilan = premi setelah diskon cicilan itu ÷ premi setelah diskon polis, seperti
+ * jadwal di form polis, jadi nominal cicilan di sistem sama dengan file. Tanpa jatuh tempo, atau
+ * hanya satu nomor cicilan, premi dicatat dibayar sekaligus seperti sebelumnya. Mengembalikan pesan
+ * bila jadwalnya tidak bisa dicatat.
+ */
+function installmentSchedule(group: readonly ParsedRow[]): PremiumInstallment[] | string {
+  const numbers = [...new Set(group.flatMap((r) => (r.installment == null ? [] : [r.installment])))].sort(
+    (a, b) => a - b
+  )
+  if (numbers.length < 2 || !group.some((r) => r.installmentDue)) return []
+  const blank = group.find((r) => r.installment == null)
+  if (blank) {
+    return `baris ${blank.row} tanpa Instl, padahal polis ini dicicil (Jatuh Tempo Cicilan terisi); isi Instl di semua baris polis ini`
+  }
+  if (numbers.length > MAX_INSTALLMENTS) {
+    return `cicilan maksimal ${MAX_INSTALLMENTS} kali, polis ini ${numbers.length} cicilan`
+  }
+  // Dasar persen: premi setelah diskon; tanpa itu premi bruto; tanpa premi dibagi rata.
+  const net = (r: ParsedRow) => r.money.gross + r.money.discount
+  const gross = (r: ParsedRow) => r.money.gross
+  const sum = (list: readonly ParsedRow[], value: (r: ParsedRow) => number) =>
+    roundCents(list.reduce((s, r) => s + value(r), 0))
+  const basis = sum(group, net) !== 0 ? net : sum(group, gross) !== 0 ? gross : null
+  const total = basis ? sum(group, basis) : 0
+  const rows: PremiumInstallment[] = []
+  for (const [i, no] of numbers.entries()) {
+    const list = group.filter((r) => r.installment === no)
+    const dues = [...new Set(list.flatMap((r) => (r.installmentDue ? [r.installmentDue] : [])))].sort()
+    if (!dues.length) {
+      return `Jatuh Tempo Cicilan Instl ${no} kosong; isi jatuh tempo semua cicilan, atau kosongkan semuanya bila premi dibayar sekaligus`
+    }
+    if (dues.length > 1) {
+      return `Jatuh Tempo Cicilan Instl ${no} beda antar baris (${dues.map(dateLong).join(", ")}); satu cicilan satu jatuh tempo untuk semua asuransi dan sertifikat`
+    }
+    const pct = basis ? (sum(list, basis) / total) * 100 : 100 / numbers.length
+    rows.push({ no: i + 1, dueDate: dues[0], pct: Math.round(pct * 1e10) / 1e10 })
+  }
+  // Cicilan terakhir menampung pembulatan supaya jumlahnya tepat 100%.
+  const before = rows.slice(0, -1).reduce((s, r) => s + r.pct, 0)
+  rows[rows.length - 1].pct = Math.round((100 - before) * 1e10) / 1e10
+  const error = installmentsError(rows)
+  return error ? `jadwal cicilan dari Instl dan Jatuh Tempo Cicilan: ${error}` : rows
 }
 
 /** Template upload: sheet Per Polis Rekap Produksi plus kolom tambahan, dan sheet Petunjuk. */
@@ -1153,9 +1228,10 @@ export function fillPolicyImportTemplate(wb: Workbook) {
     ["currency", "Kode mata uang, misalnya IDR atau USD."],
     ["Grouping Insured, Object", "Grouping insured dan objek/lokasi risiko polis. Boleh kosong: Grouping Insured kosong di NEW dan RENEWAL memakai grup klien di Database Klien. Nama grup yang belum ada di Master Data > Nilai Pilihan Dropdown ditambahkan otomatis."],
     ["TSI", "Sum insured polis (100%, bukan bagian asuransi). Boleh kosong."],
-    ["Model Pembayaran Premi", "NEW dan RENEWAL: premi dibayar klien via rekening LCH atau langsung ke asuransi, nama atau kode di Master Data > Model Pembayaran Premi (juga dikenali: Via LCH, Direct). Boleh kosong. Endorsement, pembatalan, dan deklarasi mengikuti polis induknya."],
+    ["Model Pembayaran Premi", "Premi direct atau non direct, untuk NEW dan RENEWAL. Direct = klien membayar premi langsung ke asuransi; Non Direct = via rekening LCH. Tulis Direct atau Non Direct, atau nama Master Data > Model Pembayaran Premi (Via rekening LCH, Langsung ke asuransi). Boleh kosong. Endorsement, pembatalan, dan deklarasi mengikuti polis induknya."],
     ["No. Polis Sebelumnya", "Untuk RENEWAL: no. polis tahun lalu. Boleh kosong."],
     ["Instl", "Nomor cicilan (1, 2, …) bila satu polis di satu asuransi ditulis beberapa baris per cicilan; nilainya dijumlah. Kosong = satu baris untuk seluruh premi."],
+    ["Jatuh Tempo Cicilan", `Tanggal jatuh tempo cicilan di kolom Instl, format seperti sdate. Polis NEW dan RENEWAL dengan 2 sampai ${MAX_INSTALLMENTS} cicilan tersimpan sebagai premi installment: persen tiap cicilan dari premi setelah diskon cicilan itu, sehingga Rekap Produksi menulis cicilan dan jatuh temponya seperti file. Isi jatuh tempo semua cicilan dengan tanggal yang sama di setiap asuransi dan sertifikat, urut dari cicilan pertama. Kosong semua = premi dibayar sekaligus, seperti sebelumnya. Diabaikan untuk endorsement, pembatalan, deklarasi, dan polis dengan satu cicilan.`],
     ["Premium_Gross_OC", "Premi bagian asuransi ini dalam mata uang polis. Pengembalian premi negatif."],
     ["Premium_Discount_OC", "Diskon, ditulis negatif (potongan dari premi). Wajib; 0 bila tanpa diskon."],
     ["Commission_OC, EF_OC", "Komisi dan EF, ditulis negatif (pendapatan). Wajib; 0 bila tidak ada. Disimpan sebagai persen brokerage polis dan persen fee asuransi, sebelum PPN."],

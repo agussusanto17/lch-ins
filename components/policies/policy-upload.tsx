@@ -481,6 +481,11 @@ export function PolicyUpload({
                       </TableCell>
                       <TableCell className="text-right tabular-nums">
                         {money(d.premium, d.currency)}
+                        {d.premiumInstallments.length ? (
+                          <div className="text-xs text-muted-foreground">
+                            {d.premiumInstallments.length}x cicilan
+                          </div>
+                        ) : null}
                       </TableCell>
                       <TableCell className="text-right tabular-nums">
                         {num(d.brokeragePct, 0, 4)}%
