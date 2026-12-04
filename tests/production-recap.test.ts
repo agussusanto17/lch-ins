@@ -57,9 +57,10 @@ function policy(over: Partial<RecapPolicy> = {}): RecapPolicy {
 test("the recap has the 49 headers of the LCH sample, in order, then the MOP rate margin", () => {
   // 49 kolom contoh LCH, lalu dua kolom margin rate deklarasi MOP (Agus, 20 November 2026), kolom
   // Jatuh Tempo Cicilan (Agus, 26 November 2026), sum insured dan model pembayaran premi (Harry,
-  // 4 Desember 2026), PPh 23 (Agus, 4 Desember 2026), dan kolom Cek Dobel (Agus, 22 November 2026).
-  assert.equal(RECAP_HEADERS.length, 58)
-  assert.equal(RECAP_COLUMNS.length, 58)
+  // 4 Desember 2026), PPh 23, additional discount, admin cost, dan stamp duty (Agus, 4 Desember
+  // 2026), dan kolom Cek Dobel (Agus, 22 November 2026).
+  assert.equal(RECAP_HEADERS.length, 64)
+  assert.equal(RECAP_COLUMNS.length, 64)
   assert.equal(RECAP_HEADERS.at(-1), "Cek Dobel")
   assert.deepEqual(RECAP_HEADERS.slice(0, 5), ["refno", "voucher", "thn", "mth", "insured"])
   assert.equal(RECAP_HEADERS[30], "RM_Fee_OC")
@@ -73,6 +74,12 @@ test("the recap has the 49 headers of the LCH sample, in order, then the MOP rat
     "Model Pembayaran Premi",
     "PPh23_OC",
     "PPh23",
+    "Additional_Discount_OC",
+    "Additional_Discount",
+    "Admin_Cost_OC",
+    "Admin_Cost",
+    "Stamp_Duty_OC",
+    "Stamp_Duty",
     "Cek Dobel",
   ])
 })

@@ -8,6 +8,7 @@
 import type { Workbook } from "exceljs"
 
 import {
+  additionalDiscountFor,
   BROKERAGE_VAT_RATE,
   beforeVat,
   feeBeforeVat,
@@ -126,6 +127,8 @@ export interface RecapPolicy {
     feeSubAccount?: string | null
     /** Kode lookup sub akun EF, misalnya `ef_mag` untuk EF (MAG). */
     feeSubAccountCode?: string | null
+    /** Asuransi leader (As Leader); admin cost dan stamp duty polis ditulis di barisnya. */
+    leader?: boolean
   }[]
 }
 
@@ -240,6 +243,14 @@ export const RECAP_HEADERS = [
   // PPh 23 2% dari brokerage sebelum PPN yang dipotong asuransi, sebagai info (Agus, 4 Desember 2026).
   "PPh23_OC",
   "PPh23",
+  // Additional discount di baris MARKETING-DISCOUNT BEBAN LCH, seperti kolom margin; admin cost dan
+  // stamp duty polis di baris COMM leader (Agus, 4 Desember 2026).
+  "Additional_Discount_OC",
+  "Additional_Discount",
+  "Admin_Cost_OC",
+  "Admin_Cost",
+  "Stamp_Duty_OC",
+  "Stamp_Duty",
   // Tanda data produksi yang kemungkinan dobel; datanya tetap ditulis (Agus, 22 November 2026).
   "Cek Dobel",
 ] as const
@@ -351,6 +362,14 @@ interface InsurerLine {
   sgShare: number
   /** Additional discount Quotation yang ditanggung LCH: beban, ditulis positif. */
   marketingDiscount: number
+  /**
+   * Bagian additional discount dari `marketingDiscount` (persen × gross premium), tanpa admin cost
+   * dan stamp duty polis yang dibayar penuh LCH.
+   */
+  additionalDiscount: number
+  /** Admin cost dan stamp duty polis: penuh di baris asuransi leader, 0 di asuransi lain. */
+  adminCost: number
+  stampDuty: number
   /** O/I-SPONSORSHIP: pendapatan, ditulis negatif seperti komisi. */
   sponsorship: number
   /** Beban dari upload Per Polis, ditulis positif. Beban komisi di luar sharing LCH Singapore. */
@@ -373,6 +392,8 @@ function insurerLines(policies: readonly RecapPolicy[], fx: Record<string, numbe
     const insurers = policy.insurers.length
       ? policy.insurers
       : [{ insurer: "", share: 100, additionalFeePct: 0 }]
+    // Admin cost dan stamp duty dibebankan asuransi leader (penerbit polis), tidak dibagi per share.
+    const leader = insurers.find((i) => i.leader) ?? insurers[0]
     return insurers.map((insurer) => {
       const gross = (policy.premium * insurer.share) / 100
       const commission = beforeVat((gross * policy.brokeragePct) / 100, policy.includeVat)
@@ -416,6 +437,10 @@ function insurerLines(policies: readonly RecapPolicy[], fx: Record<string, numbe
           }) *
             insurer.share) /
           100,
+        additionalDiscount:
+          (additionalDiscountFor(policy.premium, policy.additionalDiscountPct) * insurer.share) / 100,
+        adminCost: insurer === leader ? (policy.adminCost ?? 0) : 0,
+        stampDuty: insurer === leader ? (policy.stampDuty ?? 0) : 0,
         // Pendapatan dan beban lain dari upload Per Polis, dibagi sesuai share (2 Desember 2026).
         sponsorship: -((policy.other?.sponsorship ?? 0) * insurer.share) / 100,
         commissionExpense: ((policy.other?.commissionExpense ?? 0) * insurer.share) / 100,
@@ -499,6 +524,12 @@ function baseRow(line: InsurerLine): RecapRow {
     "Model Pembayaran Premi": p.paymentModel ?? "",
     PPh23_OC: 0,
     PPh23: 0,
+    Additional_Discount_OC: 0,
+    Additional_Discount: 0,
+    Admin_Cost_OC: 0,
+    Admin_Cost: 0,
+    Stamp_Duty_OC: 0,
+    Stamp_Duty: 0,
     "Cek Dobel": "",
   }
 }
@@ -554,6 +585,11 @@ export function recapRows(
         Premium_Commission: idr(line.commission),
         PPh23_OC: roundCents(line.pph23),
         PPh23: idr(line.pph23),
+        // Admin cost dan stamp duty hanya di baris COMM leader, seperti premi (bukan pendapatan LCH).
+        Admin_Cost_OC: roundCents(line.adminCost),
+        Admin_Cost: idr(line.adminCost),
+        Stamp_Duty_OC: roundCents(line.stampDuty),
+        Stamp_Duty: idr(line.stampDuty),
         "(Income)/Beban": idr(line.commission),
         Percentage: gross ? -beforeVat(p.brokeragePct, p.includeVat) / 100 : 0,
         "sub akun pnl": SUB_ACCOUNT.commission,
@@ -629,6 +665,10 @@ export function recapRows(
       // Additional discount Quotation yang ditanggung LCH (Agus, 25 November 2026).
       rows.push({
         ...base,
+        // Kolom sendiri seperti margin (Agus, 4 Desember 2026); admin cost dan stamp duty polis yang
+        // dibayar penuh LCH ikut (Income)/Beban baris ini, tapi tidak di kolom additional discount.
+        Additional_Discount_OC: roundCents(line.additionalDiscount),
+        Additional_Discount: idr(line.additionalDiscount),
         "(Income)/Beban": idr(line.marketingDiscount),
         Percentage: (p.additionalDiscountPct || 0) / 100,
         "akun pnl": PNL_EXPENSE,
@@ -697,7 +737,15 @@ function splitInstallments(
 }
 
 /** Kolom yang tidak dibagi per cicilan: hanya ditulis di baris cicilan pertama. */
-const FIRST_INSTALLMENT_ONLY = ["Sum_Insured_OC", "Sum_Insured"] as const
+const FIRST_INSTALLMENT_ONLY = [
+  "Sum_Insured_OC",
+  "Sum_Insured",
+  // Admin cost dan stamp duty dibayar bersama cicilan pertama.
+  "Admin_Cost_OC",
+  "Admin_Cost",
+  "Stamp_Duty_OC",
+  "Stamp_Duty",
+] as const
 
 const MONEY = new Set<string>([
   "Premium_Gross_OC",
@@ -713,6 +761,8 @@ const MONEY = new Set<string>([
   "Margin_Rate",
   "PPh23_OC",
   "PPh23",
+  "Additional_Discount_OC",
+  "Additional_Discount",
 ])
 
 /** Kolom export, urutan dan nama persis contoh LCH. Percentage berformat persen seperti contoh. */
@@ -783,6 +833,11 @@ export const RECAP_POLICY_HEADERS = [
   "Premium_Gross_IDR",
   "Premium_Discount_OC",
   "Premium_Discount_IDR",
+  // Admin cost dan stamp duty polis di baris leader (Agus, 4 Desember 2026); tidak dibaca upload.
+  "Admin_Cost_OC",
+  "Admin_Cost_IDR",
+  "Stamp_Duty_OC",
+  "Stamp_Duty_IDR",
   "Commission_OC",
   "Commission_IDR",
   // PPh 23 dari brokerage, info; tidak mengurangi (Income)/Beban (Agus, 4 Desember 2026).
@@ -852,6 +907,10 @@ export function recapPolicyRows(
       Premium_Gross_IDR: idr(line.gross),
       Premium_Discount_OC: roundCents(line.discount),
       Premium_Discount_IDR: idr(line.discount),
+      Admin_Cost_OC: roundCents(line.adminCost),
+      Admin_Cost_IDR: idr(line.adminCost),
+      Stamp_Duty_OC: roundCents(line.stampDuty),
+      Stamp_Duty_IDR: idr(line.stampDuty),
       Commission_OC: roundCents(line.commission),
       Commission_IDR: idr(line.commission),
       PPh23_OC: roundCents(line.pph23),
@@ -873,13 +932,18 @@ const POLICY_TEXT = new Set<string>(
 
 /**
  * Kolom nilai Per Polis yang dihitung sistem, tidak dibaca upload dan tidak ada di template: sum
- * insured bagian asuransi (upload memakai kolom TSI polis) dan PPh 23 (dihitung dari brokerage).
+ * insured bagian asuransi (upload memakai kolom TSI polis), PPh 23 (dihitung dari brokerage), serta
+ * admin cost dan stamp duty (isian polis).
  */
 export const RECAP_POLICY_SYSTEM_VALUES: readonly string[] = [
   "Sum_Insured_OC",
   "Sum_Insured_IDR",
   "PPh23_OC",
   "PPh23_IDR",
+  "Admin_Cost_OC",
+  "Admin_Cost_IDR",
+  "Stamp_Duty_OC",
+  "Stamp_Duty_IDR",
 ]
 
 export const RECAP_POLICY_COLUMNS: ExportColumn<RecapPolicyRow>[] = RECAP_POLICY_HEADERS.map(
@@ -952,7 +1016,7 @@ export const RECAP_NOTES = [
   "Rekap Produksi: satu baris per polis per asuransi per unsur pendapatan. Premi dan diskon hanya ditulis di baris COMM, jadi jumlah premi tidak dobel.",
   "Bulan produksi (thn, mth, year's, bulan prod LCH) dan periode report: cut off produksi tanggal 5 bulan berikutnya. Polis masuk bulan tanggal mulainya, kecuali dicatat sesudah bulan itu ditutup: polis itu masuk bulan produksi terbuka paling awal. Setelah cut off, nilai polis di bulan itu tidak bisa diubah lagi kecuali oleh Admin; koreksinya lewat endorsement. Upload Per Polis bisa menentukan bulannya lewat kolom year's dan bulan prod LCH.",
   "akun pnl: INCOME untuk pendapatan dan EXPENSE untuk beban. Pendapatan ditulis negatif dan beban positif, seperti kolom (Income)/Beban contoh LCH.",
-  "Instl: cicilan ke- untuk polis dengan premi installment; 0 = premi dibayar sekaligus. Polis installment ditulis satu baris per cicilan: premi, diskon, komisi, EF, margin, dan beban dibagi sesuai persen cicilan (cicilan terakhir menampung pembulatan), dan Jatuh Tempo Cicilan dari jadwal polis. Admin cost dan stamp duty yang ikut cicilan pertama tidak ditulis di rekap. Sheet Per Polis tetap satu baris per polis.",
+  "Instl: cicilan ke- untuk polis dengan premi installment; 0 = premi dibayar sekaligus. Polis installment ditulis satu baris per cicilan: premi, diskon, komisi, EF, margin, dan beban dibagi sesuai persen cicilan (cicilan terakhir menampung pembulatan), dan Jatuh Tempo Cicilan dari jadwal polis. Admin cost dan stamp duty ditulis penuh di cicilan pertama. Sheet Per Polis tetap satu baris per polis.",
   "Cek Dobel: tanda polis yang kemungkinan tercatat dua kali, barisnya berwarna oranye. Datanya tetap ditulis dan ikut dijumlah; cek di Policy Database lalu hapus atau perbaiki yang dobel. Aturannya: no. polis sama dipakai lebih dari satu data, atau tipe, tertanggung, COB, tanggal mulai dan berakhir, mata uang, dan premi sama dengan nomor polis berbeda (misalnya polis sementara dari CI yang juga diinput manual).",
   "sub akun pnl: COMM = brokerage; baris EF = additional fee, sub akunnya mengikuti Sub akun EF asuransi di Master Data > Asuransi & Adjuster (Multi Artha Guna: EF (MAG); belum diatur: EF); nilai EF sebelum PPN (incl. VAT × 97,8%; EF MAG incl. VAT = fee − PPN komisi, sesuai produksi MAG); O/I-MARGIN = margin deklarasi MOP (premi tagihan ke klien − premi ke asuransi menurut rate MOP).",
   "spil/non spil: SPIL bila klien polis ditandai SPIL Program di Database Klien; selain itu Non SPIL.",
@@ -961,9 +1025,10 @@ export const RECAP_NOTES = [
   "Sum_Insured_OC dan Sum_Insured (IDR): sum insured bagian asuransi sesuai share, hanya di baris COMM dan di cicilan pertama, jadi jumlahnya tidak dobel. Endorsement dan pembatalan berisi tambahan atau pengurangan UP; deklarasi MOP berisi nilai deklarasi.",
   "Model Pembayaran Premi: premi dibayar klien via rekening LCH atau langsung ke asuransi, isian polis Baru dan Renewal (pilihan di Master Data > Model Pembayaran Premi). Endorsement, pembatalan, dan deklarasi mengikuti polis induknya; kosong berarti belum diisi.",
   "PPh23_OC dan PPh23 (IDR): PPh 23 2% dari brokerage sebelum PPN yang dipotong asuransi, hanya di baris COMM brokerage (additional fee/EF tidak dipotong PPh 23) dan dibagi per cicilan seperti komisi. Ditulis positif, dan negatif di pembatalan atau pengurangan premi seperti komisinya yang berbalik tanda. Kolom ini hanya info: PPh 23 adalah kredit pajak LCH, jadi Premium_Commission dan (Income)/Beban tetap sebelum pajak.",
-  "Per Polis: format alternatif Team LCH, satu baris per polis per asuransi dengan kolom nilai per sub akun. Sum insured dan PPh 23 dihitung sistem dan tidak dibaca saat upload.",
+  "Admin_Cost_OC/Admin_Cost dan Stamp_Duty_OC/Stamp_Duty: admin cost (biaya polis) dan stamp duty (materai) polis, ditulis penuh di baris COMM asuransi leader dan di cicilan pertama, tidak dibagi per share. Keduanya ditagihkan untuk asuransi, bukan pendapatan LCH, jadi tidak masuk (Income)/Beban; polis yang dibayar penuh LCH membebankannya di baris MARKETING-DISCOUNT BEBAN LCH.",
+  "Per Polis: format alternatif Team LCH, satu baris per polis per asuransi dengan kolom nilai per sub akun. Sum insured, PPh 23, admin cost, dan stamp duty diisi sistem dan tidak dibaca saat upload.",
   "Beban komisi: sharing brokerage ke LCH Singapore (isian Sharing Komisi LCH Singapore di placing slip/polis) ditulis sebagai baris EXPENSE / COMM EXPENSE dengan sub akun comm exp LCH Insurance Brokers Pte Ltd, dan kolom EXPENSE-COMMISIONS di sheet Per Polis.",
-  "MARKETING-DISCOUNT BEBAN LCH: additional discount Quotation di polis (persen dari gross premium), ditanggung LCH dan tidak mengurangi premi ke asuransi. Polis yang dibayar penuh LCH (discount + additional discount 100%) juga memasukkan admin cost dan stamp duty. Ditulis sebagai baris EXPENSE dan kolom MARKETING-DISCOUNT BEBAN LCH di sheet Per Polis.",
+  "MARKETING-DISCOUNT BEBAN LCH: additional discount Quotation di polis (persen dari gross premium), ditanggung LCH dan tidak mengurangi premi ke asuransi. Polis yang dibayar penuh LCH (discount + additional discount 100%) juga memasukkan admin cost dan stamp duty. Ditulis sebagai baris EXPENSE dan kolom MARKETING-DISCOUNT BEBAN LCH di sheet Per Polis. Di sheet Rekap Produksi, additional discount-nya juga ditulis di kolom Additional_Discount_OC dan Additional_Discount baris itu, seperti kolom margin di baris O/I-MARGIN; admin cost dan stamp duty polis yang dibayar penuh LCH tidak termasuk di kolom ini.",
   "O/I-SPONSORSHIP (pendapatan) dan beban MARKETING-CASHBACK, MARKETING-REFERRAL FEE, MARKETING-PREMI BEBAN LCH, serta beban komisi di luar sharing LCH Singapore berasal dari upload polis Per Polis di Policy Database. Nilainya dibagi ke asuransi sesuai share dan ditulis sebagai baris sub akunnya sendiri; beban komisi dari upload memakai sub akun COMM EXPENSE tanpa penerima di sub akun comm exp. Polis yang diinput lewat form berisi 0.",
 ] as const
 
