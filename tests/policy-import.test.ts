@@ -76,9 +76,12 @@ const context = (policies: ExistingPolicy[] = []): PolicyImportContext => ({
 
 const HEADERS = [...RECAP_POLICY_HEADERS, ...POLICY_TEMPLATE_EXTRA] as string[]
 
-/** Satu baris file dari kolom yang diisi; kolom lain kosong. */
+/** Kolom nilai wajib (Harry, 4 Desember 2026) yang di file diisi 0 bila tidak ada. */
+const ZERO_REQUIRED: Record<string, number> = { Premium_Discount_OC: 0, Commission_OC: 0, EF_OC: 0 }
+
+/** Satu baris file dari kolom yang diisi; kolom nilai wajib 0, kolom lain kosong. */
 function row(values: Record<string, unknown>): unknown[] {
-  return HEADERS.map((h) => values[h] ?? null)
+  return HEADERS.map((h) => (h in values ? values[h] : (ZERO_REQUIRED[h] ?? null)))
 }
 
 const base = {
@@ -395,7 +398,34 @@ test("file tanpa kolom wajib ditolak; template berisi kolom Per Polis dan petunj
   }
   assert.equal(fill("Premium_Gross_IDR"), "FFE7E6E6")
   assert.equal(fill("Premium_Gross_OC"), "FFFFF2CC")
-  assert.equal(fill("Commission_OC"), undefined)
+  for (const h of ["Premium_Discount_OC", "Commission_OC", "EF_OC"]) assert.equal(fill(h), "FFFFF2CC")
+  assert.equal(fill("O/I-SPONSORSHIP_OC"), undefined)
+})
+
+test("premi, diskon, komisi, dan EF wajib diisi; 0 boleh, sel kosong ditolak", () => {
+  const line = { ...base, Premium_Gross_OC: 10_000_000, Commission_OC: -1_000_000 }
+  // Diskon dan EF kosong: ditolak, bukan dibaca 0 diam-diam.
+  const blank = policiesFromRows(
+    [HEADERS, row({ ...line, Premium_Discount_OC: null, EF_OC: "" })],
+    context()
+  )
+  assert.equal(blank.drafts.length, 0)
+  assert.deepEqual(blank.errors, ["Baris 2: Premium_Discount_OC, EF_OC kosong; isi 0 bila tidak ada"])
+  const noPremium = policiesFromRows([HEADERS, row({ ...line, Premium_Gross_OC: null })], context())
+  assert.deepEqual(noPremium.errors, ["Baris 2: Premium_Gross_OC kosong; isi 0 bila tidak ada"])
+  // Kolom yang lupa diisi di seluruh file: satu pesan dengan rentang baris, bukan satu per baris.
+  const many = policiesFromRows(
+    [HEADERS, ...["A/1", "A/2", "A/3", "A/4"].map((no) => row({ ...line, policyno: no, EF_OC: null }))],
+    context()
+  )
+  assert.deepEqual([many.errors, many.failed], [["Baris 2–5: EF_OC kosong; isi 0 bila tidak ada"], 4])
+  // Diisi 0: tersimpan tanpa diskon dan EF.
+  const zero = policiesFromRows([HEADERS, row({ ...line, Premium_Discount_OC: 0, EF_OC: 0 })], context())
+  assert.deepEqual(zero.errors, [])
+  assert.deepEqual(
+    [zero.drafts[0].discountAmount, zero.drafts[0].brokeragePct, zero.drafts[0].insurers[0].additionalFeePct],
+    [0, 10, 0]
+  )
 })
 
 /** Polis uji Harry (2 Desember 2026): baris COMM, baris EF di kolom komisi, lalu keduanya disalin. */
@@ -583,7 +613,8 @@ test("nomor yang sudah ada dilewati walau isian lainnya tidak lengkap", () => {
 test("polis tanpa premi: share dibagi rata, sponsorship tetap tercatat", () => {
   const rows = [
     HEADERS,
-    row({ ...base, policyno: "SP/1", "O/I-SPONSORSHIP_OC": -793_500 }),
+    // Premi wajib diisi: polis tanpa premi menulis 0.
+    row({ ...base, policyno: "SP/1", Premium_Gross_OC: 0, "O/I-SPONSORSHIP_OC": -793_500 }),
   ]
   const [d]: PolicyImportDraft[] = policiesFromRows(rows, context()).drafts
   assert.equal(d.premium, 0)
