@@ -2,7 +2,7 @@
 
 - **Tanggal:** 2026-12-04
 - **Branch:** `feat/rekap-produksi-versi-2`
-- **PR:** (diisi setelah PR dibuka)
+- **PR:** #357 (base #356)
 - **Dikerjakan oleh:** Agus Susanto dengan Claude Code
 
 ## Latar belakang
