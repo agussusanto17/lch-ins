@@ -35,6 +35,7 @@ import {
   grossPremium,
   magCommissionVatFor,
   nettPremium,
+  pph23,
   policyAdditionalDiscount,
   roundCents,
   sumPercent,
@@ -433,6 +434,10 @@ export function PolicyForm({
   const feeVat = additionalFeeVatFor(draft.premium, feeRows)
   // Excl. VAT: PPN 2,2% ditambahkan di atas brokerage dan fee (Agus, 20 November 2026).
   const brokerageVatOnTop = vatAdded(brokerageNominal, draft.includeVat)
+  // PPh 23 2% dari brokerage sebelum PPN, dipotong asuransi (Harry, 4 Desember 2026).
+  const brokeragePph23 = pph23(
+    brokerageNominal - brokerageVatInside(brokerageNominal, draft.includeVat)
+  )
   const feeVatOnTop = additionalFeeVatAddedFor(draft.premium, feeRows)
   // EF MAG: PPN komisi diambil dari EF incl. VAT, tidak ditambahkan di atas brokerage (sheet TARIF
   // EF Team LCH, "ef (sesuai prod mag)", 23 November 2026).
@@ -1135,11 +1140,12 @@ export function PolicyForm({
                     ...draft,
                     additionalFee: feeNominal,
                     vatAdded: brokerageVatOnTop + feeVatOnTop - magVat,
+                    pph23: brokeragePph23,
                   }),
                   draft.currency
                 )} (gross − diskon − brokerage − additional fee${
                   brokerageVatOnTop + feeVatOnTop - magVat ? " − PPN excl. VAT" : ""
-                }).`}
+                }${brokeragePph23 ? " + PPh 23" : ""}).`}
               />
             )}
             {draft.type === "Baru" || draft.type === "Renewal" ? (
@@ -1291,11 +1297,15 @@ export function PolicyForm({
                 description={
                   brokerageCap != null && draft.brokeragePct > brokerageCap
                     ? `Melebihi batas biaya akuisisi OJK ${brokerageCap}% untuk ${draft.cob}.`
-                    : chargeText(
+                    : `${chargeText(
                         brokerageNominal,
                         brokerageVatInside(brokerageNominal, draft.includeVat),
                         brokerageVatOnTop
-                      )
+                      )}${
+                        brokeragePph23
+                          ? ` · PPh 23 2% ${money(brokeragePph23, draft.currency)} dipotong asuransi`
+                          : ""
+                      }`
                 }
               />
               <Field orientation="horizontal">

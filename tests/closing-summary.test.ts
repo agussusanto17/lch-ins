@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 
 import { emptySlip, switchCob } from "../components/underwriting/slip-model"
-import { brokerageAmount, brokerageVatAdded, brokerageVatAmount } from "../lib/calc"
+import { brokerageAmount, brokeragePph23, brokerageVatAdded, brokerageVatAmount } from "../lib/calc"
 import { closingSummary } from "../lib/closing-summary"
 import type { PlacingSlip, SecurityPanelRow } from "../lib/data/types"
 
@@ -60,15 +60,18 @@ test("MV co-insurance: premi − brokerage − additional fee − PPN = net ke a
   // Team LCH, 23 November 2026); Sinar Mas 314.500 + 6.919.
   assert.equal(s.fee, 891_214.37)
   assert.equal(s.feeVat, 19_892.13)
-  assert.equal(s.net, 5_772_018.5)
-  assert.equal(s.income, 2_090_481.5)
+  // PPh 23 2% × brokerage sebelum PPN 1.153.987,28 = 23.079,75 (Harry, 4 Desember 2026): net naik
+  // dari 5.772.018,50, pendapatan LCH turun dari 2.090.481,50.
+  assert.equal(s.pph23, 23_079.75)
+  assert.equal(s.net, 5_795_098.25)
+  assert.equal(s.income, 2_067_401.75)
   // PPN di dalam brokerage 25.387,72 + di dalam fee Astra Buana 12.973,13 + ditambahkan 6.919.
   assert.equal(s.incomeVat, 45_279.85)
   assert.deepEqual(
-    s.insurers.map((r) => [r.insurer, r.premium, r.brokerage, r.fee, r.vat, r.net]),
+    s.insurers.map((r) => [r.insurer, r.premium, r.brokerage, r.fee, r.vat, r.pph23, r.net]),
     [
-      ["PT Asuransi Astra Buana", 4_717_500, 692_392.37, 576_714.37, 28_205.76, 3_420_187.5],
-      ["PT Asuransi Sinar Mas", 3_145_000, 461_594.91, 314_500, 17_074.09, 2_351_831],
+      ["PT Asuransi Astra Buana", 4_717_500, 692_392.37, 576_714.37, 28_205.76, 13_847.85, 3_434_035.35],
+      ["PT Asuransi Sinar Mas", 3_145_000, 461_594.91, 314_500, 17_074.09, 9_231.9, 2_361_062.9],
     ]
   )
 })
@@ -81,10 +84,11 @@ test("COB tanpa additional fee: net = premi − brokerage − PPN excl. VAT, tan
     })
   )
   assert.equal(s.fee, 0)
-  // Brokerage 20% excl. VAT: 500.000 + PPN 2,2% 11.000.
+  // Brokerage 20% excl. VAT: 500.000 + PPN 2,2% 11.000; PPh 23 2% × 500.000 = 10.000.
   assert.equal(s.brokerageVat, 11_000)
-  assert.equal(s.net, 1_989_000)
-  assert.equal(s.income, 511_000)
+  assert.equal(s.pph23, 10_000)
+  assert.equal(s.net, 1_999_000)
+  assert.equal(s.income, 501_000)
   assert.equal(s.incomeVat, 11_000)
   assert.deepEqual(s.insurers, [])
 })
@@ -98,7 +102,7 @@ test("rincian per asuransi selalu sama dengan total walau ada pembulatan", () =>
       { brokeragePct: 12.5, includeVat: true }
     )
   )
-  const sum = (key: "premium" | "brokerage" | "fee" | "vat" | "net") =>
+  const sum = (key: "premium" | "brokerage" | "fee" | "vat" | "pph23" | "net") =>
     Math.round(s.insurers.reduce((acc, r) => acc + r[key], 0) * 100) / 100
   assert.equal(sum("premium"), s.premium)
   assert.equal(sum("brokerage"), s.brokerage)
@@ -106,6 +110,7 @@ test("rincian per asuransi selalu sama dengan total walau ada pembulatan", () =>
   // Fee A dan B excl. VAT: PPN-nya ditambahkan, dan rinciannya tetap sama dengan total.
   assert.ok(s.feeVat > 0)
   assert.equal(sum("vat"), Math.round((s.brokerageVat + s.feeVat) * 100) / 100)
+  assert.equal(sum("pph23"), s.pph23)
   assert.equal(sum("net"), s.net)
 })
 
@@ -118,13 +123,33 @@ test("brokerage 15% incl. VAT ditulis 14,6771% sebelum PPN; excl. VAT tetap 15% 
   const inclSummary = closingSummary(incl)
   assert.equal(inclSummary.brokerage, 13_454_207.44)
   assert.equal(inclSummary.brokerageVat, 295_992.56)
-  // Yang dipotong dari premi tetap 15% (brokerage + PPN di dalamnya).
-  assert.equal(inclSummary.net, 91_668_000 - 13_750_200)
+  // Yang dipotong dari premi tetap 15% (brokerage + PPN di dalamnya), ditambah kembali PPh 23
+  // 2% × 13.454.207,44 = 269.084,15.
+  assert.equal(inclSummary.net, 91_668_000 - 13_750_200 + 269_084.15)
 
   const excl = slipWith("Motor Vehicle", 91_668_000, panel, { brokeragePct: 15, includeVat: false })
   assert.equal(brokerageAmount(excl), 13_750_200)
   assert.equal(brokerageVatAdded(excl), 302_504.4)
-  assert.equal(closingSummary(excl).net, 91_668_000 - 13_750_200 - 302_504.4)
+  // Excl. VAT: PPh 23 2% × 13.750.200 = 275.004.
+  assert.equal(closingSummary(excl).net, 91_668_000 - 13_750_200 - 302_504.4 + 275_004)
+})
+
+test("PPh 23 2% dari brokerage: incl. VAT dari efektif brokerage, excl. VAT dari brokerage", () => {
+  // Harry, 4 Desember 2026: incl. VAT = 2% × efektif brokerage, excl. VAT = 2% × brokerage.
+  const panel = [row("PT Asuransi Astra Buana", 100)]
+  const excl = slipWith("Motor Vehicle", 10_000_000, panel, { brokeragePct: 15, includeVat: false })
+  const incl = slipWith("Motor Vehicle", 10_000_000, panel, { brokeragePct: 15, includeVat: true })
+  // Excl.: 2% × 1.500.000. Incl.: 2% × (1.500.000 ÷ 1,022 = 1.467.710,37).
+  assert.equal(brokeragePph23(excl), 30_000)
+  assert.equal(brokeragePph23(incl), 29_354.21)
+  // Dipotong asuransi dari brokerage: ikut disetor bersama premi, pendapatan LCH berkurang.
+  const s = closingSummary(excl)
+  assert.deepEqual([s.pph23, s.net, s.income], [30_000, 10_000_000 - 1_500_000 - 33_000 + 30_000, 1_500_000 + 33_000 - 30_000])
+  assert.equal(s.net + s.income, s.premium)
+  const t = closingSummary(incl)
+  assert.deepEqual([t.pph23, t.net, t.income], [29_354.21, 8_529_354.21, 1_470_645.79])
+  // Tanpa brokerage: tanpa PPh 23.
+  assert.equal(closingSummary({ ...excl, brokeragePct: 0 }).pph23, 0)
 })
 
 test("sharing komisi LCH Singapore: dari brokerage sebelum PPN, net ke asuransi tetap", () => {
