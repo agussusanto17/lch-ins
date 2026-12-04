@@ -299,8 +299,8 @@ export function PolicyUpload({
           <p className="text-xs text-muted-foreground">
             Pakai template ini atau sheet Per Polis dari Rekap Produksi. Satu baris per polis per
             asuransi; cicilan diberi nomor di kolom Instl, sertifikat (kapal, lokasi, objek) di
-            CERTIFICATENO. Pendapatan ditulis negatif dan beban positif; petunjuk kolom ada di
-            sheet Petunjuk. Maksimal{" "}
+            CERTIFICATENO. Premi, diskon, komisi, dan EF wajib diisi, 0 bila tidak ada. Pendapatan
+            ditulis negatif dan beban positif; petunjuk kolom ada di sheet Petunjuk. Maksimal{" "}
             {count(POLICY_IMPORT_LIMIT)} baris per file; no. polis yang sudah ada dilewati.
           </p>
         </div>

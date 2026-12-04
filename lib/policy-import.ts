@@ -78,7 +78,7 @@ interface ColumnDef {
   key: ColumnKey
   /** Judul di sheet Per Polis atau kolom tambahan template. */
   names: string[]
-  /** Isinya wajib. */
+  /** Isinya wajib; kolom nilai diisi 0 bila tidak ada. */
   required?: boolean
   /** Kolomnya wajib ada, isinya boleh kosong (0): tanpa kolom ini nilainya hilang diam-diam. */
   present?: boolean
@@ -102,9 +102,10 @@ const COLUMNS: readonly ColumnDef[] = [
   { key: "previousPolicyNo", names: ["No. Polis Sebelumnya"] },
   { key: "installment", names: ["Instl"] },
   { key: "gross", names: ["Premium_Gross_OC"], required: true },
-  { key: "discount", names: ["Premium_Discount_OC"], present: true },
-  { key: "commission", names: ["Commission_OC"], present: true },
-  { key: "fee", names: ["EF_OC"], present: true },
+  // Wajib diisi, 0 bila tidak ada (Harry, 4 Desember 2026): kosong tidak lagi dibaca 0 diam-diam.
+  { key: "discount", names: ["Premium_Discount_OC"], required: true },
+  { key: "commission", names: ["Commission_OC"], required: true },
+  { key: "fee", names: ["EF_OC"], required: true },
   { key: "margin", names: ["O/I-MARGIN_OC"], present: true },
   { key: "sponsorship", names: ["O/I-SPONSORSHIP_OC"], present: true },
   { key: "cashback", names: ["MARKETING-CASHBACK_OC"], present: true },
@@ -568,14 +569,16 @@ export function policiesFromRows(
     }
 
     const money = {} as Record<MoneyKey, number>
+    const blankMoney: string[] = []
     for (const key of MONEY_KEYS) {
       const value = raw(key)
       const amount = parseParticipantAmount(cellValue(value))
-      if (amount == null && cellText(value) !== "") {
-        problems.push(`${COLUMNS.find((c) => c.key === key)!.names[0]} bukan angka`)
-      }
+      const column = COLUMNS.find((c) => c.key === key)!
+      if (amount == null && cellText(value) !== "") problems.push(`${column.names[0]} bukan angka`)
+      if (column.required && cellText(value) === "") blankMoney.push(column.names[0])
       money[key] = amount ?? 0
     }
+    if (blankMoney.length) problems.push(`${blankMoney.join(", ")} kosong; isi 0 bila tidak ada`)
     const tsiRaw = raw("sumInsured")
     const sumInsured = parseParticipantAmount(cellValue(tsiRaw))
     if (sumInsured == null && cellText(tsiRaw) !== "") problems.push("TSI bukan angka")
@@ -777,11 +780,37 @@ export function policiesFromRows(
     skipped,
     duplicateRows,
     mergedTypes,
-    errors,
+    errors: mergeRowErrors(errors),
     fileErrors: [],
     read,
     failed: failedRows.size,
   }
+}
+
+/**
+ * Pesan yang sama untuk banyak baris digabung jadi satu, misalnya "Baris 2–245: EF_OC kosong; …",
+ * supaya kolom yang lupa diisi di seluruh file tidak jadi ratusan baris pesan.
+ */
+export function mergeRowErrors(errors: readonly string[]) {
+  const rowsByMessage = new Map<string, number[]>()
+  const out: (string | { message: string })[] = []
+  for (const e of errors) {
+    const m = /^Baris (\d+): ([\s\S]*)$/.exec(e)
+    if (!m) {
+      out.push(e)
+      continue
+    }
+    const rows = rowsByMessage.get(m[2])
+    if (rows) {
+      rows.push(Number(m[1]))
+      continue
+    }
+    rowsByMessage.set(m[2], [Number(m[1])])
+    out.push({ message: m[2] })
+  }
+  return out.map((e) =>
+    typeof e === "string" ? e : `Baris ${rowRanges(rowsByMessage.get(e.message)!)}: ${e.message}`
+  )
 }
 
 const sameMoney = (a: ParsedRow, b: ParsedRow) =>
@@ -1009,7 +1038,7 @@ export function fillPolicyImportTemplate(wb: Workbook) {
   help.getColumn(2).width = 110
   const lines: [string, string][] = [
     ["Upload polis", "Satu baris = satu polis per asuransi, sama dengan sheet Per Polis di Rekap Produksi. Polis co-insurance: satu baris per asuransi dengan no. polis yang sama; share dihitung dari Premium_Gross_OC."],
-    ["Kolom kuning", "Wajib diisi."],
+    ["Kolom kuning", "Wajib diisi. Kolom nilai yang kuning (Premium_Gross_OC, Premium_Discount_OC, Commission_OC, EF_OC) diisi 0 bila tidak ada; sel kosong ditolak."],
     ["Kolom abu-abu", "Diisi sistem di Rekap Produksi (pdate, rate, spil/non spil, source file, Group New Source Rev, kolom _IDR, (Income)/Beban, Cek Dobel) dan diabaikan saat upload."],
     ["policyno", "No. polis. Endorsement, pembatalan, dan deklarasi MOP: no. polis induknya."],
     ["CERTIFICATENO", "ENDORSE dan CANCEL: no. endorsement atau pembatalan, wajib. NEW dan RENEWAL: no. sertifikat bagian polis (kapal, lokasi, objek); sertifikat berbeda dijumlah jadi satu polis, boleh kosong. Deklarasi MOP: no. sertifikat pengiriman."],
@@ -1025,8 +1054,8 @@ export function fillPolicyImportTemplate(wb: Workbook) {
     ["No. Polis Sebelumnya", "Untuk RENEWAL: no. polis tahun lalu. Boleh kosong."],
     ["Instl", "Nomor cicilan (1, 2, …) bila satu polis di satu asuransi ditulis beberapa baris per cicilan; nilainya dijumlah. Kosong = satu baris untuk seluruh premi."],
     ["Premium_Gross_OC", "Premi bagian asuransi ini dalam mata uang polis. Pengembalian premi negatif."],
-    ["Premium_Discount_OC", "Diskon, ditulis negatif (potongan dari premi)."],
-    ["Commission_OC, EF_OC", "Komisi dan EF, ditulis negatif (pendapatan). Disimpan sebagai persen brokerage polis dan persen fee asuransi, sebelum PPN."],
+    ["Premium_Discount_OC", "Diskon, ditulis negatif (potongan dari premi). Wajib; 0 bila tanpa diskon."],
+    ["Commission_OC, EF_OC", "Komisi dan EF, ditulis negatif (pendapatan). Wajib; 0 bila tidak ada. Disimpan sebagai persen brokerage polis dan persen fee asuransi, sebelum PPN."],
     ["O/I-MARGIN_OC", "Margin deklarasi MOP, ditulis negatif. Hanya untuk deklarasi."],
     ["O/I-SPONSORSHIP_OC", "Sponsorship, ditulis negatif (pendapatan)."],
     ["Kolom beban", "EXPENSE-COMMISIONS_OC, MARKETING-CASHBACK_OC, MARKETING-REFERRAL FEE_OC, MARKETING-PREMI BEBAN LCH_OC, dan MARKETING-DISCOUNT BEBAN LCH_OC ditulis positif. Discount beban LCH hanya untuk NEW dan RENEWAL."],
