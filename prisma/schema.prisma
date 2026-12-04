@@ -311,6 +311,7 @@ model LookupValue {
   slipSecurityRoles     SlipSecurityPanel[] @relation("security_role_slip")
   policySecurityRoles   PolicyInsurer[]     @relation("security_role_policy")
   policyPlacements      Policy[]            @relation("placement_location")
+  policyPaymentModels   Policy[]            @relation("policy_payment_model")
   policyTypes           Policy[]            @relation("policy_type")
   claimStatuses         Claim[]             @relation("claim_status")
   claimStages           Claim[]             @relation("claim_stage")
@@ -1575,6 +1576,10 @@ model Policy {
   cobOjkClassId       String?  @map("cob_ojk_class_id") @db.Uuid
   /// lookup placement_location: Dalam Negeri, Luar Negeri.
   placementLocationId String?  @map("placement_location_id") @db.Uuid
+  /// lookup payment_model: premi dibayar klien via rekening LCH atau langsung ke asuransi (Harry,
+  /// 4 Desember 2026). Diisi di polis Baru dan Renewal; endorsement, pembatalan, dan deklarasi
+  /// mengikuti polis induknya. Kosong berarti belum diisi.
+  paymentModelId      String?  @map("payment_model_id") @db.Uuid
   /// Pengelompokan klien untuk laporan produksi. Nama dari lookup grouping_insured (disimpan
   /// sebagai teks); kosong berarti ikut Grouping Insured klien di report.
   groupingInsured     String?  @map("grouping_insured")
@@ -1586,6 +1591,7 @@ model Policy {
 
   cobOjkClass       CobOjkClass?    @relation(fields: [cobOjkClassId], references: [id])
   placementLocation LookupValue?    @relation("placement_location", fields: [placementLocationId], references: [id])
+  paymentModel      LookupValue?    @relation("policy_payment_model", fields: [paymentModelId], references: [id])
   placingSlip       PlacingSlip?    @relation(fields: [placingSlipId], references: [id])
   client            Client?         @relation(fields: [clientId], references: [id])
   cob               ClassOfBusiness @relation(fields: [cobId], references: [id])

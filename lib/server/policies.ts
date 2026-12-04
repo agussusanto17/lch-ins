@@ -52,6 +52,8 @@ export interface PolicyFormOptions {
   insurers: string[]
   currencies: { code: string; name: string }[]
   placementLocations: { id: string; name: string; isActive: boolean }[]
+  /** Lookup payment_model: via rekening LCH atau langsung ke asuransi. */
+  paymentModels: { id: string; code: string; name: string; isActive: boolean }[]
   cobOjkClasses: { id: string; name: string; isActive: boolean }[]
 }
 
@@ -138,6 +140,7 @@ function toPolicyRecord(
     endorsementSeq: row.endorsementSeq,
     cobOjkClassId: row.cobOjkClassId,
     placementLocationId: row.placementLocationId,
+    paymentModelId: row.paymentModelId,
     groupingInsured: row.groupingInsured ?? "",
     premiumPaidDate: row.premiumPaidDate ? isoDate(row.premiumPaidDate) : null,
     premiumInstallments: cleanInstallments(row.premiumInstallments),
@@ -187,6 +190,7 @@ function auditSnapshot(p: PolicyRecord) {
     endorsementSeq: p.endorsementSeq,
     cobOjkClassId: p.cobOjkClassId,
     placementLocationId: p.placementLocationId,
+    paymentModelId: p.paymentModelId ?? null,
     groupingInsured: p.groupingInsured,
     premiumPaidDate: p.premiumPaidDate ?? null,
     premiumInstallments: installmentAuditLines(p.premiumInstallments).join("\n"),
@@ -381,6 +385,12 @@ async function policyData(tx: Tx, input: PolicyInput) {
     riskLocation: input.riskLocation.trim() || null,
     cobOjkClassId: await findCobOjkClassId(tx, input.cobOjkClassId),
     placementLocationId: await findPlacementLocationId(tx, input.placementLocationId),
+    // Via LCH atau langsung ke asuransi, di polis Baru dan Renewal; perubahan dan deklarasi
+    // mengikuti polis induknya di report (Harry, 4 Desember 2026).
+    paymentModelId:
+      input.type === "Baru" || input.type === "Renewal"
+        ? await findPaymentModelId(tx, input.paymentModelId)
+        : null,
     groupingInsured: input.groupingInsured?.trim() || null,
     premiumPaidDate: input.premiumPaidDate ? new Date(input.premiumPaidDate) : null,
     premiumInstallments: policyInstallmentsData(input),
@@ -407,6 +417,16 @@ async function findPlacementLocationId(tx: Tx, id: string | null | undefined) {
     select: { id: true },
   })
   if (!row) throw new Error("Lokasi penempatan tidak ditemukan di master data.")
+  return row.id
+}
+
+async function findPaymentModelId(tx: Tx, id: string | null | undefined) {
+  if (!id) return null
+  const row = await tx.lookupValue.findFirst({
+    where: { id, lookupType: "payment_model" },
+    select: { id: true },
+  })
+  if (!row) throw new Error("Pembayaran premi tidak ditemukan di master data.")
   return row.id
 }
 
@@ -635,7 +655,7 @@ export async function listRenewalPolicies(today: string): Promise<PolicyRecord[]
 }
 
 export async function listPolicyFormOptions(): Promise<PolicyFormOptions> {
-  const [insurers, currencies, placementLocations, cobOjkClasses] = await Promise.all([
+  const [insurers, currencies, placementLocations, paymentModels, cobOjkClasses] = await Promise.all([
     prisma.insurer.findMany({
       where: { isActive: true },
       select: { name: true },
@@ -655,6 +675,14 @@ export async function listPolicyFormOptions(): Promise<PolicyFormOptions> {
       select: { id: true, name: true, isActive: true },
       orderBy: { sortOrder: "asc" },
     }),
+    prisma.lookupValue.findMany({
+      where: {
+        lookupType: "payment_model",
+        OR: [{ isActive: true }, { policyPaymentModels: { some: {} } }],
+      },
+      select: { id: true, code: true, name: true, isActive: true },
+      orderBy: { sortOrder: "asc" },
+    }),
     prisma.cobOjkClass.findMany({
       where: { OR: [{ isActive: true }, { policies: { some: {} } }] },
       select: { id: true, name: true, isActive: true },
@@ -665,6 +693,7 @@ export async function listPolicyFormOptions(): Promise<PolicyFormOptions> {
     insurers: insurers.map((i) => i.name),
     currencies,
     placementLocations,
+    paymentModels,
     cobOjkClasses,
   }
 }

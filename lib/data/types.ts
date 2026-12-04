@@ -726,6 +726,11 @@ export interface Policy {
   endorsementSeq?: number | null
   cobOjkClassId?: string | null
   placementLocationId?: string | null
+  /**
+   * Pembayaran premi: lookup payment_model (via rekening LCH atau langsung ke asuransi). Diisi di
+   * polis Baru dan Renewal; perubahan dan deklarasi mengikuti polis induk (Harry, 4 Desember 2026).
+   */
+  paymentModelId?: string | null
   groupingInsured?: string
   /**
    * Tanggal premi dibayar "YYYY-MM-DD"; kosong berarti belum dibayar. Tampil

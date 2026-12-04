@@ -55,6 +55,12 @@ export async function importPolicyDrafts(
     orderBy: { isActive: "asc" },
   })
   const groupingName = new Map(groupings.map((g) => [g.name.trim().toLowerCase(), g.name]))
+  // Model Pembayaran Premi dari kode lookup (Harry, 4 Desember 2026).
+  const paymentModels = await prisma.lookupValue.findMany({
+    where: { lookupType: "payment_model" },
+    select: { id: true, code: true },
+  })
+  const paymentModelId = new Map(paymentModels.map((m) => [m.code, m.id]))
   const grouping = (name: string) => {
     const trimmed = name.trim()
     return trimmed ? (groupingName.get(trimmed.toLowerCase()) ?? trimmed) : ""
@@ -73,6 +79,9 @@ export async function importPolicyDrafts(
       continue
     }
     if (!currencies.has(d.currency)) throw new Error(`${d.policyNo}: mata uang ${d.currency} tidak ada di Master Data.`)
+    if (d.paymentModel && !paymentModelId.has(d.paymentModel)) {
+      throw new Error(`${d.policyNo}: model pembayaran premi ${d.paymentModel} tidak ada di Master Data.`)
+    }
     const panel = d.insurers.map((i) => {
       const name = insurerName.get(i.insurer.trim().toLowerCase())
       if (!name) throw new Error(`${d.policyNo}: asuransi ${i.insurer} tidak ada di Master Data.`)
@@ -141,6 +150,7 @@ export async function importPolicyDrafts(
       riskLocation: d.riskLocation,
       cobOjkClassId: null,
       placementLocationId: null,
+      paymentModelId: d.paymentModel ? (paymentModelId.get(d.paymentModel) ?? null) : null,
       groupingInsured: grouping(d.groupingInsured),
       premiumPaidDate: null,
       remarks: null,

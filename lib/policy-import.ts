@@ -16,7 +16,7 @@ import { roundCents } from "./calc"
 import type { Policy, PolicyType } from "./data/types"
 import type { CobOption } from "./form-options"
 import { duplicateFlags, type DuplicateCandidate } from "./production-duplicates"
-import { RECAP_POLICY_HEADERS } from "./production-recap"
+import { RECAP_POLICY_HEADERS, RECAP_POLICY_SUM_INSURED } from "./production-recap"
 import { cellText, cellValue, parseParticipantAmount } from "./slip-participants"
 
 /** Batas baris per file. Rekap asuransi sebulan bisa ribuan baris. */
@@ -45,6 +45,7 @@ type ColumnKey =
   | "sumInsured"
   | "previousPolicyNo"
   | "installment"
+  | "paymentModel"
   | MoneyKey
 
 type MoneyKey =
@@ -101,6 +102,7 @@ const COLUMNS: readonly ColumnDef[] = [
   { key: "sumInsured", names: ["TSI"] },
   { key: "previousPolicyNo", names: ["No. Polis Sebelumnya"] },
   { key: "installment", names: ["Instl"] },
+  { key: "paymentModel", names: ["Model Pembayaran Premi"] },
   { key: "gross", names: ["Premium_Gross_OC"], required: true },
   // Wajib diisi, 0 bila tidak ada (Harry, 4 Desember 2026): kosong tidak lagi dibaca 0 diam-diam.
   { key: "discount", names: ["Premium_Discount_OC"], required: true },
@@ -119,6 +121,9 @@ const COLUMNS: readonly ColumnDef[] = [
 const IGNORED_HEADERS = new Set<string>(
   RECAP_POLICY_HEADERS.filter((h) => !COLUMNS.some((c) => c.names[0] === h))
 )
+
+/** Sum insured Per Polis (bagian asuransi) diabaikan saat upload; TSI polis dari kolom TSI. */
+const SUM_INSURED_HEADERS = new Set(RECAP_POLICY_SUM_INSURED.map((h) => h.toLowerCase()))
 
 const headerKey = (text: string) => text.toLowerCase().replace(/\s+/g, " ").trim()
 
@@ -148,6 +153,8 @@ export interface PolicyImportContext {
   currencies: readonly string[]
   /** Klien di Database Klien; grupnya mengisi Grouping Insured yang kosong di file. */
   clients: readonly { id: string; name: string; groupingInsured?: string | null }[]
+  /** Lookup payment_model Master Data untuk kolom Model Pembayaran Premi. */
+  paymentModels?: readonly { code: string; name: string }[]
   /** Polis yang sudah ada: nomor yang dilewati, polis induk, dan Cek Dobel. */
   policies: readonly ExistingPolicy[]
   /**
@@ -177,6 +184,11 @@ export interface PolicyImportDraft {
   insuredName: string
   clientId: string | null
   groupingInsured: string
+  /**
+   * Kode lookup payment_model (via_lch, direct) dari kolom Model Pembayaran Premi; hanya NEW dan
+   * RENEWAL, kosong berarti belum diisi (Harry, 4 Desember 2026).
+   */
+  paymentModel: string | null
   /** Label COB seperti pilihan form polis. */
   cob: string
   typeOfCover: string
@@ -304,6 +316,27 @@ export function matchInsurer(text: string, insurers: readonly string[]): string 
   )
 }
 
+/**
+ * Kode Model Pembayaran Premi untuk isian file: nama atau kode Master Data, atau singkatan yang
+ * biasa ditulis ("Via LCH", "Direct", "Langsung"). Kosong atau tidak dikenal: null.
+ */
+export function matchPaymentModel(
+  text: string,
+  models: readonly { code: string; name: string }[]
+): string | null {
+  const wanted = looseName(text).replace(/_/g, " ")
+  if (!wanted) return null
+  const exact = models.find(
+    (m) => looseName(m.name) === wanted || looseName(m.code).replace(/_/g, " ") === wanted
+  )
+  if (exact) return exact.code
+  const alias = /\blch\b/.test(wanted) ? "via_lch" : /\b(direct|langsung)\b/.test(wanted) ? "direct" : null
+  return alias && models.some((m) => m.code === alias) ? alias : null
+}
+
+const paymentModelChoices = (models: readonly { name: string }[]) =>
+  models.length ? models.map((m) => m.name).join(" atau ") : "isi daftarnya di Master Data"
+
 /** COB Master Data dari kode ("03 - MARINE CARGO") atau namanya. */
 export function matchCob(text: string, cobs: readonly CobOption[]): CobOption | null {
   const code = /^(\d{1,2})\b/.exec(text.trim())?.[1]
@@ -392,6 +425,8 @@ interface ParsedRow {
   coverText: string
   insurer: string
   currency: string
+  /** Kode lookup payment_model, lihat `matchPaymentModel`. */
+  paymentModel: string | null
   start: string
   end: string
   effective: string | null
@@ -464,7 +499,10 @@ export function policiesFromRows(
   const unknownMoney = rows[headerIndex]
     .map((c) => cellText(c))
     .filter(
-      (h) => /_OC$/i.test(h) && !COLUMNS.some((c) => c.names.some((n) => headerKey(n) === headerKey(h)))
+      (h) =>
+        /_OC$/i.test(h) &&
+        !SUM_INSURED_HEADERS.has(headerKey(h)) &&
+        !COLUMNS.some((c) => c.names.some((n) => headerKey(n) === headerKey(h)))
     )
   if (unknownMoney.length) {
     return empty([
@@ -568,6 +606,13 @@ export function policiesFromRows(
     if (!currencies.has(currency)) {
       problems.push(currency ? `mata uang ${currency} tidak ada di Master Data` : "currency kosong")
     }
+    const paymentText = text("paymentModel")
+    const paymentModel = matchPaymentModel(paymentText, context.paymentModels ?? [])
+    if (paymentText && !paymentModel) {
+      problems.push(
+        `Model Pembayaran Premi "${paymentText}" tidak ada di Master Data (${paymentModelChoices(context.paymentModels ?? [])})`
+      )
+    }
 
     const money = {} as Record<MoneyKey, number>
     const blankMoney: string[] = []
@@ -607,6 +652,7 @@ export function policiesFromRows(
       coverText: text("cover"),
       insurer,
       currency,
+      paymentModel,
       start,
       end,
       effective,
@@ -1007,6 +1053,11 @@ function draftFromGroup(group: readonly ParsedRow[]): Omit<PolicyImportDraft, "c
       type === "Renewal" ? (group.find((r) => r.previousPolicyNo)?.previousPolicyNo.slice(0, 100) || null) : null,
     insuredName: first.insuredName,
     groupingInsured: group.find((r) => r.groupingInsured)?.groupingInsured ?? "",
+    // Perubahan polis dan deklarasi mengikuti model pembayaran polis induknya.
+    paymentModel:
+      type === "Baru" || type === "Renewal"
+        ? (group.find((r) => r.paymentModel)?.paymentModel ?? null)
+        : null,
     cob: first.cob.label,
     typeOfCover: cover ? matchCover(cover, first.cob).slice(0, 200) : "",
     inceptionDate,
@@ -1029,7 +1080,11 @@ function draftFromGroup(group: readonly ParsedRow[]): Omit<PolicyImportDraft, "c
 /** Template upload: sheet Per Polis Rekap Produksi plus kolom tambahan, dan sheet Petunjuk. */
 export function fillPolicyImportTemplate(wb: Workbook) {
   const ws = wb.addWorksheet("Per Polis")
-  const headers = [...RECAP_POLICY_HEADERS, ...POLICY_TEMPLATE_EXTRA]
+  // Sum insured bagian asuransi tidak dibaca; TSI polis diisi di kolom TSI.
+  const headers = [
+    ...RECAP_POLICY_HEADERS.filter((h) => !SUM_INSURED_HEADERS.has(h.toLowerCase())),
+    ...POLICY_TEMPLATE_EXTRA,
+  ]
   const required = new Set(COLUMNS.filter((c) => c.required).map((c) => c.names[0]))
   const row = ws.getRow(1)
   headers.forEach((h, i) => {
@@ -1059,7 +1114,8 @@ export function fillPolicyImportTemplate(wb: Workbook) {
     ["asuransi", "Nama asuransi di Master Data > Asuransi, atau singkatannya bila hanya satu yang cocok (MAG = PT Asuransi Multi Artha Guna Tbk)."],
     ["currency", "Kode mata uang, misalnya IDR atau USD."],
     ["Grouping Insured, Object", "Grouping insured dan objek/lokasi risiko polis. Boleh kosong: Grouping Insured kosong di NEW dan RENEWAL memakai grup klien di Database Klien. Nama grup yang belum ada di Master Data > Nilai Pilihan Dropdown ditambahkan otomatis."],
-    ["TSI", "Sum insured polis. Boleh kosong."],
+    ["TSI", "Sum insured polis (100%, bukan bagian asuransi). Boleh kosong."],
+    ["Model Pembayaran Premi", "NEW dan RENEWAL: premi dibayar klien via rekening LCH atau langsung ke asuransi, nama atau kode di Master Data > Model Pembayaran Premi (juga dikenali: Via LCH, Direct). Boleh kosong. Endorsement, pembatalan, dan deklarasi mengikuti polis induknya."],
     ["No. Polis Sebelumnya", "Untuk RENEWAL: no. polis tahun lalu. Boleh kosong."],
     ["Instl", "Nomor cicilan (1, 2, …) bila satu polis di satu asuransi ditulis beberapa baris per cicilan; nilainya dijumlah. Kosong = satu baris untuk seluruh premi."],
     ["Premium_Gross_OC", "Premi bagian asuransi ini dalam mata uang polis. Pengembalian premi negatif."],
