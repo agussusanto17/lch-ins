@@ -29,7 +29,8 @@ export function isOpenCoverMaster(
 }
 
 /**
- * Isian deklarasi yang ikut polis MOP: tertanggung, asuransi, brokerage, fee, dan akhir periode.
+ * Isian deklarasi yang ikut polis MOP: tertanggung, asuransi, brokerage, fee, additional discount,
+ * dan akhir periode.
  * Dipakai form Tambah deklarasi dan upload deklarasi dari Excel supaya keduanya sama.
  */
 export function declarationPreset(master: Policy) {
@@ -48,6 +49,8 @@ export function declarationPreset(master: Policy) {
     brokeragePct: master.brokeragePct,
     includeVat: master.includeVat,
     commissionShareSgPct: master.commissionShareSgPct,
+    // Additional discount slip open cover, dihitung dari premi tiap deklarasi (Agus, 4 Desember 2026).
+    additionalDiscountPct: master.additionalDiscountPct ?? 0,
     additionalFeePct: master.additionalFeePct,
     additionalFeeIncludeVat: master.additionalFeeIncludeVat,
     cobOjkClassId: master.cobOjkClassId,

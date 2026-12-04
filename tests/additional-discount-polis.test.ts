@@ -80,6 +80,36 @@ test("Rekap Produksi: baris EXPENSE MARKETING-DISCOUNT BEBAN LCH per asuransi", 
   assert.equal(recapRows([policy({ additionalDiscountPct: 0 })]).length, 2)
 })
 
+test("Deklarasi MOP: beban MARKETING-DISCOUNT dari premi deklarasi, polis MOP tanpa premi tidak ditulis", () => {
+  // Additional discount slip open cover (Agus, 4 Desember 2026): polis MOP menyimpan persennya,
+  // tiap deklarasi menghitungnya dari premi ke asuransi menurut rate MOP.
+  const cargo = {
+    cobCode: "03",
+    cobName: "MARINE CARGO",
+    additionalDiscountPct: 10,
+    insurers: [{ insurer: "PT Asuransi Multi Artha Guna Tbk", share: 100, additionalFeePct: 0 }],
+  }
+  const mop = policy({ ...cargo, policyNo: "MOP/2026/0001", openCoverMaster: true, premium: 0 })
+  const declaration = policy({
+    ...cargo,
+    policyNo: "MOP/2026/0001-0001",
+    parentPolicyNo: "MOP/2026/0001",
+    type: "Deklarasi",
+    premium: 500_000,
+    clientPremium: 550_000,
+  })
+  const rows = recapRows([mop, declaration])
+  assert.deepEqual(
+    rows.map((r) => [r["sub akun pnl"], r["(Income)/Beban"], r.Percentage]),
+    [
+      ["COMM", -75_000, -0.15],
+      ["O/I-MARGIN", -50_000, -0.1],
+      [MARKETING_DISCOUNT, 50_000, 0.1],
+    ]
+  )
+  assert.equal(policyAdditionalDiscount(declaration), 50_000)
+})
+
 test("Per Polis: kolom MARKETING-DISCOUNT BEBAN LCH ikut total (Income)/Beban", () => {
   const [mag] = recapPolicyRows([policy()])
   assert.equal(mag["MARKETING-DISCOUNT BEBAN LCH_OC"], 3_000_000)

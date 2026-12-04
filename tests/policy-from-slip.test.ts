@@ -82,11 +82,13 @@ test("provisional policy numbers come from the Closing Instruction number", () =
   assert.equal(isProvisionalPolicyNo("PAR/2025/JKT/0871"), false)
 })
 
-test("additional discount Quotation ikut ke polis, kecuali open cover", () => {
+test("additional discount Quotation ikut ke polis, termasuk polis MOP open cover", () => {
   const slip = { ...closedSlip(), additionalDiscountPct: 5 }
   assert.equal(policyFieldsFromSlip(slip, null).additionalDiscountPct, 5)
   assert.equal(policyFieldsFromSlip(closedSlip(), null).additionalDiscountPct, 0)
-  // Polis induk MOP tanpa premi: additional discount tidak dipakai.
-  assert.equal(policyFieldsFromSlip({ ...slip, openCover: true }, null).additionalDiscountPct, 0)
+  // Polis induk MOP tanpa premi menyimpan persennya untuk deklarasi (Agus, 4 Desember 2026).
+  const mop = policyFieldsFromSlip({ ...slip, cob: "Marine Cargo", openCover: true }, null)
+  assert.equal(mop.premium, 0)
+  assert.equal(mop.additionalDiscountPct, 5)
 })
 

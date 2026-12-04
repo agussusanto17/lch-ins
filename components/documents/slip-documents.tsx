@@ -244,7 +244,7 @@ function SlipPremiumCalculation({
   internal?: boolean
 }) {
   // Open cover: rate per kategori, premi per deklarasi.
-  if (usesOpenCover(slip)) return <OpenCoverRateBlock slip={slip} />
+  if (usesOpenCover(slip)) return <OpenCoverRateBlock slip={slip} internal={internal} />
   // Multi lokasi atau kendaraan: badan dokumen menulis "As Attached" (Opsi B), jadwal premi
   // dicetak di lampiran DAFTAR LOKASI atau DAFTAR UNIT KENDARAAN.
   if (isMultiLocation(slip)) return <LocationPremiumAttached slip={slip} internal={internal} />

@@ -345,9 +345,12 @@ async function policyData(tx: Tx, input: PolicyInput) {
     sumInsured: input.sumInsured,
     premium,
     discountAmount,
-    // Additional discount Quotation, beban LCH; hanya polis Baru dan Renewal (Agus, 25 November 2026).
+    // Additional discount Quotation, beban LCH; polis Baru dan Renewal (Agus, 25 November 2026),
+    // juga deklarasi MOP dari slip open cover (Agus, 4 Desember 2026).
     additionalDiscountPct:
-      input.type === "Baru" || input.type === "Renewal" ? (input.additionalDiscountPct ?? 0) : 0,
+      input.type === "Baru" || input.type === "Renewal" || input.type === "Deklarasi"
+        ? (input.additionalDiscountPct ?? 0)
+        : 0,
     brokeragePct: input.brokeragePct,
     includeVat: input.includeVat ?? false,
     // Sharing brokerage ke LCH Singapore, persen dari brokerage (Agus, 22 November 2026).

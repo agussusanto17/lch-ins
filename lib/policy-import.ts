@@ -969,8 +969,9 @@ function draftFromGroup(group: readonly ParsedRow[]): Omit<PolicyImportDraft, "c
   if (clientPremium != null && clientPremium < 0) return "O/I-MARGIN membuat premi tagihan ke klien negatif"
 
   const marketingDiscount = total("marketingDiscount")
-  if (marketingDiscount !== 0 && type !== "Baru" && type !== "Renewal") {
-    return "MARKETING-DISCOUNT BEBAN LCH hanya untuk polis NEW dan RENEWAL"
+  // Deklarasi MOP ikut additional discount slip open cover (4 Desember 2026).
+  if (marketingDiscount !== 0 && type !== "Baru" && type !== "Renewal" && type !== "Deklarasi") {
+    return "MARKETING-DISCOUNT BEBAN LCH hanya untuk polis NEW, RENEWAL, dan deklarasi MOP"
   }
   if (marketingDiscount !== 0 && premium === 0) return "MARKETING-DISCOUNT BEBAN LCH ada tanpa premi"
   const additionalDiscountPct = premium === 0 ? 0 : pctOf(marketingDiscount, premium)
@@ -1066,7 +1067,7 @@ export function fillPolicyImportTemplate(wb: Workbook) {
     ["Commission_OC, EF_OC", "Komisi dan EF, ditulis negatif (pendapatan). Wajib; 0 bila tidak ada. Disimpan sebagai persen brokerage polis dan persen fee asuransi, sebelum PPN."],
     ["O/I-MARGIN_OC", "Margin deklarasi MOP, ditulis negatif. Hanya untuk deklarasi."],
     ["O/I-SPONSORSHIP_OC", "Sponsorship, ditulis negatif (pendapatan)."],
-    ["Kolom beban", "EXPENSE-COMMISIONS_OC, MARKETING-CASHBACK_OC, MARKETING-REFERRAL FEE_OC, MARKETING-PREMI BEBAN LCH_OC, dan MARKETING-DISCOUNT BEBAN LCH_OC ditulis positif. Discount beban LCH hanya untuk NEW dan RENEWAL."],
+    ["Kolom beban", "EXPENSE-COMMISIONS_OC, MARKETING-CASHBACK_OC, MARKETING-REFERRAL FEE_OC, MARKETING-PREMI BEBAN LCH_OC, dan MARKETING-DISCOUNT BEBAN LCH_OC ditulis positif. Discount beban LCH hanya untuk NEW, RENEWAL, dan deklarasi MOP."],
     ["Baris kedua", "Baris dengan sertifikat atau cicilan yang sama persis dengan baris sebelumnya adalah dobel: tidak dihitung dan ditandai. Tanpa CERTIFICATENO dan Instl, baris kembar ditandai dan polisnya tidak disimpan, karena tidak bisa dibedakan dari cicilan; yang nilainya beda perlu digabung. EF ditulis di EF_OC baris yang sama, bukan baris sendiri di Commission_OC."],
     ["Dobel", "No. polis yang sudah ada di Policy Database dilewati. Polis yang isinya sama dengan polis lain (tipe, tertanggung, COB, asuransi, periode, mata uang, premi) tetap disimpan dan ditandai Dobel? di Rekap Produksi."],
     ["Polis induk", "Polis induk endorsement dan pembatalan harus sudah ada di Policy Database atau ada di file yang sama. Deklarasi hanya di bawah polis MOP dari slip open cover yang sudah ada."],
