@@ -139,6 +139,7 @@ function emptyDraft(): Draft {
     riskLocation: "",
     cobOjkClassId: null,
     placementLocationId: null,
+    paymentModelId: null,
     groupingInsured: "",
     premiumPaidDate: null,
     remarks: null,
@@ -531,6 +532,9 @@ export function PolicyForm({
   const placementItems = formOptions.placementLocations
     .filter((l) => l.isActive || l.id === draft.placementLocationId)
     .map((l) => ({ label: l.name, value: l.id }))
+  const paymentModelItems = formOptions.paymentModels
+    .filter((m) => m.isActive || m.id === draft.paymentModelId)
+    .map((m) => ({ label: m.name, value: m.id }))
   const ojkClassItems = formOptions.cobOjkClasses
     .filter((c) => c.isActive || c.id === draft.cobOjkClassId)
     .map((c) => ({ label: c.name, value: c.id }))
@@ -590,6 +594,7 @@ export function PolicyForm({
       additionalFeeIncludeVat: parent.additionalFeeIncludeVat ?? false,
       cobOjkClassId: parent.cobOjkClassId,
       placementLocationId: parent.placementLocationId,
+      paymentModelId: parent.paymentModelId ?? null,
       groupingInsured: parent.groupingInsured,
       sumInsured: renewal ? parent.sumInsured : draft.sumInsured,
       // Renewal melanjutkan periode; endorsement dan pembatalan ikut sisa periode induk.
@@ -1467,6 +1472,17 @@ export function PolicyForm({
             emptyMessage="Grup tidak ada. Tambahkan di Master Data."
             description="Pengelompokan klien untuk Rekap Produksi dan Loss Ratio. Kosong berarti ikut grup klien."
           />
+          {/* Endorsement, pembatalan, dan deklarasi mengikuti polis induk (Harry, 4 Desember 2026). */}
+          {draft.type === "Baru" || draft.type === "Renewal" ? (
+            <SelectInput
+              label="Model Pembayaran Premi"
+              items={paymentModelItems}
+              value={draft.paymentModelId ?? null}
+              onValueChange={(v) => set({ paymentModelId: v || null })}
+              placeholder="Pilih model"
+              description="Premi dibayar klien lewat rekening LCH atau langsung ke asuransi. Tampil di Rekap Produksi."
+            />
+          ) : null}
           <TextField
             label="Tanggal Premi Dibayar"
             type="date"

@@ -73,6 +73,16 @@ export interface RecapPolicy {
    * ke asuransi menurut rate MOP; selisihnya margin LCH (Agus, 22 November 2026).
    */
   clientPremium?: number | null
+  /**
+   * Total sum insured polis dalam mata uang polis; endorsement dan pembatalan berisi tambahan atau
+   * pengurangan UP, deklarasi berisi nilai deklarasi (Harry, 4 Desember 2026).
+   */
+  sumInsured?: number
+  /**
+   * Model pembayaran premi dari Master Data (via rekening LCH atau langsung ke asuransi);
+   * endorsement, pembatalan, dan deklarasi mengikuti polis induk (Harry, 4 Desember 2026).
+   */
+  paymentModel?: string | null
   brokeragePct: number
   remarks: string | null
   groupingInsured: string | null
@@ -174,6 +184,10 @@ export const RECAP_HEADERS = [
   "Margin_Rate",
   // Jatuh tempo cicilan baris ini untuk polis dengan premi installment (Agus, 26 November 2026).
   "Jatuh Tempo Cicilan",
+  // Sum insured bagian asuransi di baris COMM, dan model pembayaran premi (Harry, 4 Desember 2026).
+  "Sum_Insured_OC",
+  "Sum_Insured",
+  "Model Pembayaran Premi",
   // Tanda data produksi yang kemungkinan dobel; datanya tetap ditulis (Agus, 22 November 2026).
   "Cek Dobel",
 ] as const
@@ -269,6 +283,8 @@ interface InsurerLine {
   insurer: RecapPolicy["insurers"][number]
   rate: number
   gross: number
+  /** Sum insured bagian asuransi ini sesuai share. */
+  sumInsured: number
   discount: number
   commission: number
   fee: number
@@ -307,6 +323,7 @@ function insurerLines(policies: readonly RecapPolicy[], fx: Record<string, numbe
         insurer,
         rate,
         gross,
+        sumInsured: ((policy.sumInsured ?? 0) * insurer.share) / 100,
         // Diskon ditulis negatif seperti komisi dan fee: potongan dari premi bruto.
         discount: -((policy.discount ?? 0) * insurer.share) / 100,
         // Brokerage dan fee sebelum PPN, sama dengan placing (Agus dan Harry, 22 November 2026).
@@ -413,6 +430,9 @@ function baseRow(line: InsurerLine): RecapRow {
     Margin_Rate_OC: 0,
     Margin_Rate: 0,
     "Jatuh Tempo Cicilan": "",
+    Sum_Insured_OC: 0,
+    Sum_Insured: 0,
+    "Model Pembayaran Premi": p.paymentModel ?? "",
     "Cek Dobel": "",
   }
 }
@@ -455,6 +475,9 @@ export function recapRows(policies: RecapPolicy[], fx: Record<string, number> = 
         ...base,
         Premium_Gross_OC: gross,
         Premium_Gross: idr(line.gross),
+        // Sum insured hanya di baris COMM, seperti premi, supaya jumlahnya tidak dobel.
+        Sum_Insured_OC: roundCents(line.sumInsured),
+        Sum_Insured: idr(line.sumInsured),
         Premium_Discount_OC: roundCents(line.discount),
         Premium_Discount: idr(line.discount),
         Premium_Commission_OC: roundCents(line.commission),
@@ -563,10 +586,17 @@ function splitInstallments(
         allocated[r].set(key, roundCents(before + share))
         part[column] = share
       }
+      // Sum insured tidak dicicil: ditulis penuh di cicilan pertama saja.
+      if (i > 0) {
+        for (const key of FIRST_INSTALLMENT_ONLY) part[key] = 0
+      }
       return part
     })
   })
 }
+
+/** Kolom yang tidak dibagi per cicilan: hanya ditulis di baris cicilan pertama. */
+const FIRST_INSTALLMENT_ONLY = ["Sum_Insured_OC", "Sum_Insured"] as const
 
 const MONEY = new Set<string>([
   "Premium_Gross_OC",
@@ -586,7 +616,12 @@ const MONEY = new Set<string>([
 export const RECAP_COLUMNS: ExportColumn<RecapRow>[] = RECAP_HEADERS.map((header) => ({
   header,
   value: (row: RecapRow) => row[header],
-  type: MONEY.has(header) ? "money" : header === "rate" || header === "Percentage" ? "number" : "text",
+  type:
+    MONEY.has(header) || (FIRST_INSTALLMENT_ONLY as readonly string[]).includes(header)
+      ? "money"
+      : header === "rate" || header === "Percentage"
+        ? "number"
+        : "text",
   numFmt: header === "Percentage" ? "0.00%" : undefined,
   width:
     header === "aname" || header === "Object" || header === "Cek Dobel"
@@ -633,6 +668,11 @@ export const RECAP_POLICY_HEADERS = [
   "spil/non spil",
   "source file",
   "Group New Source Rev",
+  // Via rekening LCH atau langsung ke asuransi (Harry, 4 Desember 2026).
+  "Model Pembayaran Premi",
+  // Sum insured bagian asuransi sesuai share (Harry, 4 Desember 2026); upload memakai kolom TSI.
+  "Sum_Insured_OC",
+  "Sum_Insured_IDR",
   "Premium_Gross_OC",
   "Premium_Gross_IDR",
   "Premium_Discount_OC",
@@ -694,6 +734,9 @@ export function recapPolicyRows(
       "spil/non spil": base["spil/non spil"],
       "source file": base["source file"],
       "Group New Source Rev": base["Group New Source Rev"],
+      "Model Pembayaran Premi": base["Model Pembayaran Premi"],
+      Sum_Insured_OC: roundCents(line.sumInsured),
+      Sum_Insured_IDR: idr(line.sumInsured),
       Premium_Gross_OC: roundCents(line.gross),
       Premium_Gross_IDR: idr(line.gross),
       Premium_Discount_OC: roundCents(line.discount),
@@ -711,7 +754,12 @@ export function recapPolicyRows(
   })
 }
 
-const POLICY_TEXT = new Set<string>(RECAP_POLICY_HEADERS.slice(0, 17))
+const POLICY_TEXT = new Set<string>(
+  RECAP_POLICY_HEADERS.slice(0, RECAP_POLICY_HEADERS.indexOf("Sum_Insured_OC"))
+)
+
+/** Kolom sum insured Per Polis (bagian asuransi); template upload memakai kolom TSI polis. */
+export const RECAP_POLICY_SUM_INSURED: readonly string[] = ["Sum_Insured_OC", "Sum_Insured_IDR"]
 
 export const RECAP_POLICY_COLUMNS: ExportColumn<RecapPolicyRow>[] = RECAP_POLICY_HEADERS.map(
   (header) => ({
@@ -788,6 +836,8 @@ export const RECAP_NOTES = [
   "spil/non spil: SPIL bila klien polis ditandai SPIL Program di Database Klien; selain itu Non SPIL.",
   "source file: Placement untuk polis dari placing slip, Policy Database untuk polis yang diinput langsung, Deklarasi MOP untuk deklarasi.",
   "Object: objek pertanggungan dari baris Interest slip (kendaraan, barang, alat), atau lokasi risiko polis bila tidak ada.",
+  "Sum_Insured_OC dan Sum_Insured (IDR): sum insured bagian asuransi sesuai share, hanya di baris COMM dan di cicilan pertama, jadi jumlahnya tidak dobel. Endorsement dan pembatalan berisi tambahan atau pengurangan UP; deklarasi MOP berisi nilai deklarasi.",
+  "Model Pembayaran Premi: premi dibayar klien via rekening LCH atau langsung ke asuransi, isian polis Baru dan Renewal (pilihan di Master Data > Model Pembayaran Premi). Endorsement, pembatalan, dan deklarasi mengikuti polis induknya; kosong berarti belum diisi.",
   "Per Polis: format alternatif Team LCH, satu baris per polis per asuransi dengan kolom nilai per sub akun.",
   "Beban komisi: sharing brokerage ke LCH Singapore (isian Sharing Komisi LCH Singapore di placing slip/polis) ditulis sebagai baris EXPENSE / COMM EXPENSE dengan sub akun comm exp LCH Insurance Brokers Pte Ltd, dan kolom EXPENSE-COMMISIONS di sheet Per Polis.",
   "MARKETING-DISCOUNT BEBAN LCH: additional discount Quotation di polis (persen dari gross premium), ditanggung LCH dan tidak mengurangi premi ke asuransi. Polis yang dibayar penuh LCH (discount + additional discount 100%) juga memasukkan admin cost dan stamp duty. Ditulis sebagai baris EXPENSE dan kolom MARKETING-DISCOUNT BEBAN LCH di sheet Per Polis.",

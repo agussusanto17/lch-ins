@@ -189,6 +189,7 @@ export function PolicyDatabase({
       cobs: masterOptions.cobs,
       insurers: formOptions.insurers,
       currencies: formOptions.currencies.map((c) => c.code),
+      paymentModels: formOptions.paymentModels,
       clients: clientOptions,
       policies,
       // NEW bersertifikat di bawah polis MOP adalah deklarasi; di polis lain, bagian polis.
@@ -239,6 +240,20 @@ export function PolicyDatabase({
   const rows = tab === "all" ? base : base.filter((p) => p.type === tab)
   const totalPremium = rows.reduce((a, p) => a + premiumIdr(p), 0)
   const policyNoById = new Map(policies.map((p) => [p.id, p.policyNo]))
+  const policyById = new Map(policies.map((p) => [p.id, p]))
+  const paymentModelName = new Map(formOptions.paymentModels.map((m) => [m.id, m.name]))
+  // Model pembayaran premi diisi di polis Baru dan Renewal; endorsement, pembatalan, dan deklarasi
+  // mengikuti polis induknya (Harry, 4 Desember 2026).
+  const paymentModelOf = (p: Policy) => {
+    let current: Policy | undefined = p
+    for (let depth = 0; current && depth < 3; depth++) {
+      if (current.type === "Baru" || current.type === "Renewal") {
+        return current.paymentModelId ? (paymentModelName.get(current.paymentModelId) ?? "") : ""
+      }
+      current = current.parentPolicyId ? policyById.get(current.parentPolicyId) : undefined
+    }
+    return ""
+  }
   // "renewal dari …", "endorsement …", atau "pembatalan …" di bawah no. polis.
   const parentNote = (p: Policy) =>
     parentPolicyNote({
@@ -328,6 +343,7 @@ export function PolicyDatabase({
               brokeragePct: p.brokeragePct,
               cobOjkClassId: p.cobOjkClassId,
               placementLocationId: p.placementLocationId,
+              paymentModelId: p.paymentModelId ?? null,
               groupingInsured: p.groupingInsured,
               sumInsured: p.sumInsured,
               inceptionDate: p.expiryDate,
@@ -441,6 +457,8 @@ export function PolicyDatabase({
         value: (p) => installmentScheduleText(p),
         width: 48,
       },
+      // Via rekening LCH atau langsung ke asuransi (Harry, 4 Desember 2026).
+      { header: "Model Pembayaran Premi", value: (p) => paymentModelOf(p), width: 24 },
       // Deklarasi MOP: premi tagihan ke klien dan margin (Agus, 22 November 2026).
       { header: "Premi Tagihan ke Klien", value: (p) => p.clientPremium ?? null, type: "money" },
       { header: "Margin", value: (p) => declarationMargin(p), type: "money" },

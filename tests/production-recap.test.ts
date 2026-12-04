@@ -55,9 +55,10 @@ function policy(over: Partial<RecapPolicy> = {}): RecapPolicy {
 
 test("the recap has the 49 headers of the LCH sample, in order, then the MOP rate margin", () => {
   // 49 kolom contoh LCH, lalu dua kolom margin rate deklarasi MOP (Agus, 20 November 2026), kolom
-  // Jatuh Tempo Cicilan (Agus, 26 November 2026), dan kolom Cek Dobel (Agus, 22 November 2026).
-  assert.equal(RECAP_HEADERS.length, 53)
-  assert.equal(RECAP_COLUMNS.length, 53)
+  // Jatuh Tempo Cicilan (Agus, 26 November 2026), sum insured dan model pembayaran premi (Harry,
+  // 4 Desember 2026), dan kolom Cek Dobel (Agus, 22 November 2026).
+  assert.equal(RECAP_HEADERS.length, 56)
+  assert.equal(RECAP_COLUMNS.length, 56)
   assert.equal(RECAP_HEADERS.at(-1), "Cek Dobel")
   assert.deepEqual(RECAP_HEADERS.slice(0, 5), ["refno", "voucher", "thn", "mth", "insured"])
   assert.equal(RECAP_HEADERS[30], "RM_Fee_OC")
@@ -66,6 +67,9 @@ test("the recap has the 49 headers of the LCH sample, in order, then the MOP rat
     "Margin_Rate_OC",
     "Margin_Rate",
     "Jatuh Tempo Cicilan",
+    "Sum_Insured_OC",
+    "Sum_Insured",
+    "Model Pembayaran Premi",
     "Cek Dobel",
   ])
 })
@@ -324,7 +328,10 @@ test("Per Polis sheet: one row per policy per insurer with a value column per su
     [600_000, -60_000, -90_000, -60_000, -90_000, 0, -240_000]
   )
   assert.equal(rows[1].EF_IDR, 0)
-  assert.deepEqual(RECAP_POLICY_HEADERS.slice(17, 21), [
+  assert.deepEqual(RECAP_POLICY_HEADERS.slice(17, 24), [
+    "Model Pembayaran Premi",
+    "Sum_Insured_OC",
+    "Sum_Insured_IDR",
     "Premium_Gross_OC",
     "Premium_Gross_IDR",
     "Premium_Discount_OC",
@@ -491,3 +498,58 @@ test("premi installment: satu baris per cicilan, nilai dibagi sesuai persen", ()
   assert.equal(recapPolicyRows([p]).length, 1)
 })
 
+
+test("sum insured bagian asuransi di baris COMM dan cicilan pertama; model pembayaran premi di semua baris", () => {
+  // Harry, 4 Desember 2026: kolom sum insured dan keterangan premi via LCH atau langsung ke asuransi.
+  const p = policy({
+    currency: "USD",
+    sumInsured: 2_000_000,
+    paymentModel: "Via rekening LCH",
+    insurers: [
+      { insurer: "PT Asuransi Multi Artha Guna Tbk", share: 60, additionalFeePct: 10 },
+      { insurer: "PT Asuransi Sinar Mas", share: 40, additionalFeePct: 0 },
+    ],
+  })
+  const rows = recapRows([p], { USD: 16_000 })
+  // MAG: baris COMM dan EF; Sinar Mas: baris COMM.
+  assert.deepEqual(
+    rows.map((r) => [r.asuransi, r["sub akun pnl"], r.Sum_Insured_OC, r.Sum_Insured, r["Model Pembayaran Premi"]]),
+    [
+      ["PT Asuransi Multi Artha Guna Tbk", "COMM", 1_200_000, 19_200_000_000, "Via rekening LCH"],
+      ["PT Asuransi Multi Artha Guna Tbk", "EF", 0, 0, "Via rekening LCH"],
+      ["PT Asuransi Sinar Mas", "COMM", 800_000, 12_800_000_000, "Via rekening LCH"],
+    ]
+  )
+  // Jumlah kolom sum insured = TSI polis, tidak dobel.
+  assert.equal(rows.reduce((s, r) => s + (r.Sum_Insured_OC as number), 0), 2_000_000)
+
+  // Premi installment: sum insured tidak dicicil, hanya di cicilan pertama.
+  const installments = recapRows([
+    policy({
+      sumInsured: 500_000_000,
+      premiumInstallments: [
+        { no: 1, dueDate: "2026-11-01", pct: 50 },
+        { no: 2, dueDate: "2027-05-01", pct: 50 },
+      ],
+    }),
+  ])
+  assert.deepEqual(
+    installments.map((r) => [r.Instl, r.Premium_Gross_OC, r.Sum_Insured_OC, r.Sum_Insured]),
+    [
+      [1, 500_000, 500_000_000, 500_000_000],
+      [2, 500_000, 0, 0],
+    ]
+  )
+  // Belum diisi: kosong.
+  assert.equal(recapRows([policy()])[0]["Model Pembayaran Premi"], "")
+
+  // Per Polis: sum insured bagian asuransi dan model pembayaran premi per baris.
+  const perPolicy = recapPolicyRows([p], { USD: 16_000 })
+  assert.deepEqual(
+    perPolicy.map((r) => [r.Sum_Insured_OC, r.Sum_Insured_IDR, r["Model Pembayaran Premi"]]),
+    [
+      [1_200_000, 19_200_000_000, "Via rekening LCH"],
+      [800_000, 12_800_000_000, "Via rekening LCH"],
+    ]
+  )
+})

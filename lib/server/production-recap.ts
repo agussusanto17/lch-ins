@@ -52,11 +52,14 @@ export async function listProductionRecap(start: string, end: string): Promise<R
           groupingInsured: true,
           cobOjkClass: { select: { name: true } },
           placementLocation: { select: { name: true } },
+          paymentModel: { select: { name: true } },
+          policyType: { select: { code: true, name: true } },
           parentPolicy: {
             select: {
               groupingInsured: true,
               cobOjkClass: { select: { name: true } },
               placementLocation: { select: { name: true } },
+              paymentModel: { select: { name: true } },
             },
           },
         },
@@ -76,6 +79,7 @@ export async function listProductionRecap(start: string, end: string): Promise<R
       },
       cobOjkClass: { select: { name: true } },
       placementLocation: { select: { name: true } },
+      paymentModel: { select: { name: true } },
       insurers: {
         select: {
           sharePct: true,
@@ -92,6 +96,7 @@ export async function listProductionRecap(start: string, end: string): Promise<R
   return rows.map((row) => {
     const parent = row.parentPolicy
     const type = systemValueFromRow(POLICY_TYPE_CODES, row.policyType, "Baru")
+    const parentType = parent ? systemValueFromRow(POLICY_TYPE_CODES, parent.policyType, "Baru") : null
     return {
       policyNo: row.policyNo,
       parentPolicyNo: parent?.policyNo ?? null,
@@ -127,6 +132,15 @@ export async function listProductionRecap(start: string, end: string): Promise<R
       stampDuty: Number(row.stampDuty),
       premiumInstallments: cleanInstallments(row.premiumInstallments),
       clientPremium: row.clientPremium == null ? null : Number(row.clientPremium),
+      sumInsured: Number(row.sumInsured),
+      // Diisi di polis Baru dan Renewal; endorsement, pembatalan, dan deklarasi mengikuti polis
+      // induknya (Harry, 4 Desember 2026).
+      paymentModel:
+        type === "Baru" || type === "Renewal"
+          ? (row.paymentModel?.name ?? null)
+          : parentType === "Baru" || parentType === "Renewal"
+            ? (parent?.paymentModel?.name ?? null)
+            : (parent?.parentPolicy?.paymentModel?.name ?? null),
       brokeragePct: Number(row.brokeragePct),
       remarks: row.remarks,
       // Endorsement, pembatalan, dan deklarasi yang kosong memakai grouping polis induknya; polis

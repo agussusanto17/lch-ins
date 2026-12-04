@@ -10,6 +10,7 @@ import {
   fillPolicyImportTemplate,
   matchCob,
   matchInsurer,
+  matchPaymentModel,
   parseRecapDate,
   policiesFromRows,
   POLICY_TEMPLATE_EXTRA,
@@ -21,6 +22,7 @@ import {
 } from "../lib/policy-import"
 import {
   RECAP_POLICY_HEADERS,
+  RECAP_POLICY_SUM_INSURED,
   recapPolicyRows,
   recapRows,
   type RecapPolicy,
@@ -75,6 +77,8 @@ const context = (policies: ExistingPolicy[] = []): PolicyImportContext => ({
 })
 
 const HEADERS = [...RECAP_POLICY_HEADERS, ...POLICY_TEMPLATE_EXTRA] as string[]
+/** Template upload: tanpa kolom sum insured bagian asuransi, TSI polis di kolom TSI. */
+const TEMPLATE_HEADERS = HEADERS.filter((h) => !RECAP_POLICY_SUM_INSURED.includes(h))
 
 /** Kolom nilai wajib (Harry, 4 Desember 2026) yang di file diisi 0 bila tidak ada. */
 const ZERO_REQUIRED: Record<string, number> = { Premium_Discount_OC: 0, Commission_OC: 0, EF_OC: 0 }
@@ -413,10 +417,10 @@ test("file tanpa kolom wajib ditolak; template berisi kolom Per Polis dan petunj
   await read.xlsx.load(await wb.xlsx.writeBuffer())
   assert.deepEqual(read.worksheets.map((w) => w.name), ["Per Polis", "Petunjuk"])
   const headers = (read.getWorksheet("Per Polis")!.getRow(1).values as unknown[]).slice(1)
-  assert.deepEqual(headers, HEADERS)
+  assert.deepEqual(headers, TEMPLATE_HEADERS)
   // Kolom yang diisi sistem berwarna abu-abu, kolom wajib kuning.
   const fill = (h: string) => {
-    const cell = read.getWorksheet("Per Polis")!.getRow(1).getCell(HEADERS.indexOf(h) + 1)
+    const cell = read.getWorksheet("Per Polis")!.getRow(1).getCell(TEMPLATE_HEADERS.indexOf(h) + 1)
     return (cell.fill as { fgColor?: { argb?: string } } | undefined)?.fgColor?.argb
   }
   assert.equal(fill("Premium_Gross_IDR"), "FFE7E6E6")
@@ -643,4 +647,51 @@ test("polis tanpa premi: share dibagi rata, sponsorship tetap tercatat", () => {
   assert.equal(d.premium, 0)
   assert.equal(d.sponsorshipAmount, 793_500)
   assert.deepEqual(d.insurers.map((i) => [i.insurer, i.share]), [[MAG, 100]])
+})
+
+test("Model Pembayaran Premi dari file: nama, kode, atau singkatan Master Data; hanya NEW dan RENEWAL", () => {
+  // Harry, 4 Desember 2026: keterangan premi dibayar langsung ke asuransi atau via LCH.
+  const models = [
+    { code: "via_lch", name: "Via rekening LCH" },
+    { code: "direct", name: "Langsung ke asuransi" },
+  ]
+  assert.equal(matchPaymentModel("Via rekening LCH", models), "via_lch")
+  assert.equal(matchPaymentModel("VIA LCH", models), "via_lch")
+  assert.equal(matchPaymentModel("via_lch", models), "via_lch")
+  assert.equal(matchPaymentModel("Langsung ke asuransi", models), "direct")
+  assert.equal(matchPaymentModel("Direct", models), "direct")
+  assert.equal(matchPaymentModel("Transfer", models), null)
+  assert.equal(matchPaymentModel("", models), null)
+  // Singkatan hanya dipakai bila kodenya ada di Master Data.
+  assert.equal(matchPaymentModel("Direct", [models[0]]), null)
+
+  const rows = [
+    HEADERS,
+    // Kolom sum insured Per Polis (bagian asuransi) diabaikan, bukan kolom nilai tak dikenal.
+    row({ ...base, Premium_Gross_OC: 10_000_000, Sum_Insured_OC: 5_000_000, "Model Pembayaran Premi": "Direct" }),
+    row({
+      ...base,
+      tipe: "ENDORSE",
+      CERTIFICATENO: "PAR/2026/0001-END1",
+      "Tanggal Berlaku": "03/01/2026",
+      Premium_Gross_OC: 1_000_000,
+      "Model Pembayaran Premi": "Via LCH",
+    }),
+    row({ ...base, policyno: "PAR/2026/0002", Premium_Gross_OC: 1_000_000, "Model Pembayaran Premi": "Kartu kredit" }),
+  ]
+  const result = policiesFromRows(rows, { ...context(), paymentModels: models })
+  assert.deepEqual(result.fileErrors, [])
+  assert.deepEqual(result.errors, [
+    'Baris 4: Model Pembayaran Premi "Kartu kredit" tidak ada di Master Data (Via rekening LCH atau Langsung ke asuransi)',
+  ])
+  // Endorsement mengikuti polis induknya di report, jadi tidak menyimpan isian sendiri.
+  assert.deepEqual(
+    result.drafts.map((d) => [d.policyNo, d.paymentModel]),
+    [
+      ["PAR/2026/0001", "direct"],
+      ["PAR/2026/0001-END1", null],
+    ]
+  )
+  // Sum insured polis tetap dari kolom TSI, bukan kolom bagian asuransi.
+  assert.equal(result.drafts[0].sumInsured, 0)
 })

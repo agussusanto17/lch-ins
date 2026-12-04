@@ -110,6 +110,7 @@ const policyInputSchema = z
     riskLocation: z.string(),
     cobOjkClassId: z.uuid("Klasifikasi OJK tidak valid").nullable().optional(),
     placementLocationId: z.uuid("Lokasi penempatan tidak valid").nullable().optional(),
+    paymentModelId: z.uuid("Pembayaran premi tidak valid").nullable().optional(),
     groupingInsured: z.string().trim().max(200, "Grouping insured maksimal 200 karakter").optional(),
     // Kosong berarti premi belum dibayar.
     premiumPaidDate: isoDate.nullable().optional(),
@@ -270,6 +271,8 @@ const importDraftSchema = z
     insuredName: z.string().trim().min(1, "Tertanggung wajib diisi").max(500, "Tertanggung maksimal 500 karakter"),
     clientId: z.uuid("Klien tidak valid").nullable(),
     groupingInsured: z.string().trim().max(200, "Grouping insured maksimal 200 karakter"),
+    // Kode lookup payment_model (Harry, 4 Desember 2026).
+    paymentModel: z.string().trim().max(50).nullable().default(null),
     cob: z.string().trim().min(1, "COB wajib diisi"),
     typeOfCover: z.string().trim().max(200),
     inceptionDate: isoDate,

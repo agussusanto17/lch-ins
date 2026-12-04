@@ -172,6 +172,7 @@ const FIELD_LABELS: Record<string, string> = {
   insurerId: "Asuransi",
   cobOjkClassId: "Klasifikasi OJK",
   placementLocationId: "Lokasi penempatan",
+  paymentModelId: "Model pembayaran premi",
   wordingFormId: "Wording",
   vehicleBrandId: "Merek kendaraan",
   brandId: "Merek kendaraan",
