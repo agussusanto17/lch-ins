@@ -164,11 +164,11 @@ export function ClosingSummaryPanel({
                     ? "Referral fee"
                     : `Referral fee ${num(slip.referralFeePct || 0, 2)}%`
                 }
-                hint={
+                hint={`${
                   slip.referralFeeAmount
                     ? "Nominal dari brokerage; beban marketing LCH"
                     : "Dari brokerage sebelum PPN; beban marketing LCH"
-                }
+                }${slip.referralFeeRecipient?.trim() ? ` · ke ${slip.referralFeeRecipient.trim()}` : ""}`}
                 value={`− ${money(s.referralFee, currency)}`}
               />
             ) : null}

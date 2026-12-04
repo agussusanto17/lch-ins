@@ -500,6 +500,7 @@ export function PolicyDatabase({
         value: (p) => p.referralFeeAmount || null,
         type: "money",
       },
+      { header: "Penerima Referral Fee", value: (p) => p.referralFeeRecipient ?? "" },
       // Persen per asuransi tertimbang share; nominal = premi × persen (Harry, 12 November 2026).
       {
         header: "Additional Fee (%)",

@@ -94,4 +94,5 @@ export const AFTER_CUTOFF_FIELDS = [
   "lokasi penempatan",
   "model pembayaran premi",
   "polis nota EF MAG",
+  "penerima referral fee",
 ] as const

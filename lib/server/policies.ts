@@ -127,6 +127,7 @@ function toPolicyRecord(
     includeVat: row.includeVat,
     commissionShareSgPct: Number(row.commissionShareSgPct),
     referralFeePct: Number(row.referralFeePct),
+    referralFeeRecipient: row.referralFeeRecipient ?? null,
     additionalFee: Number(row.additionalFee),
     additionalFeePct: weightedFeePct(insurers),
     // Isian form polis satu asuransi; co-insurance memakai status per asuransi.
@@ -185,6 +186,7 @@ function auditSnapshot(p: PolicyRecord) {
     brokeragePct: p.brokeragePct,
     commissionShareSgPct: p.commissionShareSgPct ?? 0,
     referralFeePct: p.referralFeePct ?? 0,
+    referralFeeRecipient: p.referralFeeRecipient ?? null,
     additionalFee: p.additionalFee ?? 0,
     additionalFeePanel: additionalFeePanelText(p.insurers),
     rate: p.rate ?? null,
@@ -375,6 +377,7 @@ async function policyData(tx: Tx, input: PolicyInput) {
     // Referral fee persen dari brokerage, dari slip atau form polis (Agus, 4 Desember 2026). Polis
     // memakai salah satu: nominal (referralFeeAmount) diutamakan.
     referralFeePct: input.referralFeeAmount ? 0 : (input.referralFeePct ?? 0),
+    referralFeeRecipient: recipientData(input),
     // Nominal = premi × fee (%) per asuransi (Harry, 12 November 2026), jadi
     // ikut berubah bersama premi, termasuk premi negatif pada pembatalan.
     additionalFee: additionalFeeFor(premium, insurerRows(input)),
@@ -1045,7 +1048,17 @@ async function afterCutoffData(tx: Tx, input: PolicyInput, before: PolicyRecord)
       type === "Endorsement" || type === "Cancellation" || type === "Deklarasi"
         ? input.remarks?.trim() || null
         : null,
+    referralFeeRecipient: recipientData(input),
   } satisfies Prisma.PolicyUncheckedUpdateInput
+}
+
+/**
+ * Nama penerima referral fee, isian bebas (Agus, 4 Desember 2026). Undefined membiarkan nilai
+ * tersimpan, untuk pemanggil yang tidak mengirimnya.
+ */
+function recipientData(input: Pick<PolicyInput, "referralFeeRecipient">) {
+  if (input.referralFeeRecipient === undefined) return undefined
+  return input.referralFeeRecipient?.trim() || null
 }
 
 async function createPolicyIn(tx: Tx, input: PolicyInput, userId: string): Promise<PolicyRecord> {

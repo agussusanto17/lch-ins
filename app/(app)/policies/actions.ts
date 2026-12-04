@@ -104,6 +104,12 @@ const policyInputSchema = z
       .max(100, "Referral fee maksimal 100% dari brokerage")
       .optional(),
     referralFeeAmount: z.number().finite("Nilai harus angka").optional(),
+    // Nama penerima referral fee, isian bebas (Agus, 4 Desember 2026).
+    referralFeeRecipient: z
+      .string()
+      .max(200, "Nama penerima referral fee maksimal 200 karakter")
+      .nullable()
+      .optional(),
     // Nominal fee dihitung server dari premi dan fee (%) per asuransi.
     additionalFee: z.number().optional(),
     additionalFeePct: z.number().min(0, "Additional fee tidak boleh negatif").max(100, "Additional fee maksimal 100%").optional(),

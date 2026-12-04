@@ -660,14 +660,15 @@ export function PolicyForm({
     }
     const renewal = draft.type === "Renewal"
     set({
-      // Deklarasi ikut slip open cover, additional discount, dan referral fee persen polis MOP-nya
-      // (4 Desember 2026).
+      // Deklarasi ikut slip open cover, additional discount, dan referral fee persen serta penerimanya
+      // dari polis MOP-nya (4 Desember 2026).
       ...(declaration
         ? {
             placingSlipId: parent.placingSlipId,
             additionalDiscountPct: parent.additionalDiscountPct ?? 0,
             referralFeePct: parent.referralFeePct ?? 0,
             referralFeeAmount: 0,
+            referralFeeRecipient: parent.referralFeeRecipient ?? null,
           }
         : {}),
       parentPolicyId: parent.id,
@@ -1660,6 +1661,24 @@ export function PolicyForm({
             onChange={(v) => set({ premiumPaidDate: v || null })}
             description="Kosongkan kalau premi belum dibayar. Tampil sebagai info saat klaim dicatat."
           />
+          {/* Nama penerima referral fee, isian bebas (Agus, 4 Desember 2026). Bisa dikoreksi kapan
+              saja, juga untuk polis dari slip dan setelah cut off, karena tidak mengubah nilai. */}
+          {draft.referralFeePct || draft.referralFeeAmount || draft.referralFeeRecipient ? (
+            <TextField
+              id="policy-referral-fee-recipient"
+              label="Penerima Referral Fee"
+              maxLength={200}
+              value={draft.referralFeeRecipient ?? ""}
+              onChange={(v) => set({ referralFeeRecipient: v })}
+              placeholder="Nama orang atau perusahaan"
+              error={errors.referralFeeRecipient}
+              description={
+                draft.placingSlipId
+                  ? "Dari slip, bisa dikoreksi di sini. Ditulis di kolom sub akun comm exp baris MARKETING-REFERRAL FEE Rekap Produksi."
+                  : "Isian bebas. Ditulis di kolom sub akun comm exp baris MARKETING-REFERRAL FEE Rekap Produksi."
+              }
+            />
+          ) : null}
           {efMag || draft.efNotePolicyId ? (
             <SearchSelect
               className="sm:col-span-2"

@@ -447,6 +447,11 @@ const placingSlipSchema = z.object({
     .max(100, "Referral fee maksimal 100% dari brokerage")
     .optional(),
   referralFeeAmount: z.coerce.number().min(0, "Referral fee tidak boleh negatif").optional(),
+  // Nama penerima referral fee, isian bebas (Agus, 4 Desember 2026).
+  referralFeeRecipient: z
+    .string()
+    .max(200, "Nama penerima referral fee maksimal 200 karakter")
+    .nullish(),
   // Premi installment 2 sampai 10 kali (Agus, 20 November 2026); server memeriksa jumlah persen.
   premiumInstallments: z
     .array(

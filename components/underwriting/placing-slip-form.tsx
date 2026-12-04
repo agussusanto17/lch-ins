@@ -3059,6 +3059,21 @@ function SlipEditor({
                   Kosong bila tidak ada. Tidak dicetak di dokumen; tercatat sebagai beban
                   MARKETING-REFERRAL FEE di Rekap Produksi.
                 </p>
+                {/* Nama penerima referral fee, isian bebas (Agus, 4 Desember 2026). */}
+                <Field>
+                  <FieldLabel htmlFor="referral-fee-recipient">Penerima Referral Fee</FieldLabel>
+                  <Input
+                    id="referral-fee-recipient"
+                    maxLength={200}
+                    value={slip.referralFeeRecipient ?? ""}
+                    placeholder="Nama orang atau perusahaan"
+                    onChange={(e) => set({ referralFeeRecipient: e.target.value })}
+                  />
+                </Field>
+                <p className="text-xs text-muted-foreground sm:col-span-2 sm:pt-7">
+                  Isian bebas, tidak dicetak. Ikut ke polis dan ditulis di kolom sub akun comm exp
+                  baris MARKETING-REFERRAL FEE di Rekap Produksi.
+                </p>
               </div>
               {usesAdditionalFee(slip.cob) ? (
                 // Harry, 12 November 2026: additional fee berupa persen, diisi
