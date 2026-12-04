@@ -2,7 +2,7 @@
 
 - **Tanggal:** 2026-12-04
 - **Branch:** `feat/grouping-insured-master`
-- **PR:** (diisi setelah PR dibuka)
+- **PR:** #354
 - **Dikerjakan oleh:** Agus Susanto dengan Claude Code
 
 ## Latar belakang
