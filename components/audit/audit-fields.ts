@@ -173,6 +173,7 @@ const FIELD_LABELS: Record<string, string> = {
   cobOjkClassId: "Klasifikasi OJK",
   placementLocationId: "Lokasi penempatan",
   paymentModelId: "Model pembayaran premi",
+  efNotePolicyId: "Polis nota EF MAG",
   wordingFormId: "Wording",
   vehicleBrandId: "Merek kendaraan",
   brandId: "Merek kendaraan",

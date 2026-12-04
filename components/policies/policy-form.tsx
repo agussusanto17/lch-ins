@@ -41,6 +41,7 @@ import {
   sumPercent,
   sgCommissionShare,
   vatAdded,
+  MAG_FEE_SUB_ACCOUNT,
   withFeeSubAccounts,
 } from "@/lib/calc"
 import {
@@ -140,6 +141,7 @@ function emptyDraft(): Draft {
     cobOjkClassId: null,
     placementLocationId: null,
     paymentModelId: null,
+    efNotePolicyId: null,
     groupingInsured: "",
     premiumPaidDate: null,
     remarks: null,
@@ -439,6 +441,24 @@ export function PolicyForm({
           },
         ]
   const feeRows = withFeeSubAccounts(panelRows, masterOptions.insurers)
+  // EF MAG bisa dibayar sebagai komisi lewat nota manual atas nama polis lain (Rekap Produksi
+  // versi 2, Harry dan Agus, 4 Desember 2026). Pilihan: polis Baru/Renewal lain yang memakai MAG.
+  const efMag = feeRows.some((r) => r.feeSubAccountCode === MAG_FEE_SUB_ACCOUNT && (r.additionalFeePct ?? 0) > 0)
+  const efNoteItems = React.useMemo(
+    () =>
+      policies
+        .filter(
+          (p) =>
+            p.id === draft.efNotePolicyId ||
+            (p.id !== policy?.id &&
+              (p.type === "Baru" || p.type === "Renewal") &&
+              withFeeSubAccounts(p.insurers, masterOptions.insurers).some(
+                (r) => r.feeSubAccountCode === MAG_FEE_SUB_ACCOUNT
+              ))
+        )
+        .map((p) => ({ label: `${p.policyNo} · ${p.insuredName}`, value: p.id })),
+    [policies, policy?.id, draft.efNotePolicyId, masterOptions.insurers]
+  )
   const feeNominal = additionalFeeFor(draft.premium, feeRows)
   const feeVat = additionalFeeVatFor(draft.premium, feeRows)
   // Excl. VAT: PPN 2,2% ditambahkan di atas brokerage dan fee (Agus, 20 November 2026).
@@ -1490,6 +1510,22 @@ export function PolicyForm({
             onChange={(v) => set({ premiumPaidDate: v || null })}
             description="Kosongkan kalau premi belum dibayar. Tampil sebagai info saat klaim dicatat."
           />
+          {efMag || draft.efNotePolicyId ? (
+            <SearchSelect
+              className="sm:col-span-2"
+              label="Polis Nota EF MAG"
+              items={efNoteItems}
+              value={draft.efNotePolicyId ?? ""}
+              onValueChange={(v) => set({ efNotePolicyId: v || null })}
+              placeholder="Cari no. polis atau tertanggung"
+              emptyMessage="Polis tidak ada. Pilihan: polis Baru atau Renewal lain dengan asuransi MAG."
+              description={
+                draft.type === "Baru" || draft.type === "Renewal"
+                  ? "EF MAG polis ini dibayar sebagai komisi lewat nota manual atas nama polis lain. Rekap Produksi versi 2 menulisnya sebagai COMM atas nama polis yang dipilih. Boleh diisi belakangan."
+                  : "Kosong berarti ikut polis nota EF MAG polis induk. Dipakai Rekap Produksi versi 2."
+              }
+            />
+          ) : null}
         </div>
 
         <FieldSeparator />

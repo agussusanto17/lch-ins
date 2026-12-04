@@ -141,6 +141,7 @@ function toPolicyRecord(
     cobOjkClassId: row.cobOjkClassId,
     placementLocationId: row.placementLocationId,
     paymentModelId: row.paymentModelId,
+    efNotePolicyId: row.efNotePolicyId,
     groupingInsured: row.groupingInsured ?? "",
     premiumPaidDate: row.premiumPaidDate ? isoDate(row.premiumPaidDate) : null,
     premiumInstallments: cleanInstallments(row.premiumInstallments),
@@ -191,6 +192,7 @@ function auditSnapshot(p: PolicyRecord) {
     cobOjkClassId: p.cobOjkClassId,
     placementLocationId: p.placementLocationId,
     paymentModelId: p.paymentModelId ?? null,
+    efNotePolicyId: p.efNotePolicyId ?? null,
     groupingInsured: p.groupingInsured,
     premiumPaidDate: p.premiumPaidDate ?? null,
     premiumInstallments: installmentAuditLines(p.premiumInstallments).join("\n"),
@@ -391,6 +393,8 @@ async function policyData(tx: Tx, input: PolicyInput) {
       input.type === "Baru" || input.type === "Renewal"
         ? await findPaymentModelId(tx, input.paymentModelId)
         : null,
+    // Nota manual EF MAG atas nama polis lain, untuk Rekap Produksi versi 2 (4 Desember 2026).
+    efNotePolicyId: await findEfNotePolicyId(tx, input.efNotePolicyId),
     groupingInsured: input.groupingInsured?.trim() || null,
     premiumPaidDate: input.premiumPaidDate ? new Date(input.premiumPaidDate) : null,
     premiumInstallments: policyInstallmentsData(input),
@@ -427,6 +431,23 @@ async function findPaymentModelId(tx: Tx, id: string | null | undefined) {
     select: { id: true },
   })
   if (!row) throw new Error("Pembayaran premi tidak ditemukan di master data.")
+  return row.id
+}
+
+/** Polis nota EF MAG: polis Baru atau Renewal yang ada di Policy Database. */
+async function findEfNotePolicyId(tx: Tx, id: string | null | undefined) {
+  if (!id) return null
+  const row = UUID_RE.test(id)
+    ? await tx.policy.findUnique({
+        where: { id },
+        select: { id: true, policyType: { select: { code: true, name: true } } },
+      })
+    : null
+  if (!row) throw new Error("Polis nota EF MAG tidak ditemukan di Policy Database.")
+  const type = systemValueFromRow(POLICY_TYPE_CODES, row.policyType, "Baru")
+  if (type !== "Baru" && type !== "Renewal") {
+    throw new Error("Polis nota EF MAG harus polis Baru atau Renewal.")
+  }
   return row.id
 }
 
@@ -485,6 +506,9 @@ async function checkedPolicyData(tx: Tx, input: PolicyInput, selfId?: string) {
   }
   if (selfId && data.parentPolicyId === selfId) {
     throw new Error("Polis tidak bisa menjadi induk dirinya sendiri.")
+  }
+  if (selfId && data.efNotePolicyId === selfId) {
+    throw new Error("Polis nota EF MAG harus polis lain, bukan polis ini sendiri.")
   }
   await assertParentNotCancelled(tx, data.parentPolicyId, selfId)
   const duplicate = await tx.policy.findUnique({

@@ -14,7 +14,7 @@ test("report tampil sesuai hak akses menu sumbernya", () => {
   assert.deepEqual(
     all.map((g) => [g.division, g.reports.map((r) => r.id)]),
     [
-      ["Produksi", ["rekap-produksi", "produksi-ojk"]],
+      ["Produksi", ["rekap-produksi", "rekap-produksi-v2", "produksi-ojk"]],
       ["Klaim", ["statistik-klaim", "loss-ratio-asuransi", "loss-ratio-akun"]],
       ["Finance", ["reserve-basis", "laporan-mom"]],
     ]
@@ -32,6 +32,7 @@ test("report klaim hanya untuk role yang melihat bagian Klaim di Report Operatio
   // Loss ratio memuat nilai klaim, jadi ikut aturan report klaim.
   assert.deepEqual(ids(["placement"]), [
     "rekap-produksi",
+    "rekap-produksi-v2",
     "produksi-ojk",
     "reserve-basis",
     "laporan-mom",
@@ -45,7 +46,7 @@ test("Finance dan Accounting mengambil report Produksi dan Finance, tanpa report
     assert.deepEqual(
       groups.map((g) => [g.division, g.reports.map((r) => r.id)]),
       [
-        ["Produksi", ["rekap-produksi", "produksi-ojk"]],
+        ["Produksi", ["rekap-produksi", "rekap-produksi-v2", "produksi-ojk"]],
         ["Finance", ["reserve-basis", "laporan-mom"]],
       ],
       role

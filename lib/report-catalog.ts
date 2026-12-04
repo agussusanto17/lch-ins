@@ -8,6 +8,7 @@ import { canSeeReportClaims } from "./access"
 
 export type ReportId =
   | "rekap-produksi"
+  | "rekap-produksi-v2"
   | "statistik-klaim"
   | "produksi-ojk"
   | "loss-ratio-asuransi"
@@ -55,6 +56,16 @@ export const REPORTS: readonly ReportDefinition[] = [
     title: "Rekap Produksi",
     description:
       "Format kolom LCH per polis, per asuransi, dan per unsur pendapatan (COMM, EF, margin), plus sheet Per Polis. Nilai dalam mata uang polis dan IDR.",
+    division: "Produksi",
+    access: "/reports",
+    dateBasis: "tanggal mulai polis",
+  },
+  // Versi 2 (Harry, 4 Desember 2026): EF MAG lewat nota manual atas nama polis lain.
+  {
+    id: "rekap-produksi-v2",
+    title: "Rekap Produksi Versi 2",
+    description:
+      "Seperti Rekap Produksi, tetapi EF MAG ditulis sebagai komisi (COMM) atas nama Polis Nota EF MAG yang dipilih di Policy Database, dan EF asuransi lain sebagai O/I-SPONSORSHIP. Tanpa sheet Per Polis.",
     division: "Produksi",
     access: "/reports",
     dateBasis: "tanggal mulai polis",

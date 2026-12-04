@@ -553,3 +553,141 @@ test("sum insured bagian asuransi di baris COMM dan cicilan pertama; model pemba
     ]
   )
 })
+
+test("versi 2: EF MAG jadi COMM atas nama polis nota, EF asuransi lain jadi O/I-SPONSORSHIP", () => {
+  // Harry dan Agus, 4 Desember 2026: EF MAG dibayar sebagai komisi lewat nota manual atas nama
+  // tertanggung polis lain; EF non-MAG menjadi other income sponsorship.
+  const MAG = "PT Asuransi Multi Artha Guna Tbk"
+  const nota = policy({
+    policyNo: "NOTA/PAR/001",
+    slipNo: null,
+    insuredName: "PT NOTA LAIN",
+    clientName: "PT Nota Lain",
+    clientCodes: { [MAG]: "D45NL00001" },
+    cobCode: "01",
+    cobName: "PROPERTY",
+    coverCode: "0101",
+    coverName: "PAR",
+    periodStart: "2026-03-01",
+    periodEnd: "2027-03-01",
+    productionDate: "2026-03-01",
+    groupingInsured: "GRUP NOTA",
+    paymentModel: "Langsung ke asuransi",
+  })
+  const source = policy({
+    sumInsured: 100_000_000,
+    paymentModel: "Via rekening LCH",
+    insurers: [
+      { insurer: MAG, share: 60, additionalFeePct: 10, feeSubAccount: "EF (MAG)", feeSubAccountCode: "ef_mag" },
+      { insurer: "PT Asuransi Sinar Mas", share: 40, additionalFeePct: 5 },
+    ],
+  })
+  const v1 = recapRows([source])
+  const v2 = recapRows([{ ...source, efNote: nota }], undefined, 2)
+  assert.equal(v2.length, v1.length)
+  const fee = (rows: typeof v1, insurer: string) =>
+    rows.filter((r) => r.asuransi === insurer)[1]
+  const magV1 = fee(v1, MAG)
+  const magV2 = fee(v2, MAG)
+  assert.equal(magV1["sub akun pnl"], "EF (MAG)")
+  assert.deepEqual(
+    [
+      magV2["akun pnl"],
+      magV2["sub akun pnl"],
+      magV2.Premium_Commission_OC,
+      magV2.Premium_Commission,
+      magV2["(Income)/Beban"],
+      magV2.RM_Fee_OC,
+      magV2.Premium_Gross_OC,
+      magV2.Sum_Insured_OC,
+      magV2.Percentage,
+    ],
+    ["INCOME", "COMM", magV1.RM_Fee_OC, magV1.RM_Fee, magV1["(Income)/Beban"], 0, 0, 0, magV1.Percentage]
+  )
+  // Identitas dari polis nota; bulan produksi, asuransi, dan mata uang dari polis asal.
+  assert.deepEqual(
+    [
+      magV2.insured,
+      magV2.aname,
+      magV2.policyno,
+      magV2.cob,
+      magV2.toc,
+      magV2["Grouping Insured"],
+      magV2["Model Pembayaran Premi"],
+      magV2.sdate,
+      magV2.thn,
+      magV2.mth,
+      magV2.asuransi,
+      magV2.currency,
+      magV2.Note,
+    ],
+    [
+      "D45NL00001 - PT Nota Lain",
+      "PT NOTA LAIN",
+      "NOTA/PAR/001",
+      "01 - PROPERTY",
+      "0101 - PAR",
+      "GRUP NOTA",
+      "Langsung ke asuransi",
+      "03/01/2026",
+      2026,
+      11,
+      MAG,
+      "IDR",
+      "EF MAG dari polis 018/LCH-PLCMT/CI-MV/XI/2026 (PT NUSANTARA FLEET SERVICES)",
+    ]
+  )
+  // EF asuransi lain: O/I-SPONSORSHIP atas nama polis asal, nilai di (Income)/Beban.
+  const otherV1 = fee(v1, "PT Asuransi Sinar Mas")
+  const otherV2 = fee(v2, "PT Asuransi Sinar Mas")
+  assert.deepEqual(
+    [otherV2["akun pnl"], otherV2["sub akun pnl"], otherV2["(Income)/Beban"], otherV2.RM_Fee_OC, otherV2.policyno],
+    ["INCOME", "O/I-SPONSORSHIP", otherV1["(Income)/Beban"], 0, "018/LCH-PLCMT/CI-MV/XI/2026"]
+  )
+  // Baris lain sama dengan versi 1, dan jumlah pendapatan tidak berubah.
+  assert.deepEqual(v2[0], v1[0])
+  const total = (rows: typeof v1) => rows.reduce((s, r) => s + (r["(Income)/Beban"] as number), 0)
+  assert.equal(total(v2), total(v1))
+
+  // Polis nota belum dipilih: tetap atas nama polis asal dengan catatan.
+  const pending = fee(recapRows([source], undefined, 2), MAG)
+  assert.deepEqual(
+    [pending["sub akun pnl"], pending.policyno, pending.Note],
+    ["COMM", "018/LCH-PLCMT/CI-MV/XI/2026", "EF MAG: polis nota EF MAG belum dipilih di Policy Database"]
+  )
+
+  // Polis installment: EF MAG dibagi per cicilan polis asal, tetap atas nama polis nota.
+  const installments = recapRows(
+    [
+      {
+        ...source,
+        efNote: nota,
+        premiumInstallments: [
+          { no: 1, dueDate: "2026-11-01", pct: 50 },
+          { no: 2, dueDate: "2027-05-01", pct: 50 },
+        ],
+      },
+    ],
+    undefined,
+    2
+  ).filter((r) => r.policyno === "NOTA/PAR/001")
+  assert.deepEqual(
+    installments.map((r) => [r.Instl, r.Premium_Commission_OC]),
+    [
+      [1, (magV1.RM_Fee_OC as number) / 2],
+      [2, (magV1.RM_Fee_OC as number) / 2],
+    ]
+  )
+})
+
+test("workbook versi 2: sheet Rekap Produksi dan Keterangan, tanpa Per Polis", () => {
+  const wb = new ExcelJS.Workbook()
+  fillProductionRecap(wb, [policy()], { start: "2026-11-01", end: "2026-11-30" }, "2026-12-04", undefined, 2)
+  assert.deepEqual(
+    wb.worksheets.map((ws) => ws.name),
+    ["Rekap Produksi", "Keterangan"]
+  )
+  const notes = wb.getWorksheet("Keterangan")!
+  assert.equal(notes.getCell("A1").value, "Keterangan Rekap Produksi Versi 2")
+  assert.match(String(notes.getCell("A4").value), /^Versi 2/)
+})
