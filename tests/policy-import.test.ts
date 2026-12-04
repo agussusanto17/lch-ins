@@ -13,6 +13,7 @@ import {
   parseRecapDate,
   policiesFromRows,
   POLICY_TEMPLATE_EXTRA,
+  rowRanges,
   stripCode,
   type ExistingPolicy,
   type PolicyImportContext,
@@ -419,14 +420,15 @@ test("baris dobel di file ditandai dan polisnya ditahan, tidak dijumlah", () => 
   // Sebelumnya: satu polis dengan premi 12.500.000 dan brokerage 25%.
   assert.deepEqual(result.drafts, [])
   assert.deepEqual([result.read, result.failed], [4, 4])
+  // Tanpa sertifikat dan cicilan: dobel tidak bisa dibedakan dari cicilan, jadi polisnya ditahan.
   assert.deepEqual(result.duplicateRows, [
-    { row: 4, sameAs: 2, policyNo: "45020126001908" },
-    { row: 5, sameAs: 3, policyNo: "45020126001908" },
+    { row: 4, sameAs: 2, policyNo: "45020126001908", held: true },
+    { row: 5, sameAs: 3, policyNo: "45020126001908", held: true },
   ])
   assert.deepEqual(result.errors, [
     "Baris 3: 45020126001908 premi 0 dan Commission_OC -937.500 sama dengan EF_OC baris 2: EF itu sudah tercatat di sana, hapus baris ini. Polisnya belum disimpan.",
-    "Baris 4: 45020126001908 sama persis dengan baris 2 (dobel). Hapus salah satu; bila itu cicilan, isi nomornya di kolom Instl. Polisnya belum disimpan.",
-    "Baris 5: 45020126001908 sama persis dengan baris 3 (dobel). Hapus salah satu; bila itu cicilan, isi nomornya di kolom Instl. Polisnya belum disimpan.",
+    "Baris 4: 45020126001908 sama persis dengan baris 2 (dobel). Hapus salah satu; bila itu cicilan atau objek lain, isi kolom Instl atau CERTIFICATENO. Polisnya belum disimpan.",
+    "Baris 5: 45020126001908 sama persis dengan baris 3 (dobel). Hapus salah satu; bila itu cicilan atau objek lain, isi kolom Instl atau CERTIFICATENO. Polisnya belum disimpan.",
   ])
 
   // Sesudah dirapikan: satu baris, nilainya sama dengan rekap asuransi.
@@ -444,18 +446,91 @@ test("cicilan bernominal sama dijumlah bila bernomor Instl, ditahan bila tidak j
   assert.deepEqual(ok.errors, [])
   assert.deepEqual([ok.drafts[0].premium, ok.drafts[0].brokeragePct], [6_250_000, 10])
 
-  // Nomor cicilan sama dua kali: dobel. Sebagian bernomor: kemungkinan baris total ikut tertulis.
+  // Cicilan ke-2 tertulis dua kali persis sama: dobel, tidak dihitung; polisnya tetap tersimpan.
   const twice = run({ ...part, Instl: 1 }, { ...part, Instl: 2 }, { ...part, Instl: 2 })
-  assert.deepEqual([twice.drafts.length, twice.duplicateRows], [0, [{ row: 4, sameAs: 3, policyNo: "45020126001908" }]])
+  assert.deepEqual(twice.duplicateRows, [{ row: 4, sameAs: 3, policyNo: "45020126001908", held: false }])
+  assert.deepEqual([twice.drafts[0].premium, twice.drafts[0].rows], [3_125_000, [2, 3]])
+  // Cicilan ke-2 dua kali dengan nilai beda: ditahan.
+  const conflict = run({ ...part, Instl: 1 }, { ...part, Instl: 2 }, { ...part, Instl: 2, Premium_Gross_OC: 1_000_000 })
+  assert.equal(conflict.drafts.length, 0)
+  assert.match(conflict.errors[0], /^Baris 4: .*sertifikat dan cicilan yang sama dengan baris 3, tapi nilainya beda/)
+  // Sebagian bernomor: kemungkinan baris total ikut tertulis.
   const mixed = run({ ...part, Instl: 1 }, { ...part, Instl: 2 }, { ...part, Premium_Gross_OC: 3_125_000 })
   assert.equal(mixed.drafts.length, 0)
-  assert.match(mixed.errors[0], /^Baris 4: 45020126001908 Instl-nya kosong/)
+  assert.match(mixed.errors[0], /^Baris 4: 45020126001908 CERTIFICATENO dan Instl-nya kosong/)
   // Nilai beda tanpa nomor cicilan, dan EF yang belum ada di baris utamanya.
   const differ = run({ ...part, Premium_Gross_OC: 5_000_000 }, part)
   assert.match(differ.errors[0], /^Baris 3: .*nilainya beda\. Gabungkan jadi satu baris/)
   const lostEf = run({ ...BHARAT_COMM, EF_OC: 0 }, BHARAT_EF)
   assert.match(lostEf.errors[0], /^Baris 3: .*pindahkan nilainya ke EF_OC baris 2/)
   assert.match(run({ ...part, Instl: "INSTL 1" }).errors[0], /harus nomor cicilan/)
+})
+
+/** File uji Harry (4 Desember 2026): polis Marine Hull per kapal (CERTIFICATENO), lalu disalin dua kali. */
+const HULL_COBS = [
+  ...COBS,
+  { id: "cob-04", code: "04", label: "Marine Hull", covers: [{ id: "cv-0401", code: "0401", name: "Marine Hull" }], deductibles: [] },
+] as unknown as CobOption[]
+const HULL = {
+  policyno: "45040125014529",
+  tipe: "RENEWAL",
+  sdate: "07/31/2025",
+  edate: "07/30/2026",
+  "Tanggal Berlaku": "07/31/2025",
+  insured: "D45PM00004 - PELAYARAN MITRA BAHARI SENTOSA",
+  cob: "04 - MARINE HULL",
+  toc: "0401 - Marine Hull",
+  asuransi: "PT Asuransi Multi Artha Guna Tbk",
+  currency: "USD",
+}
+
+test("sertifikat berbeda dengan premi sama dijumlah; sertifikat yang sama dua kali tidak dihitung", () => {
+  const vessel = (cert: string, premium: number, tipe = "RENEWAL") =>
+    row({ ...HULL, tipe, CERTIFICATENO: cert, Premium_Gross_OC: premium, Commission_OC: -premium * 0.04875 })
+  const list = [
+    vessel("000001", 1_781.25),
+    vessel("000002", 1_781.25),
+    vessel("000003", 3_016.25),
+    vessel("000004", 3_016.25),
+    vessel("000103", 5_557.5, "NEW"),
+  ]
+  const result = policiesFromRows([HEADERS, ...list, ...list], { ...context(), cobs: HULL_COBS })
+  assert.deepEqual(result.errors, [])
+  // Sebelumnya baris 3 (000002) ditandai dobel dengan baris 2 (000001) karena preminya sama.
+  assert.deepEqual(
+    result.duplicateRows.map((d) => [d.row, d.sameAs, d.held]),
+    [[7, 2, false], [8, 3, false], [9, 4, false], [10, 5, false], [11, 6, false]]
+  )
+  const [d] = result.drafts
+  assert.deepEqual(
+    [d.type, d.policyNo, d.premium, d.brokeragePct, d.currency, d.rows],
+    // Komisi 738,68 dari premi 15.152,50: tetap 4,875%, bukan 4,874971%.
+    ["Renewal", "45040125014529", 15_152.5, 4.875, "USD", [2, 3, 4, 5, 6]]
+  )
+  // Kapal NEW di polis yang sama digabung ke polis Renewal, dan disebut.
+  assert.deepEqual(result.mergedTypes, [{ policyNo: "45040125014529", baru: 1, renewal: 4 }])
+  assert.equal(rowRanges(d.rows), "2–6")
+  assert.equal(rowRanges([2, 3, 4, 9, 11, 12]), "2–4, 9, 11–12")
+})
+
+test("NEW bersertifikat jadi deklarasi hanya di polis MOP atau COB Marine Cargo", () => {
+  const mop = existing({ id: "p-mop", policyNo: "MOP/001", cob: "Marine Cargo", placingSlipId: "slip-1" })
+  const ctx = { ...context([mop]), cobs: HULL_COBS, mopPolicyNos: ["MOP/001"] }
+  const line = { ...HULL, tipe: "NEW", currency: "IDR", Premium_Gross_OC: 1_000_000, Commission_OC: -100_000 }
+  const viaMop = policiesFromRows([HEADERS, row({ ...line, policyno: "MOP/001", CERTIFICATENO: "C-1", sdate: "01/01/2026", edate: "12/31/2026", "Tanggal Berlaku": "02/01/2026", cob: "03 - MARINE CARGO" })], ctx)
+  assert.deepEqual(viaMop.drafts.map((d) => [d.type, d.policyNo, d.parentPolicyNo]), [["Deklarasi", "C-1", "MOP/001"]])
+  // Kargo bersertifikat tanpa polis MOP di sistem: tetap deklarasi, jadi ditolak.
+  const noMop = policiesFromRows([HEADERS, row({ ...line, policyno: "MOP/LAIN", CERTIFICATENO: "C-2", cob: "03 - MARINE CARGO" })], ctx)
+  assert.match(noMop.errors[0], /polis MOP MOP\/LAIN belum ada/)
+  // Kapal baru di polis hull: bagian polis Baru.
+  const hull = policiesFromRows([HEADERS, row({ ...line, policyno: "HULL/NEW", CERTIFICATENO: "000001" })], ctx)
+  assert.deepEqual(hull.drafts.map((d) => [d.type, d.policyNo, d.premium]), [["Baru", "HULL/NEW", 1_000_000]])
+  // Baris tanpa sertifikat di antara baris bersertifikat: kemungkinan baris total, ditahan.
+  const total = policiesFromRows(
+    [HEADERS, row({ ...line, policyno: "HULL/2", CERTIFICATENO: "000001" }), row({ ...line, policyno: "HULL/2" })],
+    ctx
+  )
+  assert.match(total.errors[0], /^Baris 3: HULL\/2 CERTIFICATENO dan Instl-nya kosong/)
 })
 
 test("satu baris gagal menahan seluruh polis co-insurance", () => {

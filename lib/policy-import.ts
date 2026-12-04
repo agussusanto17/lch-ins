@@ -148,6 +148,11 @@ export interface PolicyImportContext {
   clients: readonly { id: string; name: string }[]
   /** Polis yang sudah ada: nomor yang dilewati, polis induk, dan Cek Dobel. */
   policies: readonly ExistingPolicy[]
+  /**
+   * No. polis MOP (polis induk dari slip open cover). NEW bersertifikat di bawah nomor ini adalah
+   * deklarasi; di bawah polis lain, sertifikat adalah bagian polis (kapal, lokasi, objek).
+   */
+  mopPolicyNos?: readonly string[]
 }
 
 export interface PolicyImportInsurer {
@@ -206,8 +211,14 @@ export interface PolicyImportResult {
   drafts: PolicyImportDraft[]
   /** Nomor yang sudah ada di Database Polis; barisnya dilewati. */
   skipped: { rows: number[]; policyNo: string }[]
-  /** Baris yang nilainya sama persis dengan baris lain polis dan asuransi yang sama; polisnya ditahan. */
-  duplicateRows: { row: number; sameAs: number; policyNo: string }[]
+  /**
+   * Baris yang sama persis dengan baris lain polis, asuransi, sertifikat, dan cicilan yang sama.
+   * `held`: tanpa no. sertifikat atau cicilan, dobel tidak bisa dibedakan dari cicilan bernominal
+   * sama, jadi polisnya ditahan; selain itu baris kedua tidak dihitung dan polisnya tetap disimpan.
+   */
+  duplicateRows: { row: number; sameAs: number; policyNo: string; held: boolean }[]
+  /** Polis yang sertifikat NEW dan RENEWAL-nya digabung jadi satu polis Renewal. */
+  mergedTypes: { policyNo: string; baru: number; renewal: number }[]
   /** Kesalahan per baris ("Baris N: ..."); polisnya tidak ikut disimpan. */
   errors: string[]
   /** Kesalahan tingkat file; seluruh file tidak diproses. */
@@ -327,11 +338,38 @@ const TYPE_NAMES: Record<string, PolicyType> = {
   declaration: "Deklarasi",
 }
 
-/** Tipe polis dari kolom tipe Rekap Produksi; NEW dengan no. sertifikat adalah deklarasi MOP. */
-export function importType(text: string, hasCertificate: boolean): PolicyType | null {
-  const type = TYPE_NAMES[text.trim().toLowerCase()]
-  if (type === "Baru" && hasCertificate) return "Deklarasi"
-  return type ?? null
+/** Tipe polis dari kolom tipe Rekap Produksi. NEW bersertifikat bisa deklarasi, lihat `isDeclaration`. */
+export function importType(text: string): PolicyType | null {
+  return TYPE_NAMES[text.trim().toLowerCase()] ?? null
+}
+
+/** Nomor baris ringkas untuk preview: [2, 3, 4, 9] menjadi "2–4, 9". */
+export function rowRanges(rows: readonly number[]) {
+  const sorted = [...rows].sort((a, b) => a - b)
+  const parts: string[] = []
+  for (let i = 0; i < sorted.length; i++) {
+    let j = i
+    while (j + 1 < sorted.length && sorted[j + 1] === sorted[j] + 1) j++
+    parts.push(j > i ? `${sorted[i]}–${sorted[j]}` : String(sorted[i]))
+    i = j
+  }
+  return parts.join(", ")
+}
+
+/** Kode COB Marine Cargo: sertifikat polis kargo adalah deklarasi MOP. */
+const MARINE_CARGO_CODE = "03"
+
+/**
+ * NEW bersertifikat adalah deklarasi bila polisnya MOP di sistem, atau COB-nya Marine Cargo. COB lain
+ * (kapal di polis hull, lokasi, objek) memakai no. sertifikat sebagai bagian polis (Harry, 4 Desember
+ * 2026).
+ */
+export function isDeclaration(
+  row: { certificateNo: string; policyNo: string; cobCode: string | null },
+  mopNos: ReadonlySet<string>
+) {
+  if (!row.certificateNo) return false
+  return mopNos.has(row.policyNo.toLowerCase()) || row.cobCode === MARINE_CARGO_CODE
 }
 
 /** Endorsement, pembatalan, dan deklarasi: nomor sendiri di CERTIFICATENO, induk di policyno. */
@@ -342,6 +380,8 @@ interface ParsedRow {
   row: number
   type: PolicyType
   policyNo: string
+  /** No. sertifikat bagian polis Baru/Renewal (kapal, lokasi, objek); null = tanpa sertifikat. */
+  part: string | null
   parentPolicyNo: string | null
   previousPolicyNo: string
   insuredName: string
@@ -372,6 +412,21 @@ const TYPE_ORDER: Record<PolicyType, number> = {
 const pct = (value: number) => Math.round(value * 1e6) / 1e6 || 0
 
 /**
+ * Persen `amount` terhadap `base`. Nilai di file sudah dibulatkan ke sen, jadi persen hasil bagi
+ * bisa melenceng di desimal terakhir (komisi 4,875% terbaca 4,874998%). Dipakai persen terpendek,
+ * sampai 4 desimal, yang menghasilkan nilai yang sama sampai sen; selain itu hasil baginya.
+ */
+function pctOf(amount: number, base: number) {
+  const exact = (amount / base) * 100
+  for (let digits = 0; digits <= 4; digits++) {
+    const f = 10 ** digits
+    const short = Math.round(exact * f) / f
+    if (roundCents((base * short) / 100) === roundCents(amount)) return pct(short)
+  }
+  return pct(exact)
+}
+
+/**
  * Baca isi sheet (larik baris, sel pertama = kolom A). Judul kolom dicari di 20 baris pertama;
  * baris kosong dilewati.
  */
@@ -383,6 +438,7 @@ export function policiesFromRows(
     drafts: [],
     skipped: [],
     duplicateRows: [],
+    mergedTypes: [],
     errors: [],
     fileErrors,
     read: 0,
@@ -443,6 +499,7 @@ export function policiesFromRows(
   }
   const currencies = new Set(context.currencies.map((c) => c.toUpperCase()))
   const existingByNo = new Map(context.policies.map((p) => [p.policyNo.toLowerCase(), p]))
+  const mopNos = new Set((context.mopPolicyNos ?? []).map((no) => no.toLowerCase()))
   // Nomor yang sudah ada dilewati sebelum isian lain diperiksa, supaya file yang sama bisa diupload ulang.
   const skippedByNo = new Map<string, { rows: number[]; policyNo: string }>()
   // Nomor polis yang punya baris gagal: polisnya tidak boleh tersimpan sebagian.
@@ -456,9 +513,15 @@ export function policiesFromRows(
 
     const certificateNo = text("certificateNo")
     const typeText = text("type")
-    const type = importType(typeText, Boolean(certificateNo))
-    if (!type) problems.push(typeText ? `tipe "${typeText}" tidak dikenal (NEW, RENEWAL, ENDORSE, CANCEL)` : "tipe kosong")
     const policyNoText = text("policyNo")
+    const cob = matchCob(text("cob"), context.cobs)
+    const baseType = importType(typeText)
+    const type =
+      baseType === "Baru" &&
+      isDeclaration({ certificateNo, policyNo: policyNoText, cobCode: cob?.code ?? null }, mopNos)
+        ? "Deklarasi"
+        : baseType
+    if (!type) problems.push(typeText ? `tipe "${typeText}" tidak dikenal (NEW, RENEWAL, ENDORSE, CANCEL)` : "tipe kosong")
     if (!policyNoText) problems.push("policyno kosong")
     if (type && isChange(type) && !certificateNo) {
       problems.push(
@@ -489,7 +552,6 @@ export function policiesFromRows(
 
     const insuredName = stripCode(text("insured"))
     if (!insuredName) problems.push("insured kosong")
-    const cob = matchCob(text("cob"), context.cobs)
     if (!cob) problems.push(text("cob") ? `COB "${text("cob")}" tidak ada di Master Data` : "cob kosong")
     const insurerText = text("insurer")
     const insurer = matchInsurer(insurerText, context.insurers)
@@ -532,6 +594,7 @@ export function policiesFromRows(
       row,
       type,
       policyNo,
+      part: isChange(type) ? null : certificateNo || null,
       parentPolicyNo: isChange(type) ? policyNoText : null,
       previousPolicyNo: text("previousPolicyNo"),
       insuredName: insuredName.slice(0, 500),
@@ -550,14 +613,16 @@ export function policiesFromRows(
     })
   }
 
-  // Satu nomor satu tipe; baris lain dengan nomor dan tipe sama adalah asuransi lain atau cicilan.
+  // Satu nomor satu polis. Baris lain dengan nomor yang sama adalah asuransi lain, cicilan, atau
+  // sertifikat lain; sertifikat NEW dan RENEWAL satu no. polis digabung jadi satu polis.
+  const groupKind = (type: PolicyType) => (isChange(type) ? type : "Polis")
   const groups = new Map<string, ParsedRow[]>()
-  const typesByNo = new Map<string, Set<PolicyType>>()
+  const kindsByNo = new Map<string, Set<string>>()
   for (const r of parsed) {
     const no = r.policyNo.toLowerCase()
-    const key = `${r.type}|${no}`
+    const key = `${groupKind(r.type)}|${no}`
     groups.set(key, [...(groups.get(key) ?? []), r])
-    typesByNo.set(no, new Set([...(typesByNo.get(no) ?? []), r.type]))
+    kindsByNo.set(no, new Set([...(kindsByNo.get(no) ?? []), groupKind(r.type)]))
   }
 
   const clientsByName = new Map<string, string | null>()
@@ -569,11 +634,12 @@ export function policiesFromRows(
 
   const skipped: PolicyImportResult["skipped"] = [...skippedByNo.values()]
   const duplicateRows: PolicyImportResult["duplicateRows"] = []
+  const mergedTypes: PolicyImportResult["mergedTypes"] = []
   const drafts: PolicyImportDraft[] = []
   for (const group of groups.values()) {
     const first = group[0]
     const rowNos = group.map((r) => r.row)
-    if ((typesByNo.get(first.policyNo.toLowerCase())?.size ?? 0) > 1) {
+    if ((kindsByNo.get(first.policyNo.toLowerCase())?.size ?? 0) > 1) {
       fail(rowNos, `nomor ${first.policyNo} dipakai lebih dari satu tipe di file ini`)
       continue
     }
@@ -598,18 +664,27 @@ export function policiesFromRows(
       fail(rowNos, `${first.policyNo}: baris ${brokenRow} polis ini gagal, jadi polisnya tidak disimpan`)
       continue
     }
-    const issues = repeatIssues(group)
+    const { issues, repeats } = repeatIssues(group)
     if (issues.length) {
       rowNos.forEach((r) => failedRows.add(r))
       for (const issue of issues) {
         errors.push(`Baris ${issue.row}: ${first.policyNo} ${issue.message}. Polisnya belum disimpan.`)
         if (issue.sameAs != null) {
-          duplicateRows.push({ row: issue.row, sameAs: issue.sameAs, policyNo: first.policyNo })
+          duplicateRows.push({ row: issue.row, sameAs: issue.sameAs, policyNo: first.policyNo, held: true })
         }
       }
       continue
     }
-    const draft = draftFromGroup(group)
+    // Sertifikat atau cicilan yang tertulis dua kali persis sama: baris keduanya tidak dihitung.
+    for (const r of repeats) duplicateRows.push({ ...r, policyNo: first.policyNo, held: false })
+    const repeated = new Set(repeats.map((r) => r.row))
+    const counted = group.filter((r) => !repeated.has(r.row))
+    const baru = new Set(counted.filter((r) => r.type === "Baru").map((r) => r.part))
+    const renewal = new Set(counted.filter((r) => r.type === "Renewal").map((r) => r.part))
+    if (baru.size && renewal.size) {
+      mergedTypes.push({ policyNo: first.policyNo, baru: baru.size, renewal: renewal.size })
+    }
+    const draft = draftFromGroup(counted)
     if (typeof draft === "string") {
       fail(rowNos, `${first.policyNo}: ${draft}`)
       continue
@@ -626,7 +701,12 @@ export function policiesFromRows(
     if (!d.parentPolicyNo) return true
     const existing = existingByNo.get(d.parentPolicyNo.toLowerCase())
     if (d.type === "Deklarasi") {
-      if (!existing || (existing.type !== "Baru" && existing.type !== "Renewal") || !existing.placingSlipId) {
+      if (
+        !existing ||
+        (existing.type !== "Baru" && existing.type !== "Renewal") ||
+        !existing.placingSlipId ||
+        (context.mopPolicyNos && !mopNos.has(existing.policyNo.toLowerCase()))
+      ) {
         fail(
           d.rows,
           `${d.policyNo}: polis MOP ${d.parentPolicyNo} belum ada di Policy Database; deklarasi hanya bisa di bawah polis MOP dari slip open cover`
@@ -696,6 +776,7 @@ export function policiesFromRows(
     drafts: valid,
     skipped,
     duplicateRows,
+    mergedTypes,
     errors,
     fileErrors: [],
     read,
@@ -706,37 +787,48 @@ export function policiesFromRows(
 const sameMoney = (a: ParsedRow, b: ParsedRow) =>
   MONEY_KEYS.every((key) => roundCents(a.money[key]) === roundCents(b.money[key]))
 
+/** Sertifikat dan nomor cicilan satu baris; kosong = baris itu mewakili seluruh polis. */
+const rowIdentity = (r: ParsedRow) =>
+  r.part == null && r.installment == null ? null : `${r.part ?? ""}|${r.installment ?? ""}`
+
 /**
- * Baris kedua untuk polis dan asuransi yang sama. Cicilan bernomor beda di kolom Instl boleh dan
- * dijumlah. Selain itu ditahan supaya user yang memutuskan: di rekap Januari-Juni 2026, 52 dari 54
- * baris bernilai kembar adalah cicilan sah, jadi menjumlah maupun membuang diam-diam sama-sama
- * salah.
+ * Baris kedua untuk polis dan asuransi yang sama. Sertifikat (CERTIFICATENO) atau cicilan (Instl)
+ * yang berbeda dijumlah. Sertifikat dan cicilan yang sama dengan nilai sama persis adalah dobel: baris
+ * keduanya tidak dihitung (`repeats`). Tanpa sertifikat dan cicilan, baris kembar ditahan (`issues`)
+ * supaya user yang memutuskan: di rekap Januari-Juni 2026, 52 dari 54 baris bernilai kembar adalah
+ * cicilan sah, jadi menjumlah maupun membuang diam-diam sama-sama salah.
  */
-function repeatIssues(
-  group: readonly ParsedRow[]
-): { row: number; message: string; sameAs: number | null }[] {
+function repeatIssues(group: readonly ParsedRow[]): {
+  issues: { row: number; message: string; sameAs: number | null }[]
+  repeats: { row: number; sameAs: number }[]
+} {
   const issues = new Map<number, { row: number; message: string; sameAs: number | null }>()
+  const repeats: { row: number; sameAs: number }[] = []
   const report = (row: number, message: string, sameAs: number | null = null) => {
     if (!issues.has(row)) issues.set(row, { row, message, sameAs })
   }
   const byInsurer = new Map<string, ParsedRow[]>()
   for (const r of group) byInsurer.set(r.insurer, [...(byInsurer.get(r.insurer) ?? []), r])
   for (const list of byInsurer.values()) {
-    const blank = list.filter((r) => r.installment == null)
+    const blank = list.filter((r) => rowIdentity(r) == null)
     if (blank.length && blank.length < list.length) {
       for (const r of blank) {
-        report(r.row, "Instl-nya kosong, padahal baris lain asuransi yang sama bernomor cicilan; isi nomornya, atau hapus baris ini bila itu totalnya")
+        report(r.row, "CERTIFICATENO dan Instl-nya kosong, padahal baris lain polis dan asuransi yang sama terisi; isi nomornya, atau hapus baris ini bila itu totalnya")
       }
       continue
     }
     list.forEach((r, i) => {
-      const before = list.slice(0, i).filter((x) => x.installment === r.installment)
+      const before = list.slice(0, i).filter((x) => rowIdentity(x) === rowIdentity(r))
       if (!before.length) return
       const same = before.find((x) => sameMoney(x, r))
+      if (same && rowIdentity(r) != null) {
+        repeats.push({ row: r.row, sameAs: same.row })
+        return
+      }
       if (same) {
         report(
           r.row,
-          `sama persis dengan baris ${same.row} (dobel). Hapus salah satu${r.installment == null ? "; bila itu cicilan, isi nomornya di kolom Instl" : ""}`,
+          `sama persis dengan baris ${same.row} (dobel). Hapus salah satu; bila itu cicilan atau objek lain, isi kolom Instl atau CERTIFICATENO`,
           same.row
         )
         return
@@ -757,12 +849,14 @@ function repeatIssues(
       } else {
         report(
           r.row,
-          `memakai polis dan asuransi yang sama dengan baris ${twin.row}, tapi nilainya beda. Gabungkan jadi satu baris${r.installment == null ? ", atau isi nomor cicilan di kolom Instl" : ""}`
+          rowIdentity(r) == null
+            ? `memakai polis dan asuransi yang sama dengan baris ${twin.row}, tapi nilainya beda. Gabungkan jadi satu baris, atau isi kolom Instl (cicilan) atau CERTIFICATENO (objek)`
+            : `memakai sertifikat dan cicilan yang sama dengan baris ${twin.row}, tapi nilainya beda; perbaiki salah satunya`
         )
       }
     })
   }
-  return [...issues.values()].sort((a, b) => a.row - b.row)
+  return { issues: [...issues.values()].sort((a, b) => a.row - b.row), repeats }
 }
 
 /**
@@ -784,7 +878,8 @@ function draftFromGroup(group: readonly ParsedRow[]): Omit<PolicyImportDraft, "c
   }))
   const total = (key: MoneyKey) => roundCents(lines.reduce((s, l) => s + l.m[key], 0))
   const premium = total("gross")
-  const type = first.type
+  // Sertifikat NEW dan RENEWAL satu no. polis: satu polis Renewal.
+  const type = group.some((r) => r.type === "Renewal") ? "Renewal" : first.type
   const production = type === "Baru" || type === "Renewal" || type === "Deklarasi"
 
   // Share dari premi tiap asuransi; tanpa premi dibagi rata.
@@ -800,7 +895,7 @@ function draftFromGroup(group: readonly ParsedRow[]): Omit<PolicyImportDraft, "c
   for (const [i, l] of lines.entries()) {
     const fee = l.m.fee
     if (fee !== 0 && l.m.gross === 0) return `EF ${l.insurer} ada tanpa premi`
-    const feePct = l.m.gross === 0 ? 0 : pct((-fee / l.m.gross) * 100)
+    const feePct = l.m.gross === 0 ? 0 : pctOf(-fee, l.m.gross)
     if (feePct < 0 || feePct > 100) {
       return `EF ${l.insurer} harus searah dengan premi (pendapatan ditulis negatif) dan maksimal 100%`
     }
@@ -816,7 +911,7 @@ function draftFromGroup(group: readonly ParsedRow[]): Omit<PolicyImportDraft, "c
 
   const commission = total("commission")
   if (commission !== 0 && premium === 0) return "komisi ada tanpa premi"
-  const brokeragePct = premium === 0 ? 0 : pct((-commission / premium) * 100)
+  const brokeragePct = premium === 0 ? 0 : pctOf(-commission, premium)
   if (brokeragePct < 0 || brokeragePct > 100) {
     return "komisi harus searah dengan premi (pendapatan ditulis negatif) dan maksimal 100% premi"
   }
@@ -841,7 +936,7 @@ function draftFromGroup(group: readonly ParsedRow[]): Omit<PolicyImportDraft, "c
     return "MARKETING-DISCOUNT BEBAN LCH hanya untuk polis NEW dan RENEWAL"
   }
   if (marketingDiscount !== 0 && premium === 0) return "MARKETING-DISCOUNT BEBAN LCH ada tanpa premi"
-  const additionalDiscountPct = premium === 0 ? 0 : pct((marketingDiscount / premium) * 100)
+  const additionalDiscountPct = premium === 0 ? 0 : pctOf(marketingDiscount, premium)
   if (additionalDiscountPct < 0 || additionalDiscountPct > 100) {
     return "MARKETING-DISCOUNT BEBAN LCH ditulis positif (beban) dan maksimal 100% premi"
   }
@@ -917,8 +1012,8 @@ export function fillPolicyImportTemplate(wb: Workbook) {
     ["Kolom kuning", "Wajib diisi."],
     ["Kolom abu-abu", "Diisi sistem di Rekap Produksi (pdate, rate, spil/non spil, source file, Group New Source Rev, kolom _IDR, (Income)/Beban, Cek Dobel) dan diabaikan saat upload."],
     ["policyno", "No. polis. Endorsement, pembatalan, dan deklarasi MOP: no. polis induknya."],
-    ["CERTIFICATENO", "No. endorsement atau pembatalan, atau no. sertifikat deklarasi MOP. Wajib untuk tipe itu; kosong untuk polis NEW dan RENEWAL."],
-    ["tipe", "NEW, RENEWAL, ENDORSE, atau CANCEL. NEW dengan CERTIFICATENO adalah deklarasi MOP."],
+    ["CERTIFICATENO", "ENDORSE dan CANCEL: no. endorsement atau pembatalan, wajib. NEW dan RENEWAL: no. sertifikat bagian polis (kapal, lokasi, objek); sertifikat berbeda dijumlah jadi satu polis, boleh kosong. Deklarasi MOP: no. sertifikat pengiriman."],
+    ["tipe", "NEW, RENEWAL, ENDORSE, atau CANCEL. NEW dengan CERTIFICATENO adalah deklarasi bila no. polisnya polis MOP di sistem atau COB-nya Marine Cargo. Sertifikat NEW dan RENEWAL di no. polis yang sama digabung jadi satu polis Renewal."],
     ["sdate, edate", "Periode polis. Teks MM/DD/YYYY seperti Rekap Produksi (05/01/2026 = 1 Mei 2026), atau sel tanggal Excel."],
     ["Tanggal Berlaku", "Tanggal mulai endorsement, pembatalan, atau deklarasi; wajib untuk tipe itu. Polis NEW dan RENEWAL boleh kosong (memakai sdate). Bulan produksi di report mengikuti tanggal ini."],
     ["insured", "Tertanggung. Kode di depan nama (\"D45BL00001 - \") dibuang. Bila namanya sama dengan klien di Database Klien, polis ditautkan ke klien itu."],
@@ -935,7 +1030,7 @@ export function fillPolicyImportTemplate(wb: Workbook) {
     ["O/I-MARGIN_OC", "Margin deklarasi MOP, ditulis negatif. Hanya untuk deklarasi."],
     ["O/I-SPONSORSHIP_OC", "Sponsorship, ditulis negatif (pendapatan)."],
     ["Kolom beban", "EXPENSE-COMMISIONS_OC, MARKETING-CASHBACK_OC, MARKETING-REFERRAL FEE_OC, MARKETING-PREMI BEBAN LCH_OC, dan MARKETING-DISCOUNT BEBAN LCH_OC ditulis positif. Discount beban LCH hanya untuk NEW dan RENEWAL."],
-    ["Baris kedua", "Baris kedua untuk polis dan asuransi yang sama tanpa nomor cicilan tidak disimpan dan ditandai: baris yang sama persis adalah dobel, yang nilainya beda perlu digabung. EF ditulis di EF_OC baris yang sama, bukan baris sendiri di Commission_OC."],
+    ["Baris kedua", "Baris dengan sertifikat atau cicilan yang sama persis dengan baris sebelumnya adalah dobel: tidak dihitung dan ditandai. Tanpa CERTIFICATENO dan Instl, baris kembar ditandai dan polisnya tidak disimpan, karena tidak bisa dibedakan dari cicilan; yang nilainya beda perlu digabung. EF ditulis di EF_OC baris yang sama, bukan baris sendiri di Commission_OC."],
     ["Dobel", "No. polis yang sudah ada di Policy Database dilewati. Polis yang isinya sama dengan polis lain (tipe, tertanggung, COB, asuransi, periode, mata uang, premi) tetap disimpan dan ditandai Dobel? di Rekap Produksi."],
     ["Polis induk", "Polis induk endorsement dan pembatalan harus sudah ada di Policy Database atau ada di file yang sama. Deklarasi hanya di bawah polis MOP dari slip open cover yang sudah ada."],
     ["Batas", `Maksimal ${POLICY_IMPORT_LIMIT.toLocaleString("id-ID")} baris per file.`],
