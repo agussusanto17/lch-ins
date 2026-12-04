@@ -2,7 +2,7 @@
 
 - **Tanggal:** 2026-12-04
 - **Branch:** `feat/pph23-brokerage`
-- **PR:** (diisi setelah PR dibuka)
+- **PR:** #353
 - **Dikerjakan oleh:** Agus Susanto dengan Claude Code
 
 ## Latar belakang
