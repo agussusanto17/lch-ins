@@ -191,8 +191,12 @@ export function PolicyDatabase({
       currencies: formOptions.currencies.map((c) => c.code),
       clients: clientOptions,
       policies,
+      // NEW bersertifikat di bawah polis MOP adalah deklarasi; di polis lain, bagian polis.
+      mopPolicyNos: policies
+        .filter((p) => isOpenCoverMaster(p, (id) => slips.find((s) => s.id === id)))
+        .map((p) => p.policyNo),
     }),
-    [masterOptions.cobs, formOptions, clientOptions, policies]
+    [masterOptions.cobs, formOptions, clientOptions, policies, slips]
   )
 
   const uploadMaster = uploadFor ? (policies.find((p) => p.id === uploadFor) ?? null) : null

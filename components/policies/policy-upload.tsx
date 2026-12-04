@@ -20,11 +20,13 @@ import { dateShort, money, num } from "@/lib/format"
 import {
   draftForSave,
   fillPolicyImportTemplate,
+  rowRanges,
   POLICY_IMPORT_LIMIT,
   POLICY_SAVE_BATCH,
   policiesFromRows,
   type PolicyImportContext,
   type PolicyImportDraft,
+  type PolicyImportResult,
 } from "@/lib/policy-import"
 import { store } from "@/lib/store"
 
@@ -106,10 +108,9 @@ export function PolicyUpload({
   const [fileName, setFileName] = React.useState<string | null>(null)
   const [drafts, setDrafts] = React.useState<PolicyImportDraft[]>([])
   const [skipped, setSkipped] = React.useState<{ rows: number[]; policyNo: string }[]>([])
-  /** Baris yang sama persis dengan baris lain polis dan asuransi yang sama; polisnya ditahan. */
-  const [duplicateRows, setDuplicateRows] = React.useState<
-    { row: number; sameAs: number; policyNo: string }[]
-  >([])
+  /** Baris yang sama persis dengan baris lain; `held` = polisnya ditahan, selain itu tidak dihitung. */
+  const [duplicateRows, setDuplicateRows] = React.useState<PolicyImportResult["duplicateRows"]>([])
+  const [mergedTypes, setMergedTypes] = React.useState<PolicyImportResult["mergedTypes"]>([])
   const [errors, setErrors] = React.useState<string[]>([])
   const [fileErrors, setFileErrors] = React.useState<string[]>([])
   const [read, setRead] = React.useState(0)
@@ -127,7 +128,15 @@ export function PolicyUpload({
   const rowCount = (list: readonly { rows: number[] }[]) =>
     list.reduce((sum, d) => sum + d.rows.length, 0)
   const duplicates = drafts.filter((d) => d.duplicate)
-  const skippedRows = rowCount(skipped)
+  const heldDuplicates = duplicateRows.filter((d) => d.held)
+  const droppedDuplicates = duplicateRows.filter((d) => !d.held)
+  // Dilewati: nomor yang sudah ada dan baris dobel yang tidak dihitung.
+  const skippedRows = rowCount(skipped) + droppedDuplicates.length
+  const pairs = (list: PolicyImportResult["duplicateRows"]) =>
+    `${list
+      .slice(0, 5)
+      .map((d) => `baris ${d.row} = baris ${d.sameAs} (${d.policyNo})`)
+      .join("; ")}${list.length > 5 ? `; dan ${count(list.length - 5)} lainnya` : ""}`
 
   async function readFile(file: File) {
     setReading(true)
@@ -135,6 +144,7 @@ export function PolicyUpload({
     setDrafts([])
     setSkipped([])
     setDuplicateRows([])
+    setMergedTypes([])
     setErrors([])
     setFileErrors([])
     setRead(0)
@@ -150,6 +160,7 @@ export function PolicyUpload({
       setDrafts(parsed.drafts)
       setSkipped(parsed.skipped)
       setDuplicateRows(parsed.duplicateRows)
+      setMergedTypes(parsed.mergedTypes)
       setErrors(parsed.errors)
       setRead(parsed.read)
       setFailed(parsed.failed)
@@ -287,8 +298,9 @@ export function PolicyUpload({
           </div>
           <p className="text-xs text-muted-foreground">
             Pakai template ini atau sheet Per Polis dari Rekap Produksi. Satu baris per polis per
-            asuransi; cicilan diberi nomor di kolom Instl. Pendapatan ditulis negatif dan beban
-            positif; petunjuk kolom ada di sheet Petunjuk. Maksimal{" "}
+            asuransi; cicilan diberi nomor di kolom Instl, sertifikat (kapal, lokasi, objek) di
+            CERTIFICATENO. Pendapatan ditulis negatif dan beban positif; petunjuk kolom ada di
+            sheet Petunjuk. Maksimal{" "}
             {count(POLICY_IMPORT_LIMIT)} baris per file; no. polis yang sudah ada dilewati.
           </p>
         </div>
@@ -351,21 +363,40 @@ export function PolicyUpload({
           </p>
         ) : null}
 
-        {duplicateRows.length ? (
+        {droppedDuplicates.length ? (
           <div role="alert" className="rounded-lg bg-warning/10 px-4 py-3 text-sm text-warning">
             <p className="font-medium">
-              {count(duplicateRows.length)} baris dobel di file ini
+              {count(droppedDuplicates.length)} baris dobel tidak dihitung
             </p>
             <p>
-              {duplicateRows
-                .slice(0, 5)
-                .map((d) => `Baris ${d.row} sama persis dengan baris ${d.sameAs} (${d.policyNo})`)
-                .join("; ")}
-              {duplicateRows.length > 5 ? `; dan ${count(duplicateRows.length - 5)} lainnya` : ""}.
-              Polisnya belum disimpan. Hapus baris yang dobel, atau isi kolom Instl bila itu
-              cicilan.
+              Sertifikat atau cicilan yang sama tertulis dua kali dengan nilai sama persis:{" "}
+              {pairs(droppedDuplicates)}. Polisnya tetap disimpan dari baris yang pertama.
             </p>
           </div>
+        ) : null}
+
+        {heldDuplicates.length ? (
+          <div role="alert" className="rounded-lg bg-warning/10 px-4 py-3 text-sm text-warning">
+            <p className="font-medium">
+              {count(heldDuplicates.length)} baris kembar tanpa sertifikat atau cicilan
+            </p>
+            <p>
+              {pairs(heldDuplicates)}. Polisnya belum disimpan: hapus baris yang dobel, atau isi
+              kolom CERTIFICATENO atau Instl bila itu objek atau cicilan lain.
+            </p>
+          </div>
+        ) : null}
+
+        {mergedTypes.length ? (
+          <p role="note" className="text-xs text-muted-foreground">
+            {mergedTypes
+              .map(
+                (m) =>
+                  `${m.policyNo}: ${count(m.renewal)} sertifikat RENEWAL dan ${count(m.baru)} sertifikat NEW digabung jadi satu polis Renewal`
+              )
+              .join("; ")}
+            . Satu no. polis dicatat sebagai satu polis di sistem.
+          </p>
         ) : null}
 
         {duplicates.length ? (
@@ -417,7 +448,7 @@ export function PolicyUpload({
                         <div className="font-medium">{d.policyNo}</div>
                         <div className="text-xs text-muted-foreground">
                           {d.parentPolicyNo ? `induk ${d.parentPolicyNo} · ` : ""}
-                          baris {d.rows.join(", ")}
+                          baris {rowRanges(d.rows)}
                         </div>
                         {d.duplicate ? (
                           <div className="text-xs font-medium text-warning" title={d.duplicate}>
