@@ -673,6 +673,8 @@ test("Model Pembayaran Premi dari file: nama, kode, atau singkatan Master Data; 
       Premium_Gross_OC: 10_000_000,
       Sum_Insured_OC: 5_000_000,
       PPh23_OC: 30_000,
+      Admin_Cost_OC: 50_000,
+      Stamp_Duty_OC: 10_000,
       "Model Pembayaran Premi": "Direct",
     }),
     row({

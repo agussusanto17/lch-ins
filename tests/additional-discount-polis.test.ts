@@ -9,6 +9,7 @@ import type { Policy } from "../lib/data/types"
 import { fillMomReport, momReport } from "../lib/mom-report"
 import {
   MARKETING_DISCOUNT,
+  RECAP_POLICY_HEADERS,
   recapIncome,
   recapPolicyRows,
   recapRows,
@@ -213,3 +214,103 @@ test("polis dibayar penuh LCH: beban termasuk admin cost dan stamp duty", () => 
   )
 })
 
+test("Rekap Produksi: kolom Additional_Discount di baris MARKETING-DISCOUNT, seperti kolom margin", () => {
+  // Agus, 4 Desember 2026: additional discount dapat kolom sendiri, seperti margin.
+  const pick = (rows: ReturnType<typeof recapRows>) =>
+    rows.map((r) => [r.asuransi, r["sub akun pnl"], r.Additional_Discount_OC, r.Additional_Discount, r["(Income)/Beban"]])
+  assert.deepEqual(pick(recapRows([policy()])), [
+    ["PT Asuransi Multi Artha Guna Tbk", "COMM", 0, 0, -9_000_000],
+    ["PT Asuransi Multi Artha Guna Tbk", MARKETING_DISCOUNT, 3_000_000, 3_000_000, 3_000_000],
+    ["PT Asuransi Astra Buana", "COMM", 0, 0, -6_000_000],
+    ["PT Asuransi Astra Buana", MARKETING_DISCOUNT, 2_000_000, 2_000_000, 2_000_000],
+  ])
+
+  // Dibayar penuh LCH: beban baris termasuk admin cost dan stamp duty, kolom additional discount tidak.
+  const paid = recapRows([policy({ additionalDiscountPct: 100, adminCost: 30_000, stampDuty: 30_000 })])
+  assert.deepEqual(
+    paid
+      .filter((r) => r["sub akun pnl"] === MARKETING_DISCOUNT)
+      .map((r) => [r.Additional_Discount_OC, r["(Income)/Beban"]]),
+    [
+      [60_000_000, 60_036_000],
+      [40_000_000, 40_024_000],
+    ]
+  )
+
+  // Installment: dibagi per cicilan seperti bebannya.
+  const installments = recapRows([
+    policy({
+      insurers: [{ insurer: "PT Asuransi Multi Artha Guna Tbk", share: 100, additionalFeePct: 0 }],
+      premiumInstallments: [
+        { no: 1, dueDate: "2026-08-05", pct: 50 },
+        { no: 2, dueDate: "2027-02-05", pct: 50 },
+      ],
+    }),
+  ])
+  assert.deepEqual(
+    installments
+      .filter((r) => r["sub akun pnl"] === MARKETING_DISCOUNT)
+      .map((r) => [r.Instl, r.Additional_Discount_OC, r["(Income)/Beban"]]),
+    [
+      [1, 2_500_000, 2_500_000],
+      [2, 2_500_000, 2_500_000],
+    ]
+  )
+})
+
+test("admin cost dan stamp duty penuh di baris COMM leader dan cicilan pertama, tidak masuk (Income)/Beban", () => {
+  // Agus, 4 Desember 2026: report produksi menampilkan admin cost dan stamp duty.
+  const coins = policy({
+    additionalDiscountPct: 0,
+    adminCost: 50_000,
+    stampDuty: 10_000,
+    insurers: [
+      { insurer: "PT Asuransi Multi Artha Guna Tbk", share: 60, additionalFeePct: 0 },
+      { insurer: "PT Asuransi Astra Buana", share: 40, additionalFeePct: 0, leader: true },
+    ],
+  })
+  assert.deepEqual(
+    recapRows([coins]).map((r) => [r.asuransi, r.Admin_Cost_OC, r.Admin_Cost, r.Stamp_Duty_OC, r.Stamp_Duty, r["(Income)/Beban"]]),
+    [
+      ["PT Asuransi Multi Artha Guna Tbk", 0, 0, 0, 0, -9_000_000],
+      ["PT Asuransi Astra Buana", 50_000, 50_000, 10_000, 10_000, -6_000_000],
+    ]
+  )
+  // Tanpa tanda leader: asuransi pertama (share terbesar).
+  assert.deepEqual(
+    recapRows([policy({ additionalDiscountPct: 0, adminCost: 50_000, stampDuty: 10_000 })]).map((r) => r.Admin_Cost_OC),
+    [50_000, 0]
+  )
+  // Installment: penuh di cicilan pertama, tidak dibagi.
+  const installments = recapRows([
+    policy({
+      additionalDiscountPct: 0,
+      adminCost: 50_000,
+      stampDuty: 10_000,
+      insurers: [{ insurer: "PT Asuransi Astra Buana", share: 100, additionalFeePct: 0, leader: true }],
+      premiumInstallments: [
+        { no: 1, dueDate: "2026-08-05", pct: 50 },
+        { no: 2, dueDate: "2027-02-05", pct: 50 },
+      ],
+    }),
+  ])
+  assert.deepEqual(
+    installments.map((r) => [r.Instl, r.Premium_Gross_OC, r.Admin_Cost_OC, r.Stamp_Duty_OC]),
+    [
+      [1, 50_000_000, 50_000, 10_000],
+      [2, 50_000_000, 0, 0],
+    ]
+  )
+  // Per Polis: setelah Premium_Discount_IDR, di baris leader; (Income)/Beban tidak berubah.
+  assert.deepEqual(
+    RECAP_POLICY_HEADERS.slice(RECAP_POLICY_HEADERS.indexOf("Premium_Discount_IDR") + 1, RECAP_POLICY_HEADERS.indexOf("Commission_OC")),
+    ["Admin_Cost_OC", "Admin_Cost_IDR", "Stamp_Duty_OC", "Stamp_Duty_IDR"]
+  )
+  assert.deepEqual(
+    recapPolicyRows([coins]).map((r) => [r.asuransi, r.Admin_Cost_OC, r.Stamp_Duty_IDR, r["(Income)/Beban"]]),
+    [
+      ["PT Asuransi Multi Artha Guna Tbk", 0, 0, -9_000_000],
+      ["PT Asuransi Astra Buana", 50_000, 10_000, -6_000_000],
+    ]
+  )
+})

@@ -73,6 +73,7 @@ const recapInclude = {
       additionalFeePct: true,
       additionalFeeIncludeVat: true,
       insurer: { select: { name: true, feeSubAccount: { select: { name: true, code: true } } } },
+      position: { select: { code: true } },
     },
     orderBy: { sharePct: "desc" },
   },
@@ -218,6 +219,7 @@ function toRecapPolicy(
       additionalFeeIncludeVat: i.additionalFeeIncludeVat,
       feeSubAccount: i.insurer.feeSubAccount?.name ?? null,
       feeSubAccountCode: i.insurer.feeSubAccount?.code ?? null,
+      leader: i.position.code === "leader",
     })),
   }
 }
