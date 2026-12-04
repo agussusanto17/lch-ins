@@ -163,6 +163,7 @@ import {
   brokerageAmount,
   brokerageLimitIssue,
   brokerageLimitText,
+  brokeragePph23,
   brokerageVatAdded,
   brokerageVatAmount,
   calculateParEqvet,
@@ -2871,6 +2872,33 @@ function SlipEditor({
                       <span className="tabular font-semibold">
                         {money(
                           brokerageAmount(slip) + brokerageVatAmount(slip),
+                          slip.currency
+                        )}
+                      </span>
+                    </div>
+                  </>
+                ) : null}
+                {!usesOpenCover(slip) && brokeragePph23(slip) ? (
+                  // PPh 23 2% dari brokerage sebelum PPN, dipotong asuransi (Harry, 4 Desember 2026).
+                  <>
+                    <div className="flex items-center justify-between text-sm">
+                      <span className="text-muted-foreground">
+                        PPh 23 2% (dipotong asuransi)
+                      </span>
+                      <span className="tabular font-semibold">
+                        {money(brokeragePph23(slip), slip.currency)}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between text-sm">
+                      <span className="text-muted-foreground">
+                        Brokerage diterima LCH
+                      </span>
+                      <span className="tabular font-semibold">
+                        {money(
+                          brokerageAmount(slip) +
+                            brokerageVatAmount(slip) +
+                            brokerageVatAdded(slip) -
+                            brokeragePph23(slip),
                           slip.currency
                         )}
                       </span>

@@ -179,7 +179,8 @@ test("diskon slip ikut tercatat di polis dan Ringkasan Penutupan", () => {
   // Brokerage dari premi sebelum diskon: 10.000.000 × 15%, excl. VAT jadi ditambah PPN 2,2%.
   assert.equal(s.brokerage, 1_500_000)
   assert.equal(s.brokerageVat, 33_000)
-  assert.equal(s.net, 7_467_000)
+  // PPh 23 2% × 1.500.000 = 30.000 ikut disetor ke asuransi (Harry, 4 Desember 2026).
+  assert.equal(s.net, 7_467_000 + 30_000)
 })
 
 test("slip PAR + EQVET: diskon per bagian polis", () => {

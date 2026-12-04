@@ -14,6 +14,7 @@ import {
   insurerAdditionalFee,
   insurerFeeBeforeVat,
   magFeeRule,
+  pph23,
   roundCents,
   sgCommissionShare,
   slipDiscountAmount,
@@ -35,7 +36,9 @@ export interface InsurerClosingSummary {
   fee: number
   /** PPN 2,2% brokerage dan fee bagian asuransi ini, yang di dalam (incl.) maupun ditambahkan (excl.). */
   vat: number
-  /** Premi − diskon − brokerage − additional fee − PPN bagian asuransi ini. */
+  /** PPh 23 atas brokerage bagian asuransi ini. */
+  pph23: number
+  /** Premi − diskon − brokerage − additional fee − PPN + PPh 23 bagian asuransi ini. */
   net: number
 }
 
@@ -58,11 +61,16 @@ export interface ClosingSummary {
   /** PPN 2,2% additional fee, di dalam atau ditambahkan sesuai status PPN tiap asuransi. */
   feeVat: number
   /**
+   * PPh 23 2% dari brokerage sebelum PPN (Harry, 4 Desember 2026). Dipotong asuransi dari brokerage:
+   * ditambahkan ke Nett Premium ke asuransi dan dikurangkan dari pendapatan LCH.
+   */
+  pph23: number
+  /**
    * Nett Premium yang disetor ke asuransi: Gross Premium − diskon − brokerage − additional fee
-   * (Team LCH, 19 November 2026; MoM review Phase 1, poin 19) − PPN brokerage dan fee.
+   * (Team LCH, 19 November 2026; MoM review Phase 1, poin 19) − PPN brokerage dan fee + PPh 23.
    */
   net: number
-  /** Diterima LCH dari asuransi: brokerage + additional fee + PPN-nya. */
+  /** Diterima LCH dari asuransi: brokerage + additional fee + PPN-nya − PPh 23. */
   income: number
   /** Semua PPN 2,2% di dalam pendapatan. */
   incomeVat: number
@@ -115,6 +123,7 @@ export function closingSummary(
     ? roundCents(additionalFeeVatAmount(slip) + additionalFeeVatAddedAmount(slip))
     : 0
   const vat = roundCents(brokerageVat + feeVat)
+  const tax = pph23(brokerage)
   const brokerageTerms = { pct: slip.brokeragePct, includeVat: slip.includeVat }
 
   // Co-insurance: bagian tiap asuransi sesuai share. Asuransi terakhir
@@ -128,6 +137,7 @@ export function closingSummary(
     let brokerageVatLeft = brokerageVat
     let feeLeft = fee
     let feeVatLeft = feeVat
+    let taxLeft = tax
     rows.forEach((r, i) => {
       const last = i === rows.length - 1
       const own = withFee ? feeParts(premium, r, brokerageTerms) : { fee: 0, vat: 0 }
@@ -137,12 +147,14 @@ export function closingSummary(
         : roundCents((brokerageVat * r.share) / 100)
       const feePart = last ? feeLeft : own.fee
       const feeVatPart = last ? feeVatLeft : own.vat
+      const taxPart = last ? taxLeft : roundCents((tax * r.share) / 100)
       const part = {
         premium: last ? premiumLeft : roundCents((premium * r.share) / 100),
         discount: last ? discountLeft : roundCents((discount * r.share) / 100),
         brokerage: brokeragePart,
         fee: feePart,
         vat: roundCents(brokerageVatPart + feeVatPart),
+        pph23: taxPart,
       }
       premiumLeft = roundCents(premiumLeft - part.premium)
       discountLeft = roundCents(discountLeft - part.discount)
@@ -150,11 +162,14 @@ export function closingSummary(
       brokerageVatLeft = roundCents(brokerageVatLeft - brokerageVatPart)
       feeLeft = roundCents(feeLeft - feePart)
       feeVatLeft = roundCents(feeVatLeft - feeVatPart)
+      taxLeft = roundCents(taxLeft - taxPart)
       insurers.push({
         insurer: r.insurer,
         share: r.share,
         ...part,
-        net: roundCents(part.premium - part.discount - part.brokerage - part.fee - part.vat),
+        net: roundCents(
+          part.premium - part.discount - part.brokerage - part.fee - part.vat + part.pph23
+        ),
       })
     })
   }
@@ -167,8 +182,9 @@ export function closingSummary(
     brokerageVat,
     fee,
     feeVat,
-    net: roundCents(premium - discount - brokerage - fee - vat),
-    income: roundCents(brokerage + fee + vat),
+    pph23: tax,
+    net: roundCents(premium - discount - brokerage - fee - vat + tax),
+    income: roundCents(brokerage + fee + vat - tax),
     incomeVat: vat,
     sgShare: sgCommissionShare(brokerage, slip.commissionShareSgPct),
     magFee: withFee && slip.securityPanel.some((r) => (r.share || 0) > 0 && magFeeRule(r)),

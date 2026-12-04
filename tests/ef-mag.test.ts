@@ -116,15 +116,17 @@ test("Rekap Produksi: Percentage EF MAG −27,17%, asuransi lain × 97,8%", () =
   assert.ok(Math.abs((other.Percentage as number) + 0.26895) < 1e-12)
 })
 
-test("Ringkasan Penutupan MAG: EF 27,17%, PPN hanya PPN komisi, net = premi − 42,5%", () => {
+test("Ringkasan Penutupan MAG: EF 27,17%, PPN hanya PPN komisi, net = premi − 42,5% + PPh 23", () => {
   const s = closingSummary(slipWith([row(MAG, 100, 27.5)]), MASTER)
   assert.equal(s.magFee, true)
   assert.equal(s.brokerage, 15_000_000)
   assert.equal(s.brokerageVat, 330_000)
   assert.equal(s.fee, 27_170_000)
   assert.equal(s.feeVat, 0)
-  assert.equal(s.net, 57_500_000)
-  assert.equal(s.income, 42_500_000)
+  // PPh 23 2% × brokerage 15.000.000 = 300.000 dipotong asuransi (Harry, 4 Desember 2026).
+  assert.equal(s.pph23, 300_000)
+  assert.equal(s.net, 57_500_000 + 300_000)
+  assert.equal(s.income, 42_500_000 - 300_000)
   assert.equal(s.incomeVat, 330_000)
 
   // Tanpa kode Sub akun EF: aturan umum EF × 97,8% dan PPN komisi ditambahkan.
@@ -132,7 +134,7 @@ test("Ringkasan Penutupan MAG: EF 27,17%, PPN hanya PPN komisi, net = premi − 
   assert.equal(general.magFee, false)
   assert.equal(general.fee, 26_895_000)
   assert.equal(general.feeVat, 605_000)
-  assert.equal(general.net, 57_170_000)
+  assert.equal(general.net, 57_170_000 + 300_000)
 })
 
 test("MAG dengan brokerage incl. VAT: PPN komisi di dalam brokerage, EF utuh", () => {
@@ -141,7 +143,8 @@ test("MAG dengan brokerage incl. VAT: PPN komisi di dalam brokerage, EF utuh", (
   assert.equal(s.brokerageVat, 322_896.28)
   assert.equal(s.fee, 27_500_000)
   assert.equal(s.feeVat, 0)
-  assert.equal(s.net, 57_500_000)
+  // PPh 23 dari brokerage sebelum PPN: 2% × 14.677.103,72 = 293.542,07.
+  assert.equal(s.net, 57_500_000 + 293_542.07)
 })
 
 test("co-insurance MAG 60% + Astra 40%: aturan MAG hanya untuk bagian MAG", () => {
@@ -150,15 +153,15 @@ test("co-insurance MAG 60% + Astra 40%: aturan MAG hanya untuk bagian MAG", () =
   assert.equal(s.fee, 16_302_000 + 9_780_000)
   assert.equal(s.feeVat, 220_000)
   assert.deepEqual(
-    s.insurers.map((r) => [r.insurer, r.brokerage, r.fee, r.vat, r.net]),
+    s.insurers.map((r) => [r.insurer, r.brokerage, r.fee, r.vat, r.pph23, r.net]),
     [
-      // Net MAG = 60.000.000 × 57,5%.
-      [MAG, 9_000_000, 16_302_000, 198_000, 34_500_000],
-      // Astra: PPN komisi 132.000 ditambahkan + PPN EF 220.000.
-      [ASTRA, 6_000_000, 9_780_000, 352_000, 23_868_000],
+      // Net MAG = 60.000.000 × 57,5% + PPh 23 2% × 9.000.000.
+      [MAG, 9_000_000, 16_302_000, 198_000, 180_000, 34_680_000],
+      // Astra: PPN komisi 132.000 ditambahkan + PPN EF 220.000; PPh 23 2% × 6.000.000.
+      [ASTRA, 6_000_000, 9_780_000, 352_000, 120_000, 23_988_000],
     ]
   )
-  assert.equal(s.net, 34_500_000 + 23_868_000)
+  assert.equal(s.net, 34_680_000 + 23_988_000)
 })
 
 test("form polis, Loss Ratio, dan Report Operational memakai aturan MAG yang sama", () => {

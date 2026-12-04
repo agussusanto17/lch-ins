@@ -111,10 +111,18 @@ export function ClosingSummaryPanel({
             value={`− ${money(s.feeVat, currency)}`}
           />
         ) : null}
+        {/* PPh 23 2% dari brokerage sebelum PPN, dipotong asuransi (Harry, 4 Desember 2026). */}
+        {s.pph23 ? (
+          <Row
+            label="PPh 23 2% atas brokerage"
+            hint={`2% × brokerage${slip.includeVat ? " sebelum PPN" : ""}; dipotong asuransi, jadi ikut disetor bersama premi`}
+            value={`+ ${money(s.pph23, currency)}`}
+          />
+        ) : null}
         <div className="mt-1 border-t pt-1">
           <Row
             label="Nett Premium ke asuransi"
-            hint={`Gross Premium${s.discount ? " − diskon" : ""} − brokerage${withFee ? " − additional fee" : ""}${s.brokerageVat || s.feeVat ? " − PPN" : ""}`}
+            hint={`Gross Premium${s.discount ? " − diskon" : ""} − brokerage${withFee ? " − additional fee" : ""}${s.brokerageVat || s.feeVat ? " − PPN" : ""}${s.pph23 ? " + PPh 23" : ""}`}
             value={money(s.net, currency)}
             strong
           />
@@ -123,11 +131,16 @@ export function ClosingSummaryPanel({
           <Row
             label="Pendapatan LCH"
             hint={
-              s.incomeVat
-                ? `${withFee ? "Brokerage + additional fee" : "Brokerage"} + PPN 2,2% ${money(s.incomeVat, currency)} · sebelum PPN ${money(s.income - s.incomeVat, currency)}`
-                : withFee
-                  ? "Brokerage + additional fee"
-                  : "Brokerage"
+              [
+                withFee ? "Brokerage + additional fee" : "Brokerage",
+                s.incomeVat ? `+ PPN 2,2% ${money(s.incomeVat, currency)}` : "",
+                s.pph23 ? `− PPh 23 ${money(s.pph23, currency)}` : "",
+              ]
+                .filter(Boolean)
+                .join(" ") +
+              (s.incomeVat || s.pph23
+                ? ` · sebelum pajak ${money(s.income - s.incomeVat + s.pph23, currency)}`
+                : "")
             }
             value={money(s.income, currency)}
             strong
@@ -164,6 +177,7 @@ export function ClosingSummaryPanel({
                 {s.brokerageVat || s.feeVat ? (
                   <th className="px-3 py-2 text-right font-medium">PPN 2,2%</th>
                 ) : null}
+                {s.pph23 ? <th className="px-3 py-2 text-right font-medium">PPh 23</th> : null}
                 <th className="px-3 py-2 text-right font-medium">Net ke asuransi</th>
               </tr>
             </thead>
@@ -185,6 +199,9 @@ export function ClosingSummaryPanel({
                   {s.brokerageVat || s.feeVat ? (
                     <td className="tabular px-3 py-2 text-right whitespace-nowrap">{money(r.vat, currency)}</td>
                   ) : null}
+                  {s.pph23 ? (
+                    <td className="tabular px-3 py-2 text-right whitespace-nowrap">{money(r.pph23, currency)}</td>
+                  ) : null}
                   <td className="tabular px-3 py-2 text-right font-semibold whitespace-nowrap">{money(r.net, currency)}</td>
                 </tr>
               ))}
@@ -204,6 +221,9 @@ export function ClosingSummaryPanel({
             : ""}
           {s.magFee
             ? " Asuransi dengan Sub akun EF \"EF (MAG)\": EF tidak kena PPN sendiri; PPN komisi diambil dari EF incl. VAT, misalnya outgo 42,5% − brokerage 15% − PPN komisi 0,33% = EF 27,17%."
+            : ""}
+          {s.pph23
+            ? " PPh 23 2% dari brokerage sebelum PPN dipotong asuransi: ditambahkan ke premi yang disetor ke asuransi dan mengurangi pendapatan LCH. Additional fee tidak dipotong PPh 23."
             : ""}
         </p>
       ) : null}

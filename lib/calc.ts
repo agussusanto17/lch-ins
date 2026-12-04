@@ -271,13 +271,16 @@ export function nettPremium(p: {
   additionalFee?: number
   /** PPN 2,2% yang ditambahkan di atas brokerage dan fee excl. VAT, ikut dipotong dari premi. */
   vatAdded?: number
+  /** PPh 23 atas brokerage, dipotong asuransi, jadi ikut disetor bersama premi (`pph23`). */
+  pph23?: number
 }) {
   return roundCents(
     grossPremium(p) -
       (p.discountAmount ?? 0) -
       policyBrokerage(p) -
       (p.additionalFee ?? 0) -
-      (p.vatAdded ?? 0)
+      (p.vatAdded ?? 0) +
+      (p.pph23 ?? 0)
   )
 }
 
@@ -476,6 +479,23 @@ export function brokerageVatAdded(slip: PlacingSlip) {
 export function brokerageVatAmount(slip: PlacingSlip) {
   if (!slip.includeVat) return 0
   return roundCents(brokerageGross(slip) - brokerageAmount(slip))
+}
+
+/**
+ * PPh 23 atas jasa broker: 2% dari brokerage sebelum PPN (Harry, 4 Desember 2026). Brokerage incl.
+ * VAT: 2% × efektif brokerage (brokerage ÷ 1,022); excl. VAT: 2% × brokerage. Asuransi memotongnya
+ * dari brokerage, jadi nilainya ikut disetor bersama premi ke asuransi dan mengurangi pendapatan LCH.
+ */
+export const PPH23_RATE = 0.02
+
+/** PPh 23 dari nilai brokerage sebelum PPN. */
+export function pph23(brokerageBeforeVat: number) {
+  return roundCents(brokerageBeforeVat * PPH23_RATE)
+}
+
+/** PPh 23 brokerage slip. */
+export function brokeragePph23(slip: PlacingSlip) {
+  return pph23(brokerageAmount(slip))
 }
 
 /**

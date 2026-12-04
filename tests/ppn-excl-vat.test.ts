@@ -86,16 +86,18 @@ test("ringkasan penutupan: PPN excl. VAT ikut dipotong dari premi ke asuransi", 
   // fee B 12,5% excl. VAT (500.000 + PPN 11.000). Fee ditulis sebelum PPN.
   assert.equal(s.fee, 1_086_800)
   assert.equal(s.feeVat, 24_200)
-  assert.equal(s.net, 10_000_000 - 1_500_000 - 1_100_000 - 44_000)
-  // Diterima LCH: brokerage + fee + PPN ditambahkan; PPN total = di dalam fee A + ditambahkan.
-  assert.equal(s.income, 2_644_000)
+  // PPh 23 2% × brokerage 1.500.000 = 30.000 dipotong asuransi (Harry, 4 Desember 2026).
+  assert.equal(s.pph23, 30_000)
+  assert.equal(s.net, 10_000_000 - 1_500_000 - 1_100_000 - 44_000 + 30_000)
+  // Diterima LCH: brokerage + fee + PPN ditambahkan − PPh 23; PPN total = di dalam fee A + ditambahkan.
+  assert.equal(s.income, 2_644_000 - 30_000)
   assert.equal(s.incomeVat, 13_200 + 44_000)
 
   assert.deepEqual(
-    s.insurers.map((r) => [r.insurer, r.premium, r.brokerage, r.fee, r.vat, r.net]),
+    s.insurers.map((r) => [r.insurer, r.premium, r.brokerage, r.fee, r.vat, r.pph23, r.net]),
     [
-      ["PT A", 6_000_000, 900_000, 586_800, 33_000, 4_480_200],
-      ["PT B", 4_000_000, 600_000, 500_000, 24_200, 2_875_800],
+      ["PT A", 6_000_000, 900_000, 586_800, 33_000, 18_000, 4_498_200],
+      ["PT B", 4_000_000, 600_000, 500_000, 24_200, 12_000, 2_887_800],
     ]
   )
   assert.equal(
@@ -104,7 +106,7 @@ test("ringkasan penutupan: PPN excl. VAT ikut dipotong dari premi ke asuransi", 
   )
 })
 
-test("semua incl. VAT: PPN diambil dari dalam nominal, net sama dengan sebelumnya", () => {
+test("semua incl. VAT: PPN diambil dari dalam nominal, net hanya bertambah PPh 23", () => {
   const slip = mvSlip({
     includeVat: true,
     securityPanel: mvSlip().securityPanel!.map((r) => ({ ...r, additionalFeeIncludeVat: true })),
@@ -119,8 +121,10 @@ test("semua incl. VAT: PPN diambil dari dalam nominal, net sama dengan sebelumny
   // Fee incl. VAT × 97,8%: 600.000 → 586.800 dan 500.000 → 489.000.
   assert.equal(s.fee, 1_075_800)
   assert.equal(s.feeVat, 24_200)
-  assert.equal(s.net, 10_000_000 - 1_500_000 - 1_100_000)
-  assert.equal(s.income, 2_600_000)
+  // PPh 23 2% × efektif brokerage 1.467.710,37 = 29.354,21.
+  assert.equal(s.pph23, 29_354.21)
+  assert.equal(s.net, 10_000_000 - 1_500_000 - 1_100_000 + 29_354.21)
+  assert.equal(s.income, 2_600_000 - 29_354.21)
   assert.deepEqual(s.insurers.map((r) => r.vat), [32_573.78, 23_915.85])
 })
 
@@ -133,6 +137,8 @@ test("Nett Premium polis ikut dikurangi PPN excl. VAT", () => {
   const policy = { premium: 10_000_000, discountAmount: 0, brokeragePct: 15, additionalFee: 1_100_000 }
   assert.equal(nettPremium(policy), 7_400_000)
   assert.equal(nettPremium({ ...policy, vatAdded: 33_000 + 11_000 }), 7_356_000)
+  // PPh 23 2% × brokerage 1.500.000 ditambahkan, sama dengan Ringkasan Penutupan.
+  assert.equal(nettPremium({ ...policy, vatAdded: 33_000 + 11_000, pph23: 30_000 }), 7_386_000)
 })
 
 test("EF incl. VAT sama dengan sheet TARIF EF Team LCH: EF × 97,8%", () => {
