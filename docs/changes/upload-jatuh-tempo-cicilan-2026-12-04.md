@@ -2,7 +2,7 @@
 
 - **Tanggal:** 2026-12-04
 - **Branch:** `feat/upload-jatuh-tempo-cicilan`
-- **PR:** (diisi setelah PR dibuka)
+- **PR:** #361 (base #360)
 - **Dikerjakan oleh:** Agus Susanto dengan Claude Code
 
 ## Latar belakang
