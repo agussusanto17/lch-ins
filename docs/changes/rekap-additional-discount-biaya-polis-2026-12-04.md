@@ -2,7 +2,7 @@
 
 - **Tanggal:** 2026-12-04
 - **Branch:** `feat/rekap-biaya-polis-additional-discount`
-- **PR:** (diisi setelah PR dibuka)
+- **PR:** #360
 - **Dikerjakan oleh:** Agus Susanto dengan Claude Code
 
 ## Latar belakang
