@@ -2,7 +2,7 @@
 
 - **Tanggal:** 2026-12-04
 - **Branch:** `feat/referral-fee-placement`
-- **PR:** (diisi setelah PR dibuka)
+- **PR:** #363
 - **Dikerjakan oleh:** Agus Susanto dengan Claude Code
 
 ## Latar belakang
