@@ -306,12 +306,44 @@ export function wordingHtml(wording: string) {
     .join("")
 }
 
-/** Ringkasan plain-text untuk kartu list. */
+/** Entitas bernama yang diurai; yang lain, misalnya `&rsquo;`, dibiarkan apa adanya. */
+const NAMED_ENTITIES = new Map([
+  ["amp", "&"],
+  ["lt", "<"],
+  ["gt", ">"],
+  ["quot", '"'],
+  ["apos", "'"],
+  ["nbsp", "\u00a0"],
+])
+
+/** Callback `replace` untuk `&amp;`, `&#39;`, `&#x27;`, dan sejenisnya. */
+function decodeEntity(
+  entity: string,
+  dec?: string,
+  hex?: string,
+  name?: string
+) {
+  if (name) return NAMED_ENTITIES.get(name) ?? entity
+  const code = dec ? Number(dec) : Number.parseInt(hex ?? "", 16)
+  // 0, surrogate, dan angka di atas U+10FFFF bukan karakter (String.fromCodePoint melempar error).
+  const valid = code > 0 && code <= 0x10ffff && (code < 0xd800 || code > 0xdfff)
+  return valid ? String.fromCodePoint(code) : entity
+}
+
+/**
+ * Teks polos wording untuk ringkasan, pencarian, dan cek "ada wording"; `&nbsp;` ikut jadi spasi
+ * biasa. Hasilnya teks, bukan HTML: jangan dirender lewat `dangerouslySetInnerHTML`.
+ */
 export function wordingText(wording: string) {
-  return wording
-    .replace(/<[^>]+>/g, " ")
-    .replace(/\s+/g, " ")
-    .trim()
+  return (
+    wording
+      .replace(/<[^>]+>/g, " ")
+      // Entitas diurai sesudah tag dibuang (`&lt;b&gt;` tetap teks) dan sekali jalan
+      // (`&amp;lt;` jadi `&lt;`, bukan `<`).
+      .replace(/&(?:#(\d+)|#[xX]([0-9a-fA-F]+)|([a-zA-Z]+));/g, decodeEntity)
+      .replace(/\s+/g, " ")
+      .trim()
+  )
 }
 
 // Singkatan yang muncul di judul library klausula LCH; tetap kapital saat judul dirapikan.
