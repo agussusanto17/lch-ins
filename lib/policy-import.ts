@@ -145,7 +145,8 @@ export interface PolicyImportContext {
   insurers: readonly string[]
   /** Kode mata uang aktif. */
   currencies: readonly string[]
-  clients: readonly { id: string; name: string }[]
+  /** Klien di Database Klien; grupnya mengisi Grouping Insured yang kosong di file. */
+  clients: readonly { id: string; name: string; groupingInsured?: string | null }[]
   /** Polis yang sudah ada: nomor yang dilewati, polis induk, dan Cek Dobel. */
   policies: readonly ExistingPolicy[]
   /**
@@ -625,11 +626,11 @@ export function policiesFromRows(
     kindsByNo.set(no, new Set([...(kindsByNo.get(no) ?? []), groupKind(r.type)]))
   }
 
-  const clientsByName = new Map<string, string | null>()
+  const clientsByName = new Map<string, PolicyImportContext["clients"][number] | null>()
   for (const c of context.clients) {
     const key = looseName(c.name)
     // Nama klien kembar tidak ditautkan.
-    clientsByName.set(key, clientsByName.has(key) ? null : c.id)
+    clientsByName.set(key, clientsByName.has(key) ? null : c)
   }
 
   const skipped: PolicyImportResult["skipped"] = [...skippedByNo.values()]
@@ -689,8 +690,15 @@ export function policiesFromRows(
       fail(rowNos, `${first.policyNo}: ${draft}`)
       continue
     }
-    const clientId = clientsByName.get(looseName(draft.insuredName)) ?? null
-    drafts.push({ ...draft, clientId })
+    const client = clientsByName.get(looseName(draft.insuredName)) ?? null
+    drafts.push({
+      ...draft,
+      clientId: client?.id ?? null,
+      // Grouping Insured kosong di file memakai grup klien (4 Desember 2026). Perubahan polis tetap
+      // kosong supaya report memakai grup polis induknya.
+      groupingInsured:
+        draft.groupingInsured || (isChange(draft.type) ? "" : client?.groupingInsured?.trim() || ""),
+    })
   }
 
   // Polis induk perubahan: sudah di Database Polis, atau polis Baru/Renewal di file ini.
@@ -1020,7 +1028,7 @@ export function fillPolicyImportTemplate(wb: Workbook) {
     ["cob, toc", "COB dan type of cover: kode atau nama Master Data, misalnya \"03 - MARINE CARGO\" dan \"0301 - …\". toc boleh kosong."],
     ["asuransi", "Nama asuransi di Master Data > Asuransi, atau singkatannya bila hanya satu yang cocok (MAG = PT Asuransi Multi Artha Guna Tbk)."],
     ["currency", "Kode mata uang, misalnya IDR atau USD."],
-    ["Grouping Insured, Object", "Grouping insured dan objek/lokasi risiko polis. Boleh kosong."],
+    ["Grouping Insured, Object", "Grouping insured dan objek/lokasi risiko polis. Boleh kosong: Grouping Insured kosong di NEW dan RENEWAL memakai grup klien di Database Klien. Nama grup yang belum ada di Master Data > Nilai Pilihan Dropdown ditambahkan otomatis."],
     ["TSI", "Sum insured polis. Boleh kosong."],
     ["No. Polis Sebelumnya", "Untuk RENEWAL: no. polis tahun lalu. Boleh kosong."],
     ["Instl", "Nomor cicilan (1, 2, …) bila satu polis di satu asuransi ditulis beberapa baris per cicilan; nilainya dijumlah. Kosong = satu baris untuk seluruh premi."],

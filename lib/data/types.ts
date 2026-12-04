@@ -134,6 +134,8 @@ export interface Client {
   cob: ClassOfBusiness
   /** Occupation / bisnis utama (lookup business_line), menggantikan COB utama. */
   businessLine?: string
+  /** Grup tertanggung (lookup grouping_insured), isian awal Grouping Insured di polis klien. */
+  groupingInsured?: string
   /** Klien lama dan perorangan: Jakarta. */
   branch?: ClientBranch
   /** Klien program SPIL, untuk kolom spil/non spil di Rekap Produksi. Ditandai LCH sendiri. */

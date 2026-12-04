@@ -320,7 +320,7 @@ const importDraftsSchema = z
  */
 export async function importPoliciesAction(
   drafts: z.input<typeof importDraftsSchema>
-): Promise<ActionResponse<{ created: PolicyRecord[]; skipped: string[] }>> {
+): Promise<ActionResponse<{ created: PolicyRecord[]; skipped: string[]; newGroupings: string[] }>> {
   try {
     const user = await requireManage("/policies")
     const parsed = importDraftsSchema.safeParse(drafts)

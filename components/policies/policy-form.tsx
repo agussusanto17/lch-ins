@@ -61,6 +61,7 @@ import {
   cobLabels,
   coversFor,
   fixedLookupItems,
+  groupingInsuredItems,
 } from "@/lib/form-options"
 import { dateShort, money, num } from "@/lib/format"
 import {
@@ -331,6 +332,13 @@ export function PolicyForm({
   const clientItems = clientOptions.map((c) => ({ label: c.name, value: c.id }))
   const clientOptionFor = (id: string | null) =>
     clientOptions.find((c) => c.id === id)
+  // Grouping Insured ikut grup klien selama petugas belum memilih grup lain (Team LCH,
+  // 4 Desember 2026).
+  const groupingFor = (clientId: string | null): Partial<Draft> => {
+    const current = draft.groupingInsured?.trim() ?? ""
+    if (current && current !== (clientOptionFor(draft.clientId)?.groupingInsured ?? "")) return {}
+    return { groupingInsured: clientOptionFor(clientId)?.groupingInsured ?? "" }
+  }
   // Polis yang sudah dibatalkan tidak bisa dipilih lagi, kecuali induk yang
   // tersimpan pada record ini, misalnya saat mengedit pembatalannya sendiri.
   const slipById = (id: string) => slips.find((s) => s.id === id)
@@ -505,7 +513,10 @@ export function PolicyForm({
 
   // Aturan salin sama dengan polis otomatis saat Closing Instruction terbit.
   function slipPatch(slip: PlacingSlip, part: SlipPart | null): Partial<Draft> {
-    return policyFieldsFromSlip(slip, part, clientOptionFor(slip.clientId))
+    return {
+      ...policyFieldsFromSlip(slip, part, clientOptionFor(slip.clientId)),
+      ...groupingFor(slip.clientId),
+    }
   }
 
   function fromSlip(slipId: string | null) {
@@ -854,6 +865,7 @@ export function PolicyForm({
                 set({
                   clientId: id,
                   insuredName: client?.name ?? draft.insuredName,
+                  ...groupingFor(id),
                 })
               }}
               placeholder="Cari nama klien"
@@ -1419,13 +1431,16 @@ export function PolicyForm({
             value={draft.placementLocationId}
             onValueChange={(v) => set({ placementLocationId: v || null })}
           />
-          <TextField
+          {/* Daftar grup dari Master Data; isian awal dari grup klien (Team LCH, 4 Desember 2026). */}
+          <SearchSelect
             className="sm:col-span-2"
             label="Grouping Insured"
-            placeholder="Contoh: Grup Sinar Mas"
+            items={groupingInsuredItems(masterOptions, draft.groupingInsured)}
             value={draft.groupingInsured ?? ""}
-            onChange={(v) => set({ groupingInsured: v })}
-            description="Pengelompokan klien untuk laporan produksi."
+            onValueChange={(v) => set({ groupingInsured: v ?? "" })}
+            placeholder="Cari grup"
+            emptyMessage="Grup tidak ada. Tambahkan di Master Data."
+            description="Pengelompokan klien untuk Rekap Produksi dan Loss Ratio. Kosong berarti ikut grup klien."
           />
           <TextField
             label="Tanggal Premi Dibayar"

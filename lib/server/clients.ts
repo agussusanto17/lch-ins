@@ -67,6 +67,8 @@ export interface ClientInput {
   branch?: ClientBranch | string | null
   /** Occupation / bisnis utama (lookup business_line). */
   businessLine?: string | null
+  /** Grup tertanggung (lookup grouping_insured), isian awal Grouping Insured di polis. */
+  groupingInsured?: string | null
   /** Klien program SPIL (kolom spil/non spil Rekap Produksi). */
   spilProgram?: boolean
   status?: ClientStatus | string
@@ -97,6 +99,7 @@ const getLookupsCache = cache(async () => {
             "client_type",
             "client_branch",
             "business_line",
+            "grouping_insured",
             "client_status",
             "id_type",
             "income_source",
@@ -197,6 +200,7 @@ type PrismaClientWithRelations = Prisma.ClientGetPayload<{
     clientType: true
     branch: true
     businessLine: true
+    groupingInsured: true
     idType: true
     incomeSource: true
     insurancePurpose: true
@@ -253,6 +257,7 @@ function mapPrismaClientToRecord(
     clientType: systemValueFromRow(CLIENT_TYPE_CODES, c.clientType, "Korporasi"),
     branch: systemValueFromRow(CLIENT_BRANCH_CODES, c.branch, "Jakarta"),
     businessLine: c.businessLine?.name || undefined,
+    groupingInsured: c.groupingInsured?.name || undefined,
     spilProgram: c.spilProgram,
     name: c.name,
     npwp: c.npwp || "",
@@ -391,15 +396,18 @@ export async function seedInitialClientsIfEmpty(): Promise<number> {
 export interface ClientOption {
   id: string
   name: string
+  /** Grouping Insured klien, isian awal Grouping Insured polis. */
+  groupingInsured: string | null
 }
 
-/** Id and name only, for pickers on pages that must not receive KYC data. */
+/** Id, nama, dan grup saja, untuk pemilih di halaman yang tidak boleh menerima data KYC. */
 export async function listClientOptions(): Promise<ClientOption[]> {
   await seedInitialClientsIfEmpty()
-  return prisma.client.findMany({
-    select: { id: true, name: true },
+  const rows = await prisma.client.findMany({
+    select: { id: true, name: true, groupingInsured: { select: { name: true } } },
     orderBy: { name: "asc" },
   })
+  return rows.map((r) => ({ id: r.id, name: r.name, groupingInsured: r.groupingInsured?.name ?? null }))
 }
 
 export interface InsuredOption
@@ -501,6 +509,7 @@ export async function listClients(
       clientType: true,
       branch: true,
       businessLine: true,
+      groupingInsured: true,
       idType: true,
       incomeSource: true,
       insurancePurpose: true,
@@ -549,6 +558,7 @@ export async function getClientById(
           clientType: true,
           branch: true,
           businessLine: true,
+          groupingInsured: true,
           idType: true,
           incomeSource: true,
           insurancePurpose: true,
@@ -582,6 +592,7 @@ export async function getClientById(
       clientType: true,
       branch: true,
       businessLine: true,
+      groupingInsured: true,
       idType: true,
       incomeSource: true,
       insurancePurpose: true,
@@ -703,6 +714,7 @@ export async function createClient(
   )
   const cobId = resolveCobId(cache, input.cob)
   const businessLineId = resolveLookupId(cache, "business_line", input.businessLine)
+  const groupingInsuredId = resolveLookupId(cache, "grouping_insured", input.groupingInsured)
 
   const corporate = input.clientType === "Korporasi"
   // Perorangan selalu Jakarta (MoM review Phase 1, 17 November 2026).
@@ -732,6 +744,7 @@ export async function createClient(
         cobId,
         branchId,
         businessLineId,
+        groupingInsuredId,
         spilProgram: input.spilProgram ?? false,
         statusId,
         notes: input.notes?.trim() || null,
@@ -740,6 +753,7 @@ export async function createClient(
         clientType: true,
         branch: true,
         businessLine: true,
+        groupingInsured: true,
         idType: true,
         incomeSource: true,
         insurancePurpose: true,
@@ -851,6 +865,7 @@ export async function updateClient(
   )
   const cobId = resolveCobId(cache, input.cob)
   const businessLineId = resolveLookupId(cache, "business_line", input.businessLine)
+  const groupingInsuredId = resolveLookupId(cache, "grouping_insured", input.groupingInsured)
 
   const corporate = input.clientType === "Korporasi"
   // Perorangan selalu Jakarta (MoM review Phase 1, 17 November 2026).
@@ -884,6 +899,8 @@ export async function updateClient(
         ...(input.cob !== undefined ? { cobId } : {}),
         branchId,
         businessLineId,
+        // Form lama tanpa isian grup tidak mengosongkan grup klien.
+        ...(input.groupingInsured !== undefined ? { groupingInsuredId } : {}),
         ...(input.spilProgram !== undefined ? { spilProgram: input.spilProgram } : {}),
         statusId,
         notes: input.notes?.trim() || null,

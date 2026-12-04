@@ -75,7 +75,7 @@ export async function recordPoliciesFromClosing(
   const client = slip.clientId
     ? await prisma.client.findUnique({
         where: { id: slip.clientId },
-        select: { id: true, name: true },
+        select: { id: true, name: true, groupingInsured: { select: { name: true } } },
       })
     : null
   const ciNo = derivedDocNumber(slip.slipNo, "CI") ?? slip.slipNo ?? slip.id
@@ -92,7 +92,8 @@ export async function recordPoliciesFromClosing(
         previousPolicyNo,
         cobOjkClassId: null,
         placementLocationId: null,
-        groupingInsured: "",
+        // Grouping Insured dari grup klien di Database Klien (Team LCH, 4 Desember 2026).
+        groupingInsured: client?.groupingInsured?.name ?? "",
       },
       userId
     )

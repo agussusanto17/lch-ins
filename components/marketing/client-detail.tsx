@@ -178,6 +178,7 @@ export function ClientDetail({
           <dl className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <Item label="Occupation / Bisnis Utama" value={client.businessLine} />
             <Item label="SPIL Program" value={client.spilProgram ? "Ya" : "Tidak"} />
+            <Item label="Grouping Insured" value={client.groupingInsured} />
             {corporate ? (
               <>
                 <Item
