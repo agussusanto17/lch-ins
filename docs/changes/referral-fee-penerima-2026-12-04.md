@@ -2,7 +2,7 @@
 
 - **Tanggal:** 2026-12-04
 - **Branch:** `feat/referral-fee-penerima`
-- **PR:** belum dibuat
+- **PR:** #364
 - **Dikerjakan oleh:** Agus Susanto dengan Claude Code
 
 ## Latar belakang
