@@ -18,7 +18,7 @@ import type { CobOption } from "./form-options"
 import { dateLong } from "./format"
 import { cutoffDate, isMonthClosed, parseProductionMonth, productionMonthLabel } from "./production-cutoff"
 import { duplicateFlags, type DuplicateCandidate } from "./production-duplicates"
-import { RECAP_POLICY_HEADERS, RECAP_POLICY_SUM_INSURED } from "./production-recap"
+import { RECAP_POLICY_HEADERS, RECAP_POLICY_SYSTEM_VALUES } from "./production-recap"
 import { cellText, cellValue, parseParticipantAmount } from "./slip-participants"
 
 /** Batas baris per file. Rekap asuransi sebulan bisa ribuan baris. */
@@ -129,8 +129,11 @@ const IGNORED_HEADERS = new Set<string>(
   RECAP_POLICY_HEADERS.filter((h) => !COLUMNS.some((c) => c.names[0] === h))
 )
 
-/** Sum insured Per Polis (bagian asuransi) diabaikan saat upload; TSI polis dari kolom TSI. */
-const SUM_INSURED_HEADERS = new Set(RECAP_POLICY_SUM_INSURED.map((h) => h.toLowerCase()))
+/**
+ * Sum insured Per Polis (bagian asuransi) dan PPh 23 diabaikan saat upload: TSI polis dari kolom TSI,
+ * PPh 23 dihitung dari brokerage.
+ */
+const SYSTEM_VALUE_HEADERS = new Set(RECAP_POLICY_SYSTEM_VALUES.map((h) => h.toLowerCase()))
 
 const headerKey = (text: string) => text.toLowerCase().replace(/\s+/g, " ").trim()
 
@@ -521,7 +524,7 @@ export function policiesFromRows(
     .filter(
       (h) =>
         /_OC$/i.test(h) &&
-        !SUM_INSURED_HEADERS.has(headerKey(h)) &&
+        !SYSTEM_VALUE_HEADERS.has(headerKey(h)) &&
         !COLUMNS.some((c) => c.names.some((n) => headerKey(n) === headerKey(h)))
     )
   if (unknownMoney.length) {
@@ -1114,9 +1117,9 @@ function draftFromGroup(group: readonly ParsedRow[]): Omit<PolicyImportDraft, "c
 /** Template upload: sheet Per Polis Rekap Produksi plus kolom tambahan, dan sheet Petunjuk. */
 export function fillPolicyImportTemplate(wb: Workbook) {
   const ws = wb.addWorksheet("Per Polis")
-  // Sum insured bagian asuransi tidak dibaca; TSI polis diisi di kolom TSI.
+  // Sum insured bagian asuransi dan PPh 23 tidak dibaca; TSI polis diisi di kolom TSI.
   const headers = [
-    ...RECAP_POLICY_HEADERS.filter((h) => !SUM_INSURED_HEADERS.has(h.toLowerCase())),
+    ...RECAP_POLICY_HEADERS.filter((h) => !SYSTEM_VALUE_HEADERS.has(h.toLowerCase())),
     ...POLICY_TEMPLATE_EXTRA,
   ]
   const required = new Set(COLUMNS.filter((c) => c.required).map((c) => c.names[0]))

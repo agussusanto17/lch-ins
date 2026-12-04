@@ -15,6 +15,7 @@ import {
   MAG_FEE_SUB_ACCOUNT,
   magCommissionVat,
   policyAdditionalDiscount,
+  PPH23_RATE,
   roundCents,
 } from "@/lib/calc"
 import { addExportSheet, type ExportColumn } from "@/lib/export"
@@ -236,6 +237,9 @@ export const RECAP_HEADERS = [
   "Sum_Insured_OC",
   "Sum_Insured",
   "Model Pembayaran Premi",
+  // PPh 23 2% dari brokerage sebelum PPN yang dipotong asuransi, sebagai info (Agus, 4 Desember 2026).
+  "PPh23_OC",
+  "PPh23",
   // Tanda data produksi yang kemungkinan dobel; datanya tetap ditulis (Agus, 22 November 2026).
   "Cek Dobel",
 ] as const
@@ -335,6 +339,12 @@ interface InsurerLine {
   sumInsured: number
   discount: number
   commission: number
+  /**
+   * PPh 23 2% dari brokerage sebelum PPN, dipotong asuransi (Harry, 4 Desember 2026). Kredit pajak
+   * LCH, ditulis positif sebagai info (negatif bila komisinya berbalik, misalnya pembatalan); komisi
+   * tetap sebelum pajak.
+   */
+  pph23: number
   fee: number
   margin: number
   /** Sharing brokerage ke LCH Singapore: beban, ditulis positif. */
@@ -377,6 +387,8 @@ function insurerLines(policies: readonly RecapPolicy[], fx: Record<string, numbe
         // Brokerage dan fee sebelum PPN, sama dengan placing (Agus dan Harry, 22 November 2026).
         // EF MAG = fee − PPN komisi, sesuai produksi MAG (23 November 2026).
         commission: -commission,
+        // Hanya dari brokerage; additional fee (EF) tidak dipotong PPh 23.
+        pph23: commission * PPH23_RATE,
         fee: -feeBeforeVat(
           (gross * insurer.additionalFeePct) / 100,
           insurer.additionalFeeIncludeVat,
@@ -485,6 +497,8 @@ function baseRow(line: InsurerLine): RecapRow {
     Sum_Insured_OC: 0,
     Sum_Insured: 0,
     "Model Pembayaran Premi": p.paymentModel ?? "",
+    PPh23_OC: 0,
+    PPh23: 0,
     "Cek Dobel": "",
   }
 }
@@ -538,6 +552,8 @@ export function recapRows(
         Premium_Discount: idr(line.discount),
         Premium_Commission_OC: roundCents(line.commission),
         Premium_Commission: idr(line.commission),
+        PPh23_OC: roundCents(line.pph23),
+        PPh23: idr(line.pph23),
         "(Income)/Beban": idr(line.commission),
         Percentage: gross ? -beforeVat(p.brokeragePct, p.includeVat) / 100 : 0,
         "sub akun pnl": SUB_ACCOUNT.commission,
@@ -695,6 +711,8 @@ const MONEY = new Set<string>([
   "(Income)/Beban",
   "Margin_Rate_OC",
   "Margin_Rate",
+  "PPh23_OC",
+  "PPh23",
 ])
 
 /** Kolom export, urutan dan nama persis contoh LCH. Percentage berformat persen seperti contoh. */
@@ -767,6 +785,9 @@ export const RECAP_POLICY_HEADERS = [
   "Premium_Discount_IDR",
   "Commission_OC",
   "Commission_IDR",
+  // PPh 23 dari brokerage, info; tidak mengurangi (Income)/Beban (Agus, 4 Desember 2026).
+  "PPh23_OC",
+  "PPh23_IDR",
   "EF_OC",
   "EF_IDR",
   "O/I-MARGIN_OC",
@@ -833,6 +854,8 @@ export function recapPolicyRows(
       Premium_Discount_IDR: idr(line.discount),
       Commission_OC: roundCents(line.commission),
       Commission_IDR: idr(line.commission),
+      PPh23_OC: roundCents(line.pph23),
+      PPh23_IDR: idr(line.pph23),
       EF_OC: roundCents(line.fee),
       EF_IDR: idr(line.fee),
       "O/I-MARGIN_OC": roundCents(line.margin),
@@ -848,8 +871,16 @@ const POLICY_TEXT = new Set<string>(
   RECAP_POLICY_HEADERS.slice(0, RECAP_POLICY_HEADERS.indexOf("Sum_Insured_OC"))
 )
 
-/** Kolom sum insured Per Polis (bagian asuransi); template upload memakai kolom TSI polis. */
-export const RECAP_POLICY_SUM_INSURED: readonly string[] = ["Sum_Insured_OC", "Sum_Insured_IDR"]
+/**
+ * Kolom nilai Per Polis yang dihitung sistem, tidak dibaca upload dan tidak ada di template: sum
+ * insured bagian asuransi (upload memakai kolom TSI polis) dan PPh 23 (dihitung dari brokerage).
+ */
+export const RECAP_POLICY_SYSTEM_VALUES: readonly string[] = [
+  "Sum_Insured_OC",
+  "Sum_Insured_IDR",
+  "PPh23_OC",
+  "PPh23_IDR",
+]
 
 export const RECAP_POLICY_COLUMNS: ExportColumn<RecapPolicyRow>[] = RECAP_POLICY_HEADERS.map(
   (header) => ({
@@ -929,7 +960,8 @@ export const RECAP_NOTES = [
   "Object: objek pertanggungan dari baris Interest slip (kendaraan, barang, alat), atau lokasi risiko polis bila tidak ada.",
   "Sum_Insured_OC dan Sum_Insured (IDR): sum insured bagian asuransi sesuai share, hanya di baris COMM dan di cicilan pertama, jadi jumlahnya tidak dobel. Endorsement dan pembatalan berisi tambahan atau pengurangan UP; deklarasi MOP berisi nilai deklarasi.",
   "Model Pembayaran Premi: premi dibayar klien via rekening LCH atau langsung ke asuransi, isian polis Baru dan Renewal (pilihan di Master Data > Model Pembayaran Premi). Endorsement, pembatalan, dan deklarasi mengikuti polis induknya; kosong berarti belum diisi.",
-  "Per Polis: format alternatif Team LCH, satu baris per polis per asuransi dengan kolom nilai per sub akun.",
+  "PPh23_OC dan PPh23 (IDR): PPh 23 2% dari brokerage sebelum PPN yang dipotong asuransi, hanya di baris COMM brokerage (additional fee/EF tidak dipotong PPh 23) dan dibagi per cicilan seperti komisi. Ditulis positif, dan negatif di pembatalan atau pengurangan premi seperti komisinya yang berbalik tanda. Kolom ini hanya info: PPh 23 adalah kredit pajak LCH, jadi Premium_Commission dan (Income)/Beban tetap sebelum pajak.",
+  "Per Polis: format alternatif Team LCH, satu baris per polis per asuransi dengan kolom nilai per sub akun. Sum insured dan PPh 23 dihitung sistem dan tidak dibaca saat upload.",
   "Beban komisi: sharing brokerage ke LCH Singapore (isian Sharing Komisi LCH Singapore di placing slip/polis) ditulis sebagai baris EXPENSE / COMM EXPENSE dengan sub akun comm exp LCH Insurance Brokers Pte Ltd, dan kolom EXPENSE-COMMISIONS di sheet Per Polis.",
   "MARKETING-DISCOUNT BEBAN LCH: additional discount Quotation di polis (persen dari gross premium), ditanggung LCH dan tidak mengurangi premi ke asuransi. Polis yang dibayar penuh LCH (discount + additional discount 100%) juga memasukkan admin cost dan stamp duty. Ditulis sebagai baris EXPENSE dan kolom MARKETING-DISCOUNT BEBAN LCH di sheet Per Polis.",
   "O/I-SPONSORSHIP (pendapatan) dan beban MARKETING-CASHBACK, MARKETING-REFERRAL FEE, MARKETING-PREMI BEBAN LCH, serta beban komisi di luar sharing LCH Singapore berasal dari upload polis Per Polis di Policy Database. Nilainya dibagi ke asuransi sesuai share dan ditulis sebagai baris sub akunnya sendiri; beban komisi dari upload memakai sub akun COMM EXPENSE tanpa penerima di sub akun comm exp. Polis yang diinput lewat form berisi 0.",

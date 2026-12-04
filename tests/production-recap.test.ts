@@ -57,9 +57,9 @@ function policy(over: Partial<RecapPolicy> = {}): RecapPolicy {
 test("the recap has the 49 headers of the LCH sample, in order, then the MOP rate margin", () => {
   // 49 kolom contoh LCH, lalu dua kolom margin rate deklarasi MOP (Agus, 20 November 2026), kolom
   // Jatuh Tempo Cicilan (Agus, 26 November 2026), sum insured dan model pembayaran premi (Harry,
-  // 4 Desember 2026), dan kolom Cek Dobel (Agus, 22 November 2026).
-  assert.equal(RECAP_HEADERS.length, 56)
-  assert.equal(RECAP_COLUMNS.length, 56)
+  // 4 Desember 2026), PPh 23 (Agus, 4 Desember 2026), dan kolom Cek Dobel (Agus, 22 November 2026).
+  assert.equal(RECAP_HEADERS.length, 58)
+  assert.equal(RECAP_COLUMNS.length, 58)
   assert.equal(RECAP_HEADERS.at(-1), "Cek Dobel")
   assert.deepEqual(RECAP_HEADERS.slice(0, 5), ["refno", "voucher", "thn", "mth", "insured"])
   assert.equal(RECAP_HEADERS[30], "RM_Fee_OC")
@@ -71,6 +71,8 @@ test("the recap has the 49 headers of the LCH sample, in order, then the MOP rat
     "Sum_Insured_OC",
     "Sum_Insured",
     "Model Pembayaran Premi",
+    "PPh23_OC",
+    "PPh23",
     "Cek Dobel",
   ])
 })
@@ -567,6 +569,84 @@ test("sum insured bagian asuransi di baris COMM dan cicilan pertama; model pemba
     [
       [1_200_000, 19_200_000_000, "Via rekening LCH"],
       [800_000, 12_800_000_000, "Via rekening LCH"],
+    ]
+  )
+})
+
+test("PPh 23 2% dari brokerage sebelum PPN di baris COMM, dicicil seperti komisi, tanpa mengubah komisi", () => {
+  // Agus, 4 Desember 2026: PPh 23 (#353) belum muncul di report produksi. Kredit pajak LCH, jadi
+  // ditulis sebagai info; Premium_Commission dan (Income)/Beban tetap sebelum pajak.
+  const p = policy({
+    currency: "USD",
+    insurers: [
+      { insurer: "PT Asuransi Multi Artha Guna Tbk", share: 60, additionalFeePct: 10 },
+      { insurer: "PT Asuransi Sinar Mas", share: 40, additionalFeePct: 0 },
+    ],
+  })
+  const rows = recapRows([p], { USD: 16_000 })
+  // Brokerage 15% excl. VAT dari premi 1.000.000: MAG 90.000 dan Sinar Mas 60.000. EF tidak dipotong.
+  assert.deepEqual(
+    rows.map((r) => [r.asuransi, r["sub akun pnl"], r.Premium_Commission_OC, r.PPh23_OC, r.PPh23, r["(Income)/Beban"]]),
+    [
+      ["PT Asuransi Multi Artha Guna Tbk", "COMM", -90_000, 1_800, 28_800_000, -1_440_000_000],
+      ["PT Asuransi Multi Artha Guna Tbk", "EF", 0, 0, 0, -960_000_000],
+      ["PT Asuransi Sinar Mas", "COMM", -60_000, 1_200, 19_200_000, -960_000_000],
+    ]
+  )
+
+  // Brokerage incl. VAT: 2% × brokerage ÷ 1,022, sama dengan Ringkasan Penutupan.
+  const incl = recapRows([policy({ includeVat: true })])[0]
+  assert.equal(incl.Premium_Commission_OC, -146_771.04)
+  assert.equal(incl.PPh23_OC, 2_935.42)
+
+  // Premi installment: PPh 23 dibagi per cicilan seperti komisi.
+  const installments = recapRows([
+    policy({
+      premiumInstallments: [
+        { no: 1, dueDate: "2026-11-01", pct: 50 },
+        { no: 2, dueDate: "2027-05-01", pct: 50 },
+      ],
+    }),
+  ])
+  assert.deepEqual(
+    installments.map((r) => [r.Instl, r.Premium_Commission_OC, r.PPh23_OC]),
+    [
+      [1, -75_000, 1_500],
+      [2, -75_000, 1_500],
+    ]
+  )
+
+  // Versi 2: baris COMM dari EF MAG tidak membawa PPh 23.
+  const mag = policy({
+    insurers: [
+      {
+        insurer: "PT Asuransi Multi Artha Guna Tbk",
+        share: 100,
+        additionalFeePct: 10,
+        feeSubAccount: "EF (MAG)",
+        feeSubAccountCode: "ef_mag",
+      },
+    ],
+  })
+  assert.deepEqual(
+    recapRows([mag], undefined, 2).map((r) => [r["sub akun pnl"], r.Premium_Commission_OC, r.PPh23_OC]),
+    [
+      ["COMM", -150_000, 3_000],
+      ["COMM", -100_000, 0],
+    ]
+  )
+
+  // Per Polis: kolom PPh23 setelah komisi; (Income)/Beban tidak berubah.
+  assert.deepEqual(
+    RECAP_POLICY_HEADERS.slice(RECAP_POLICY_HEADERS.indexOf("Commission_OC"), RECAP_POLICY_HEADERS.indexOf("EF_OC")),
+    ["Commission_OC", "Commission_IDR", "PPh23_OC", "PPh23_IDR"]
+  )
+  const perPolicy = recapPolicyRows([p], { USD: 16_000 })
+  assert.deepEqual(
+    perPolicy.map((r) => [r.Commission_OC, r.PPh23_OC, r.PPh23_IDR, r["(Income)/Beban"]]),
+    [
+      [-90_000, 1_800, 28_800_000, -2_400_000_000],
+      [-60_000, 1_200, 19_200_000, -960_000_000],
     ]
   )
 })
