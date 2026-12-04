@@ -254,6 +254,14 @@ export function PolicyDatabase({
     }
     return ""
   }
+  // Polis nota EF MAG; perubahan dan deklarasi yang kosong ikut polis induk (4 Desember 2026).
+  const efNoteOf = (p: Policy) => {
+    const parent = p.parentPolicyId ? policyById.get(p.parentPolicyId) : undefined
+    const id =
+      p.efNotePolicyId ||
+      (p.type !== "Baru" && p.type !== "Renewal" ? parent?.efNotePolicyId : null)
+    return id ? (policyNoById.get(id) ?? "") : ""
+  }
   // "renewal dari …", "endorsement …", atau "pembatalan …" di bawah no. polis.
   const parentNote = (p: Policy) =>
     parentPolicyNote({
@@ -459,6 +467,8 @@ export function PolicyDatabase({
       },
       // Via rekening LCH atau langsung ke asuransi (Harry, 4 Desember 2026).
       { header: "Model Pembayaran Premi", value: (p) => paymentModelOf(p), width: 24 },
+      // EF MAG yang dibayar lewat nota manual atas nama polis lain (Rekap Produksi versi 2).
+      { header: "Polis Nota EF MAG", value: (p) => efNoteOf(p), width: 30 },
       // Deklarasi MOP: premi tagihan ke klien dan margin (Agus, 22 November 2026).
       { header: "Premi Tagihan ke Klien", value: (p) => p.clientPremium ?? null, type: "money" },
       { header: "Margin", value: (p) => declarationMargin(p), type: "money" },

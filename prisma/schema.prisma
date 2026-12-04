@@ -1580,6 +1580,11 @@ model Policy {
   /// 4 Desember 2026). Diisi di polis Baru dan Renewal; endorsement, pembatalan, dan deklarasi
   /// mengikuti polis induknya. Kosong berarti belum diisi.
   paymentModelId      String?  @map("payment_model_id") @db.Uuid
+  /// Polis nota EF MAG: EF MAG polis ini dibayar Multi Artha Guna sebagai komisi lewat nota manual
+  /// atas nama tertanggung polis lain (Harry dan Agus, 4 Desember 2026). Dipakai Rekap Produksi
+  /// versi 2; boleh diisi belakangan. Kosong di endorsement, pembatalan, dan deklarasi berarti
+  /// ikut polis induknya.
+  efNotePolicyId      String?  @map("ef_note_policy_id") @db.Uuid
   /// Pengelompokan klien untuk laporan produksi. Nama dari lookup grouping_insured (disimpan
   /// sebagai teks); kosong berarti ikut Grouping Insured klien di report.
   groupingInsured     String?  @map("grouping_insured")
@@ -1599,8 +1604,11 @@ model Policy {
   currency          Currency        @relation(fields: [currencyCode], references: [code])
   policyType        LookupValue     @relation("policy_type", fields: [policyTypeId], references: [id])
   parentPolicy      Policy?         @relation("policyParent", fields: [parentPolicyId], references: [id])
+  efNotePolicy      Policy?         @relation("policyEfNote", fields: [efNotePolicyId], references: [id])
 
   childPolicies Policy[]        @relation("policyParent")
+  /// Polis yang EF MAG-nya dicatat lewat nota manual atas nama polis ini.
+  efNoteSources Policy[]        @relation("policyEfNote")
   /// Endorsement dan cancellation slip di Placement untuk polis ini.
   endorsementSlips PlacingSlip[] @relation("slipParentPolicy")
   insurers      PolicyInsurer[]

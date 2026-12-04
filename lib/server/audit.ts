@@ -89,6 +89,7 @@ const FIELD_MODEL: Record<string, RefModel> = {
   slipId: "placingSlip",
   policyId: "policy",
   parentPolicyId: "policy",
+  efNotePolicyId: "policy",
   claimId: "claim",
   cobId: "classOfBusiness",
   coverTypeId: "coverType",

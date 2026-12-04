@@ -731,6 +731,12 @@ export interface Policy {
    * polis Baru dan Renewal; perubahan dan deklarasi mengikuti polis induk (Harry, 4 Desember 2026).
    */
   paymentModelId?: string | null
+  /**
+   * Polis nota EF MAG: EF MAG polis ini dibayar sebagai komisi lewat nota manual atas nama
+   * tertanggung polis lain (Rekap Produksi versi 2). Kosong di endorsement, pembatalan, dan
+   * deklarasi berarti ikut polis induk (Harry dan Agus, 4 Desember 2026).
+   */
+  efNotePolicyId?: string | null
   groupingInsured?: string
   /**
    * Tanggal premi dibayar "YYYY-MM-DD"; kosong berarti belum dibayar. Tampil

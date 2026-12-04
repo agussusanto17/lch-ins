@@ -12,6 +12,7 @@ import {
   beforeVat,
   feeBeforeVat,
   FX,
+  MAG_FEE_SUB_ACCOUNT,
   magCommissionVat,
   policyAdditionalDiscount,
   roundCents,
@@ -83,6 +84,12 @@ export interface RecapPolicy {
    * endorsement, pembatalan, dan deklarasi mengikuti polis induk (Harry, 4 Desember 2026).
    */
   paymentModel?: string | null
+  /**
+   * Polis nota EF MAG (Rekap Produksi versi 2): EF MAG polis ini dibayar sebagai komisi lewat nota
+   * manual atas nama polis lain; endorsement, pembatalan, dan deklarasi ikut polis induknya (Harry
+   * dan Agus, 4 Desember 2026). Kosong berarti belum dipilih.
+   */
+  efNote?: RecapPolicy | null
   brokeragePct: number
   remarks: string | null
   groupingInsured: string | null
@@ -127,6 +134,42 @@ export interface RecapOtherAmounts {
 
 /** Satu baris rekap, satu kolom per header contoh LCH. */
 export type RecapRow = Record<(typeof RECAP_HEADERS)[number], string | number>
+
+/**
+ * Versi Rekap Produksi (Harry, 4 Desember 2026). 1: seperti sebelumnya. 2: EF MAG ditulis sebagai
+ * komisi (COMM) atas nama polis nota EF MAG, EF asuransi lain sebagai O/I-SPONSORSHIP.
+ */
+export type RecapVersion = 1 | 2
+
+/**
+ * Kolom identitas polis yang diganti dengan polis nota EF MAG di versi 2. Bulan produksi, asuransi,
+ * mata uang, kurs, cicilan, dan nilainya tetap dari polis asal EF.
+ */
+const NOTE_IDENTITY = [
+  "refno",
+  "insured",
+  "aname",
+  "source",
+  "cob",
+  "toc",
+  "tipe",
+  "policyno",
+  "CERTIFICATENO",
+  "eseqno",
+  "RENEWAL",
+  "sdate",
+  "edate",
+  "Object",
+  "spil/non spil",
+  "source file",
+  "Insured Name",
+  "Grouping Insured",
+  "Group New Source Rev",
+  "COB OJK",
+  "Lokasi Penempatan",
+  "Perusahaan/Perorangan",
+  "Model Pembayaran Premi",
+] as const satisfies readonly (typeof RECAP_HEADERS)[number][]
 
 /** Header persis seperti baris 4 contoh rekap LCH. */
 export const RECAP_HEADERS = [
@@ -463,7 +506,11 @@ function recapDuplicateFlags(policies: readonly RecapPolicy[]): Map<RecapPolicy,
  * Nilai mentah dibulatkan sekali per kolom, supaya kolom Rupiah sama dengan contoh LCH (komisi OC ×
  * kurs, bukan komisi OC yang sudah dibulatkan).
  */
-export function recapRows(policies: RecapPolicy[], fx: Record<string, number> = FX): RecapRow[] {
+export function recapRows(
+  policies: RecapPolicy[],
+  fx: Record<string, number> = FX,
+  version: RecapVersion = 1
+): RecapRow[] {
   const flags = recapDuplicateFlags(policies)
   return insurerLines(policies, fx).flatMap((line) => {
     const { policy: p, insurer: ins } = line
@@ -488,19 +535,48 @@ export function recapRows(policies: RecapPolicy[], fx: Record<string, number> = 
       },
     ]
     if (line.fee) {
-      rows.push({
-        ...base,
-        RM_Fee_OC: roundCents(line.fee),
-        RM_Fee: idr(line.fee),
-        "(Income)/Beban": idr(line.fee),
-        Percentage:
-          -feeBeforeVat(
-            ins.additionalFeePct,
-            ins.additionalFeeIncludeVat,
-            magCommissionVat(ins, beforeVat(p.brokeragePct, p.includeVat), p.includeVat)
-          ) / 100,
-        "sub akun pnl": feeSubAccount(ins.feeSubAccount),
-      })
+      const feePercentage =
+        -feeBeforeVat(
+          ins.additionalFeePct,
+          ins.additionalFeeIncludeVat,
+          magCommissionVat(ins, beforeVat(p.brokeragePct, p.includeVat), p.includeVat)
+        ) / 100
+      if (version === 1) {
+        rows.push({
+          ...base,
+          RM_Fee_OC: roundCents(line.fee),
+          RM_Fee: idr(line.fee),
+          "(Income)/Beban": idr(line.fee),
+          Percentage: feePercentage,
+          "sub akun pnl": feeSubAccount(ins.feeSubAccount),
+        })
+      } else if (ins.feeSubAccountCode === MAG_FEE_SUB_ACCOUNT) {
+        // Versi 2: EF MAG dibayar MAG sebagai komisi lewat nota manual atas nama tertanggung polis
+        // lain (Harry dan Agus, 4 Desember 2026). Polis nota belum dipilih: tetap polis asal.
+        const note = p.efNote
+        const identity = note ? baseRow({ ...line, policy: note }) : null
+        rows.push({
+          ...base,
+          ...(identity ? Object.fromEntries(NOTE_IDENTITY.map((k) => [k, identity[k]])) : {}),
+          Premium_Commission_OC: roundCents(line.fee),
+          Premium_Commission: idr(line.fee),
+          "(Income)/Beban": idr(line.fee),
+          Percentage: feePercentage,
+          "sub akun pnl": SUB_ACCOUNT.commission,
+          Note: note
+            ? `EF MAG dari polis ${p.policyNo} (${p.insuredName})`
+            : "EF MAG: polis nota EF MAG belum dipilih di Policy Database",
+        })
+      } else {
+        // Versi 2: EF asuransi lain jadi other income sponsorship (Harry, 4 Desember 2026).
+        rows.push({
+          ...base,
+          "(Income)/Beban": idr(line.fee),
+          Percentage: feePercentage,
+          "akun pnl": PNL_INCOME,
+          "sub akun pnl": OTHER_SUB_ACCOUNT.sponsorship,
+        })
+      }
     }
     if (line.margin) {
       rows.push({
@@ -847,26 +923,41 @@ export const RECAP_NOTES = [
 /** Warna baris yang bertanda dobel. */
 const DUPLICATE_FILL = "FFFCE4D6"
 
-/** Workbook Rekap Produksi: sheet Rekap Produksi (format LCH), Per Polis, dan Keterangan. */
+/** Keterangan tambahan Rekap Produksi versi 2, ditulis sebelum keterangan umum. */
+export const RECAP_NOTES_V2 = [
+  "Versi 2 (Harry, 4 Desember 2026): sama dengan versi 1, kecuali baris EF dan tanpa sheet Per Polis. Sheet Per Polis dan upload polis tetap memakai versi 1.",
+  "EF MAG (asuransi dengan Sub akun EF \"EF (MAG)\" di Master Data > Asuransi & Adjuster) ditulis sebagai baris COMM, karena dibayar MAG sebagai komisi lewat nota manual atas nama tertanggung polis lain. Tertanggung, no. polis, tipe, COB, type of cover, grouping, dan kolom identitas lain diambil dari Polis Nota EF MAG yang dipilih di Policy Database; bulan produksi, asuransi, mata uang, kurs, cicilan, dan nilainya tetap dari polis asal, yang ditulis di kolom Note. Nilainya di Premium_Commission_OC, Premium_Commission, dan (Income)/Beban.",
+  "Polis yang belum memilih Polis Nota EF MAG tetap ditulis atas nama polis asal dengan Note \"EF MAG: polis nota EF MAG belum dipilih di Policy Database\". Endorsement, pembatalan, dan deklarasi yang kosong ikut Polis Nota EF MAG polis induknya.",
+  "EF asuransi lain ditulis sebagai pendapatan O/I-SPONSORSHIP (akun pnl INCOME), nilainya di kolom (Income)/Beban seperti sponsorship dari upload Per Polis.",
+] as const
+
+/**
+ * Workbook Rekap Produksi: sheet Rekap Produksi (format LCH), Per Polis, dan Keterangan. Versi 2
+ * tanpa sheet Per Polis.
+ */
 export function fillProductionRecap(
   wb: Workbook,
   policies: RecapPolicy[],
   period: { start: string; end: string },
   printedOn: string,
-  fx: Record<string, number> = FX
+  fx: Record<string, number> = FX,
+  version: RecapVersion = 1
 ) {
   const recap = addExportSheet(wb, {
     sheet: "Rekap Produksi",
     columns: RECAP_COLUMNS,
-    rows: recapRows(policies, fx),
+    rows: recapRows(policies, fx, version),
   })
-  const perPolicy = addExportSheet(wb, {
-    sheet: "Per Polis",
-    columns: RECAP_POLICY_COLUMNS,
-    rows: recapPolicyRows(policies, fx),
-  })
+  const perPolicy =
+    version === 1
+      ? addExportSheet(wb, {
+          sheet: "Per Polis",
+          columns: RECAP_POLICY_COLUMNS,
+          rows: recapPolicyRows(policies, fx),
+        })
+      : null
   // Baris bertanda dobel diberi warna supaya mudah dicek; nilainya tetap ikut dijumlah.
-  for (const ws of [recap, perPolicy]) {
+  for (const ws of perPolicy ? [recap, perPolicy] : [recap]) {
     const flagColumn = ws.getRow(1).values as unknown[]
     const index = flagColumn.indexOf("Cek Dobel")
     ws.eachRow((row, n) => {
@@ -878,11 +969,15 @@ export function fillProductionRecap(
   }
   const notes = wb.addWorksheet("Keterangan")
   notes.getColumn(1).width = 130
-  notes.getCell("A1").value = "Keterangan Rekap Produksi"
+  notes.getCell("A1").value = version === 1 ? "Keterangan Rekap Produksi" : "Keterangan Rekap Produksi Versi 2"
   notes.getCell("A1").font = { bold: true, size: 13 }
   notes.getCell("A2").value =
     `Periode tanggal mulai polis ${dateShort(period.start)} s/d ${dateShort(period.end)}. Dibuat ${dateShort(printedOn)}.`
-  RECAP_NOTES.forEach((text, i) => {
+  const lines: readonly string[] =
+    version === 1
+      ? RECAP_NOTES
+      : [...RECAP_NOTES_V2, ...RECAP_NOTES.filter((text) => !text.startsWith("Per Polis:"))]
+  lines.forEach((text, i) => {
     const cell = notes.getCell(`A${i + 4}`)
     cell.value = text
     cell.alignment = { wrapText: true, vertical: "top" }

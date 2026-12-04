@@ -86,6 +86,17 @@ const GENERATORS: Record<
     }
     return { count: res.data.length, unit: "polis" }
   },
+  // EF MAG jadi komisi atas nama polis nota, EF lain O/I-SPONSORSHIP (Harry, 4 Desember 2026).
+  "rekap-produksi-v2": async (start, end, today) => {
+    const res = await productionRecapAction(start, end)
+    if (!res.ok || !res.data) throw new Error(res.error ?? "Gagal mengambil rekap produksi.")
+    if (res.data.length) {
+      const wb = await newWorkbook()
+      fillProductionRecap(wb, res.data, { start, end }, today, undefined, 2)
+      await downloadWorkbook(wb, `rekap-produksi-v2-${start}-sd-${end}`)
+    }
+    return { count: res.data.length, unit: "polis" }
+  },
   "statistik-klaim": async (start, end, today) => {
     const res = await claimStatisticsAction(start, end)
     if (!res.ok || !res.data) throw new Error(res.error ?? "Gagal mengambil data klaim.")
