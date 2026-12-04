@@ -556,6 +556,13 @@ export interface PlacingSlip {
    * brokerage (Agus, 22 November 2026). Kosong atau 0 berarti tidak ada sharing.
    */
   commissionShareSgPct?: number
+  /**
+   * Referral fee, diambil dari brokerage (Agus, 4 Desember 2026): persen dari brokerage sebelum PPN
+   * atau nominal dalam mata uang slip, salah satu saja. Kosong atau 0 berarti tidak ada. Slip open
+   * cover hanya persen, dihitung dari brokerage tiap deklarasi.
+   */
+  referralFeePct?: number
+  referralFeeAmount?: number
   createdAt: string
   updatedAt: string
   /**
@@ -678,6 +685,11 @@ export interface Policy {
   /** Sharing brokerage ke LCH Singapore (% dari brokerage), mengikuti slip. */
   commissionShareSgPct?: number
   /**
+   * Referral fee (% dari brokerage sebelum PPN), mengikuti slip (Agus, 4 Desember 2026). Referral fee
+   * nominal ada di `referralFeeAmount`; polis memakai salah satu.
+   */
+  referralFeePct?: number
+  /**
    * Nominal fee di luar brokerage dalam mata uang polis, ikut report produksi: premi × fee (%)
    * per asuransi, dihitung server. Negatif pada pembatalan atau pengurangan premi.
    */
@@ -714,6 +726,7 @@ export interface Policy {
    * Pendapatan dan beban lain dari upload Per Polis (Agus dan Harry, 2 Desember 2026), mata uang
    * polis, ditulis positif: sponsorship (O/I-SPONSORSHIP) pendapatan; cashback, beban komisi,
    * referral fee, dan premi beban LCH beban marketing. Undefined berarti tidak diubah saat disimpan.
+   * Referral fee nominal juga diisi dari slip dan form polis (Agus, 4 Desember 2026).
    */
   sponsorshipAmount?: number
   cashbackAmount?: number

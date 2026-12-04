@@ -126,6 +126,7 @@ function toPolicyRecord(
     brokeragePct: Number(row.brokeragePct),
     includeVat: row.includeVat,
     commissionShareSgPct: Number(row.commissionShareSgPct),
+    referralFeePct: Number(row.referralFeePct),
     additionalFee: Number(row.additionalFee),
     additionalFeePct: weightedFeePct(insurers),
     // Isian form polis satu asuransi; co-insurance memakai status per asuransi.
@@ -183,6 +184,7 @@ function auditSnapshot(p: PolicyRecord) {
     additionalDiscountPct: p.additionalDiscountPct ?? 0,
     brokeragePct: p.brokeragePct,
     commissionShareSgPct: p.commissionShareSgPct ?? 0,
+    referralFeePct: p.referralFeePct ?? 0,
     additionalFee: p.additionalFee ?? 0,
     additionalFeePanel: additionalFeePanelText(p.insurers),
     rate: p.rate ?? null,
@@ -370,6 +372,9 @@ async function policyData(tx: Tx, input: PolicyInput) {
     includeVat: input.includeVat ?? false,
     // Sharing brokerage ke LCH Singapore, persen dari brokerage (Agus, 22 November 2026).
     commissionShareSgPct: input.commissionShareSgPct ?? 0,
+    // Referral fee persen dari brokerage, dari slip atau form polis (Agus, 4 Desember 2026). Polis
+    // memakai salah satu: nominal (referralFeeAmount) diutamakan.
+    referralFeePct: input.referralFeeAmount ? 0 : (input.referralFeePct ?? 0),
     // Nominal = premi × fee (%) per asuransi (Harry, 12 November 2026), jadi
     // ikut berubah bersama premi, termasuk premi negatif pada pembatalan.
     additionalFee: additionalFeeFor(premium, insurerRows(input)),
@@ -387,7 +392,8 @@ async function policyData(tx: Tx, input: PolicyInput) {
     // ETD deklarasi MOP dari General Marine Report (Agus, 23 November 2026).
     etdDate: input.type === "Deklarasi" && input.etdDate ? new Date(input.etdDate) : null,
     // Pendapatan dan beban lain dari upload Per Polis (2 Desember 2026). Form polis tidak
-    // mengirimnya, jadi undefined membiarkan nilai tersimpan.
+    // mengirimnya, jadi undefined membiarkan nilai tersimpan. Referral fee nominal juga diisi dari
+    // slip dan form polis (Agus, 4 Desember 2026).
     sponsorshipAmount: input.sponsorshipAmount,
     cashbackAmount: input.cashbackAmount,
     commissionExpenseAmount: input.commissionExpenseAmount,

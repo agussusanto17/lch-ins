@@ -89,6 +89,27 @@ export function policyPartDiscount(slip: PlacingSlip, part: SlipPart | null) {
   return roundCents(discount - earlier)
 }
 
+/**
+ * Referral fee nominal slip untuk polis ini (Agus, 4 Desember 2026). Slip yang terbit sebagai
+ * beberapa polis (PAR + EQVET, periode Marine Hull) membaginya menurut porsi premi, yang sama dengan
+ * porsi brokerage karena persen brokerage-nya satu; polis terakhir menampung selisih pembulatan.
+ */
+export function policyPartReferralFee(slip: PlacingSlip, part: SlipPart | null) {
+  const amount = slip.referralFeeAmount || 0
+  const parts = policyParts(slip)
+  if (!amount || !part || !parts.length) return roundCents(amount)
+  const premiums = parts.map((p) => policyPartPremium(slip, p))
+  const total = premiums.reduce((a, b) => a + b, 0)
+  const index = parts.indexOf(part)
+  if (index < 0) return 0
+  // Tanpa premi sama sekali: seluruhnya di polis pertama.
+  if (!total) return index === 0 ? roundCents(amount) : 0
+  const share = (i: number) => roundCents((amount * premiums[i]) / total)
+  if (index < parts.length - 1) return share(index)
+  const earlier = parts.slice(0, -1).reduce((sum, _p, i) => sum + share(i), 0)
+  return roundCents(amount - earlier)
+}
+
 /** Periode polis dari slip: tanggal periodenya untuk bagian tahun, selain itu periode slip. */
 export function policyPartPeriod(slip: PlacingSlip, part: SlipPart | null) {
   const period = isYearPart(part) ? hullYears(slip)[yearIndex(part)] : undefined

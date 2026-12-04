@@ -489,6 +489,17 @@ export function PolicyDatabase({
         value: (p) => p.commissionShareSgPct || null,
         type: "percent",
       },
+      // Referral fee dari brokerage, persen atau nominal (Agus, 4 Desember 2026).
+      {
+        header: "Referral Fee (%)",
+        value: (p) => p.referralFeePct || null,
+        type: "percent",
+      },
+      {
+        header: "Referral Fee",
+        value: (p) => p.referralFeeAmount || null,
+        type: "money",
+      },
       // Persen per asuransi tertimbang share; nominal = premi × persen (Harry, 12 November 2026).
       {
         header: "Additional Fee (%)",

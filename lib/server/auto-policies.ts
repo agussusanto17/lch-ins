@@ -5,6 +5,7 @@ import type { SlipPart } from "@/lib/data/types"
 import { POLICY_TYPE_CODES } from "@/lib/form-options"
 import {
   changedSlipFields,
+  changeSlipReferralFee,
   isProvisionalPolicyNo,
   policyFieldsFromSlip,
   provisionalPolicyNo,
@@ -192,6 +193,12 @@ export async function recordEndorsementFromSlip(
       stampDuty: slip.stampDuty ?? 0,
       premiumPaidDate: null,
       remarks: slip.changeDescription ?? null,
+      ...changeSlipReferralFee(slip, adjustment.premium),
+      // Pendapatan dan beban lain dari upload Per Polis milik polis induk, bukan endorsement ini.
+      sponsorshipAmount: 0,
+      cashbackAmount: 0,
+      commissionExpenseAmount: 0,
+      lchPremiumExpenseAmount: 0,
     },
     userId
   )

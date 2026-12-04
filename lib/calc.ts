@@ -1031,6 +1031,19 @@ export function sgCommissionShare(brokerage: number, sharePct: number | undefine
 }
 
 /**
+ * Referral fee yang diambil dari brokerage (Agus, 4 Desember 2026): nominal bila diisi, selain itu
+ * brokerage sebelum PPN × persen. Beban marketing LCH; bertanda sama dengan brokerage, jadi
+ * pengembalian premi membalik referral fee persen.
+ */
+export function referralFeeFor(
+  brokerage: number,
+  terms: { referralFeePct?: number; referralFeeAmount?: number }
+) {
+  if (terms.referralFeeAmount) return roundCents(terms.referralFeeAmount)
+  return roundCents((brokerage * (terms.referralFeePct || 0)) / 100)
+}
+
+/**
  * Brokerage sebelum PPN 2,2% untuk report (Agus dan Harry, 22 November 2026), sama dengan placing:
  * incl. VAT berarti PPN sudah di dalam persennya, jadi nominal ÷ 1,022 (15% incl. VAT =
  * 14,6771%); excl. VAT apa adanya. PPN-nya = nominal sebelum PPN × 2,2%.

@@ -108,6 +108,11 @@ export interface RecapPolicy {
   spilProgram?: boolean
   /** Sharing brokerage ke LCH Singapore, persen dari brokerage (Agus, 22 November 2026). */
   commissionShareSgPct?: number
+  /**
+   * Referral fee persen dari brokerage sebelum PPN, dari slip (Agus, 4 Desember 2026). Referral fee
+   * nominal ada di `other.referralFee`.
+   */
+  referralFeePct?: number
   /** Bagian slip PAR + EQVET, supaya kedua polisnya tidak dianggap dobel. */
   slipPart?: string | null
   /** Brokerage sudah termasuk PPN 2,2%; sharing dihitung dari brokerage sebelum PPN. */
@@ -445,7 +450,11 @@ function insurerLines(policies: readonly RecapPolicy[], fx: Record<string, numbe
         sponsorship: -((policy.other?.sponsorship ?? 0) * insurer.share) / 100,
         commissionExpense: ((policy.other?.commissionExpense ?? 0) * insurer.share) / 100,
         cashback: ((policy.other?.cashback ?? 0) * insurer.share) / 100,
-        referralFee: ((policy.other?.referralFee ?? 0) * insurer.share) / 100,
+        // Referral fee dari brokerage (Agus, 4 Desember 2026): nominal polis dibagi sesuai share,
+        // atau brokerage sebelum PPN bagian asuransi ini × persen, sama dengan Ringkasan Penutupan.
+        referralFee:
+          ((policy.other?.referralFee ?? 0) * insurer.share) / 100 +
+          (commission * (policy.referralFeePct || 0)) / 100,
         lchPremiumExpense: ((policy.other?.lchPremiumExpense ?? 0) * insurer.share) / 100,
       }
     })
@@ -1029,7 +1038,7 @@ export const RECAP_NOTES = [
   "Per Polis: format alternatif Team LCH, satu baris per polis per asuransi dengan kolom nilai per sub akun. Sum insured, PPh 23, admin cost, dan stamp duty diisi sistem dan tidak dibaca saat upload.",
   "Beban komisi: sharing brokerage ke LCH Singapore (isian Sharing Komisi LCH Singapore di placing slip/polis) ditulis sebagai baris EXPENSE / COMM EXPENSE dengan sub akun comm exp LCH Insurance Brokers Pte Ltd, dan kolom EXPENSE-COMMISIONS di sheet Per Polis.",
   "MARKETING-DISCOUNT BEBAN LCH: additional discount Quotation di polis (persen dari gross premium), ditanggung LCH dan tidak mengurangi premi ke asuransi. Polis yang dibayar penuh LCH (discount + additional discount 100%) juga memasukkan admin cost dan stamp duty. Ditulis sebagai baris EXPENSE dan kolom MARKETING-DISCOUNT BEBAN LCH di sheet Per Polis. Di sheet Rekap Produksi, additional discount-nya juga ditulis di kolom Additional_Discount_OC dan Additional_Discount baris itu, seperti kolom margin di baris O/I-MARGIN; admin cost dan stamp duty polis yang dibayar penuh LCH tidak termasuk di kolom ini.",
-  "O/I-SPONSORSHIP (pendapatan) dan beban MARKETING-CASHBACK, MARKETING-REFERRAL FEE, MARKETING-PREMI BEBAN LCH, serta beban komisi di luar sharing LCH Singapore berasal dari upload polis Per Polis di Policy Database. Nilainya dibagi ke asuransi sesuai share dan ditulis sebagai baris sub akunnya sendiri; beban komisi dari upload memakai sub akun COMM EXPENSE tanpa penerima di sub akun comm exp. Polis yang diinput lewat form berisi 0.",
+  "O/I-SPONSORSHIP (pendapatan) dan beban MARKETING-CASHBACK, MARKETING-REFERRAL FEE, MARKETING-PREMI BEBAN LCH, serta beban komisi di luar sharing LCH Singapore berasal dari upload polis Per Polis di Policy Database. Nilainya dibagi ke asuransi sesuai share dan ditulis sebagai baris sub akunnya sendiri; beban komisi dari upload memakai sub akun COMM EXPENSE tanpa penerima di sub akun comm exp. Polis yang diinput lewat form berisi 0, kecuali MARKETING-REFERRAL FEE: referral fee placing slip dan form polis ikut ditulis, berupa nominal yang dibagi sesuai share atau persen × brokerage sebelum PPN bagian asuransi itu.",
 ] as const
 
 /** Warna baris yang bertanda dobel. */

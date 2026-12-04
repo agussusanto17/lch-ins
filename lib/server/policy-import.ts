@@ -139,6 +139,7 @@ export async function importPolicyDrafts(
       // Komisi dan EF dari file sudah sebelum PPN, seperti kolom Rekap Produksi.
       includeVat: false,
       commissionShareSgPct: 0,
+      referralFeePct: 0,
       clientPremium: d.type === "Deklarasi" ? d.clientPremium : null,
       rate: null,
       premiumBasis: null,

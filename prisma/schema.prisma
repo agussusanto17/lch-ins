@@ -1191,6 +1191,11 @@ model PlacingSlip {
   /// Bagian brokerage yang di-sharing ke LCH Insurance Brokers Pte Ltd (Singapore), dalam persen
   /// brokerage (Agus, 22 November 2026). Beban komisi LCH Indonesia; 0 berarti tidak ada sharing.
   commissionShareSgPct Decimal @default(0) @map("commission_share_sg_pct") @db.Decimal(12, 6)
+  /// Referral fee, diambil dari brokerage (Agus, 4 Desember 2026): persen dari brokerage sebelum PPN
+  /// atau nominal dalam mata uang slip, salah satu saja (0 = tidak dipakai). Beban marketing LCH,
+  /// tidak dicetak di dokumen. Slip open cover hanya persen, dihitung per deklarasi.
+  referralFeePct    Decimal @default(0) @map("referral_fee_pct") @db.Decimal(12, 6)
+  referralFeeAmount Decimal @default(0) @map("referral_fee_amount") @db.Decimal(18, 2)
 
   /// Tidak dipakai lagi sejak 12 Nov 2026, diganti `slip_security_panel.additional_fee_pct`.
   /// Kolom dibiarkan sebagai isian lama.
@@ -1528,6 +1533,9 @@ model Policy {
   includeVat          Boolean  @default(false) @map("include_vat")
   /// Sharing brokerage ke LCH Singapore (% dari brokerage), mengikuti slip (Agus, 22 November 2026).
   commissionShareSgPct Decimal @default(0) @map("commission_share_sg_pct") @db.Decimal(12, 6)
+  /// Referral fee (% dari brokerage sebelum PPN) dari slip (Agus, 4 Desember 2026); dihitung report
+  /// dari brokerage polis ini. Referral fee nominal disimpan di `referral_fee_amount`.
+  referralFeePct      Decimal  @default(0) @map("referral_fee_pct") @db.Decimal(12, 6)
   /// Fee di luar brokerage dalam mata uang polis: premi × `policy_insurers.additional_fee_pct`.
   /// Dihitung server, negatif pada pembatalan atau pengurangan premi.
   additionalFee       Decimal  @default(0) @map("additional_fee") @db.Decimal(18, 2)
@@ -1551,6 +1559,7 @@ model Policy {
   /// Pendapatan dan beban lain dari upload Per Polis (Agus dan Harry, 2 Desember 2026), dalam mata
   /// uang polis, untuk Rekap Produksi, Reserve Basis, dan Laporan MOM. Sponsorship = pendapatan
   /// O/I-SPONSORSHIP; cashback, beban komisi, referral fee, dan premi beban LCH = beban marketing.
+  /// Referral fee nominal juga diisi dari slip (Agus, 4 Desember 2026), lihat `referral_fee_pct`.
   /// Pendapatan dan beban ditulis positif; pembalikan (endorsement, pembatalan) boleh negatif.
   sponsorshipAmount       Decimal @default(0) @map("sponsorship_amount") @db.Decimal(18, 2)
   cashbackAmount          Decimal @default(0) @map("cashback_amount") @db.Decimal(18, 2)

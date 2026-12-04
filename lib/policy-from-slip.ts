@@ -12,6 +12,7 @@ import {
   policyPartInstallments,
   policyPartPeriod,
   policyPartPremium,
+  policyPartReferralFee,
   slipPartLabel,
 } from "@/lib/policy-parts"
 import { isExistingPolicyLabel } from "@/lib/slip-details"
@@ -37,6 +38,8 @@ export type PolicySlipFields = Pick<
   | "brokeragePct"
   | "includeVat"
   | "commissionShareSgPct"
+  | "referralFeePct"
+  | "referralFeeAmount"
   | "additionalFee"
   | "additionalFeePct"
   | "additionalFeeIncludeVat"
@@ -94,6 +97,10 @@ export function policyFieldsFromSlip(
     includeVat: slip.includeVat,
     // Sharing brokerage ke LCH Singapore ikut ke polis (Agus, 22 November 2026).
     commissionShareSgPct: slip.commissionShareSgPct ?? 0,
+    // Referral fee dari brokerage ikut ke polis (Agus, 4 Desember 2026): persen dihitung report dari
+    // brokerage polis; nominal dibagi per polis. Open cover hanya persen, berlaku per deklarasi.
+    referralFeePct: slip.referralFeeAmount && !openCover ? 0 : (slip.referralFeePct ?? 0),
+    referralFeeAmount: openCover ? 0 : policyPartReferralFee(slip, part),
     additionalFee: additionalFeeFor(premium, panel),
     additionalFeePct: weightedFeePct(panel),
     // Isian form polis satu asuransi; co-insurance memakai status per asuransi.
@@ -101,6 +108,22 @@ export function policyFieldsFromSlip(
     riskLocation: slip.riskLocation ?? "",
     insurer: leader?.insurer ?? "",
     insurers: panel,
+  }
+}
+
+/**
+ * Referral fee polis endorsement atau pembatalan dari endorsement slip-nya, bukan salinan polis
+ * induk (Agus, 4 Desember 2026). Persen dihitung report dari brokerage selisih premi; nominal
+ * bertanda sama dengan selisih premi, jadi pengembalian premi membalik referral fee.
+ */
+export function changeSlipReferralFee(
+  slip: Pick<PlacingSlip, "referralFeePct" | "referralFeeAmount">,
+  premium: number
+): Pick<Policy, "referralFeePct" | "referralFeeAmount"> {
+  const amount = slip.referralFeeAmount ?? 0
+  return {
+    referralFeePct: amount ? 0 : (slip.referralFeePct ?? 0),
+    referralFeeAmount: amount && premium < 0 ? -amount : amount,
   }
 }
 

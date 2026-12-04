@@ -439,6 +439,14 @@ const placingSlipSchema = z.object({
     .min(0, "Sharing komisi LCH Singapore tidak boleh negatif")
     .max(100, "Sharing komisi LCH Singapore maksimal 100%")
     .optional(),
+  // Referral fee dari brokerage, persen atau nominal (Agus, 4 Desember 2026). Server menyimpan
+  // salah satu saja; nominal diutamakan.
+  referralFeePct: z.coerce
+    .number()
+    .min(0, "Referral fee tidak boleh negatif")
+    .max(100, "Referral fee maksimal 100% dari brokerage")
+    .optional(),
+  referralFeeAmount: z.coerce.number().min(0, "Referral fee tidak boleh negatif").optional(),
   // Premi installment 2 sampai 10 kali (Agus, 20 November 2026); server memeriksa jumlah persen.
   premiumInstallments: z
     .array(

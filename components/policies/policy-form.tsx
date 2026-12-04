@@ -23,8 +23,17 @@ import {
 } from "@/components/shared/form-fields"
 import { InstallmentEditor } from "@/components/shared/installment-editor"
 import { Button } from "@/components/ui/button"
-import { Field, FieldGroup, FieldLabel, FieldSeparator } from "@/components/ui/field"
+import {
+  Field,
+  FieldDescription,
+  FieldError,
+  FieldGroup,
+  FieldLabel,
+  FieldSeparator,
+} from "@/components/ui/field"
+import { NumberInput } from "@/components/ui/number-input"
 import { Switch } from "@/components/ui/switch"
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { EndorsementParticipants } from "@/components/policies/endorsement-participants"
 import {
   additionalDiscountFor,
@@ -33,12 +42,14 @@ import {
   brokerageCapFor,
   additionalFeeVatAddedFor,
   additionalFeeVatFor,
+  beforeVat,
   brokerageVatInside,
   grossPremium,
   magCommissionVatFor,
   nettPremium,
   pph23,
   policyAdditionalDiscount,
+  referralFeeFor,
   roundCents,
   sumPercent,
   sgCommissionShare,
@@ -59,6 +70,7 @@ import {
   type SlipParticipant,
 } from "@/lib/data"
 import { addMonths } from "@/lib/date"
+import { cn } from "@/lib/utils"
 import { isYearPart, policyParts, slipPartLabel } from "@/lib/policy-parts"
 import {
   POLICY_TYPE_CODES,
@@ -324,6 +336,8 @@ export function PolicyForm({
   >({})
   // Kategori rate open cover dan jumlah unit untuk menghitung premi deklarasi.
   const [ocRateId, setOcRateId] = React.useState<string | null>(null)
+  // Referral fee persen atau nominal (Agus, 4 Desember 2026). Sebelum dipilih, mengikuti isian polis.
+  const [referralModeChoice, setReferralModeChoice] = React.useState<"pct" | "amount" | null>(null)
   const [ocUnits, setOcUnits] = React.useState<number | null>(null)
   // Perubahan peserta PA grup, hanya untuk endorsement baru.
   const [addedParticipants, setAddedParticipants] = React.useState<SlipParticipant[]>([])
@@ -456,6 +470,9 @@ export function PolicyForm({
   // Nominal brokerage dan additional fee dari premi, dengan status PPN-nya
   // (Harry, 12 November 2026: persen dan nominal Rupiah tampil bersama).
   const brokerageNominal = (draft.premium * (draft.brokeragePct || 0)) / 100
+  // Sharing LCH Singapore dan referral fee dihitung dari brokerage sebelum PPN, sama dengan slip dan
+  // Rekap Produksi.
+  const brokerageBeforeVat = roundCents(beforeVat(brokerageNominal, draft.includeVat))
   const masterOptions = useFormOptions()
   // Co-insurance: fee (%) dan status PPN per asuransi dari slip (Harry,
   // 12 November 2026). Polis satu asuransi: dari isian form. Kode Sub akun EF
@@ -530,6 +547,23 @@ export function PolicyForm({
   // Polis induk MOP dan deklarasinya menautkan slip open cover. Nilai, premi, dan periode
   // deklarasi diisi per pengiriman; data lain ikut polis MOP.
   const openCoverSlip = linkedSlip ? usesOpenCover(linkedSlip) : false
+  // Referral fee polis MOP hanya persen: brokerage dan referral fee-nya dihitung per deklarasi.
+  const referralPctOnly = openCoverSlip && !declaration
+  const savedReferralMode = draft.referralFeeAmount ? "amount" : "pct"
+  // Polis dari slip mengikuti isian slip; pilihan petugas hanya untuk polis tanpa slip.
+  const referralMode: "pct" | "amount" = referralPctOnly
+    ? "pct"
+    : slipLocked
+      ? savedReferralMode
+      : (referralModeChoice ?? savedReferralMode)
+  const referralFee = referralPctOnly ? 0 : referralFeeFor(brokerageBeforeVat, draft)
+  const referralOverBrokerage = referralFee > 0 && referralFee > brokerageBeforeVat
+  const referralError =
+    errors.referralFeePct ??
+    errors.referralFeeAmount ??
+    ((draft.referralFeePct ?? 0) < 0 || (draft.referralFeePct ?? 0) > 100
+      ? "Referral fee 0–100% dari brokerage"
+      : null)
   const ocRates =
     declaration && linkedSlip
       ? (linkedSlip.openCoverRates ?? []).filter((r) => r.rate != null && r.rate > 0)
@@ -626,11 +660,14 @@ export function PolicyForm({
     }
     const renewal = draft.type === "Renewal"
     set({
-      // Deklarasi ikut slip open cover dan additional discount polis MOP-nya (4 Desember 2026).
+      // Deklarasi ikut slip open cover, additional discount, dan referral fee persen polis MOP-nya
+      // (4 Desember 2026).
       ...(declaration
         ? {
             placingSlipId: parent.placingSlipId,
             additionalDiscountPct: parent.additionalDiscountPct ?? 0,
+            referralFeePct: parent.referralFeePct ?? 0,
+            referralFeeAmount: 0,
           }
         : {}),
       parentPolicyId: parent.id,
@@ -1430,16 +1467,81 @@ export function PolicyForm({
                 description={
                   draft.commissionShareSgPct
                     ? `Ke LCH Singapore ${money(
-                        sgCommissionShare(brokerageNominal, draft.commissionShareSgPct),
+                        sgCommissionShare(brokerageBeforeVat, draft.commissionShareSgPct),
                         draft.currency
                       )} · LCH Indonesia ${money(
-                        brokerageNominal -
-                          sgCommissionShare(brokerageNominal, draft.commissionShareSgPct),
+                        brokerageBeforeVat -
+                          sgCommissionShare(brokerageBeforeVat, draft.commissionShareSgPct),
                         draft.currency
                       )}`
                     : "Persen dari brokerage; kosong bila tidak ada sharing."
                 }
               />
+              {/* Referral fee dari brokerage, persen atau nominal (Agus, 4 Desember 2026). */}
+              <Field data-invalid={Boolean(referralError) || undefined}>
+                <FieldLabel htmlFor="policy-referral-fee">Referral Fee</FieldLabel>
+                <div className="flex items-center gap-2">
+                  <ToggleGroup
+                    value={[referralMode]}
+                    aria-label="Referral fee dalam persen atau nominal"
+                    onValueChange={(v) => {
+                      const next = (v as string[])[0] as "pct" | "amount" | undefined
+                      if (!next || next === referralMode) return
+                      setReferralModeChoice(next)
+                      set({ referralFeePct: 0, referralFeeAmount: 0 })
+                    }}
+                  >
+                    <ToggleGroupItem value="pct" aria-label="Persen dari brokerage">
+                      %
+                    </ToggleGroupItem>
+                    <ToggleGroupItem
+                      value="amount"
+                      disabled={referralPctOnly}
+                      aria-label={`Nominal ${draft.currency || "IDR"}`}
+                    >
+                      {draft.currency || "IDR"}
+                    </ToggleGroupItem>
+                  </ToggleGroup>
+                  {referralMode === "amount" ? (
+                    <NumberInput
+                      id="policy-referral-fee"
+                      preset="money"
+                      invalid={Boolean(referralError)}
+                      value={draft.referralFeeAmount || null}
+                      onValueChange={(v) => set({ referralFeeAmount: v ?? 0, referralFeePct: 0 })}
+                    />
+                  ) : (
+                    <NumberInput
+                      id="policy-referral-fee"
+                      preset="percent"
+                      min={0}
+                      max={100}
+                      invalid={Boolean(referralError)}
+                      value={draft.referralFeePct || null}
+                      onValueChange={(v) => set({ referralFeePct: v ?? 0, referralFeeAmount: 0 })}
+                    />
+                  )}
+                </div>
+                {referralError ? (
+                  <FieldError>{referralError}</FieldError>
+                ) : (
+                  <FieldDescription className={cn(referralOverBrokerage && "text-destructive")}>
+                    {referralOverBrokerage
+                      ? `Referral fee ${money(referralFee, draft.currency)} melebihi brokerage ${money(
+                          brokerageBeforeVat,
+                          draft.currency
+                        )}.`
+                      : referralFee && !referralPctOnly
+                      ? `Referral fee ${money(referralFee, draft.currency)} · brokerage LCH setelah referral fee ${money(
+                          brokerageBeforeVat - referralFee,
+                          draft.currency
+                        )}`
+                      : referralPctOnly
+                        ? "Polis MOP: persen dari brokerage tiap deklarasi."
+                        : "Persen dari brokerage sebelum PPN, atau nominal; kosong bila tidak ada."}
+                  </FieldDescription>
+                )}
+              </Field>
             </div>
             <div className="flex flex-col gap-3">
               {draft.insurers.length > 1 ? (
