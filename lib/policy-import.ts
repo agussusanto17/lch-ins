@@ -319,7 +319,9 @@ export function parseRecapDate(value: unknown): string | null {
       : iso(v.getUTCFullYear(), v.getUTCMonth() + 1, v.getUTCDate())
   }
   if (typeof v === "number") {
-    // Angka seri Excel: hari sejak 30 Desember 1899.
+    // Angka seri Excel: hari sejak 30 Desember 1899. 0 adalah cara Rekap LCH menulis tanggal kosong,
+    // bukan 30 Desember 1899 (Agus, 6 Desember 2026).
+    if (v < 1) return null
     const date = new Date(Date.UTC(1899, 11, 30) + Math.round(v) * 86_400_000)
     return iso(date.getUTCFullYear(), date.getUTCMonth() + 1, date.getUTCDate())
   }
@@ -467,9 +469,42 @@ export function isDeclaration(
   return mopNos.has(row.policyNo.toLowerCase()) || row.cobCode === MARINE_CARGO_CODE
 }
 
-/** Endorsement, pembatalan, dan deklarasi: nomor sendiri di CERTIFICATENO, induk di policyno. */
+/** Endorsement, pembatalan, dan deklarasi: induk di policyno, nomornya lihat `changePolicyNo`. */
 const isChange = (type: PolicyType) =>
   type === "Endorsement" || type === "Cancellation" || type === "Deklarasi"
+
+/** Sel kosong atau 0: Rekap LCH menulis tanggal dan no. sertifikat yang kosong sebagai 0. */
+const isBlank = (value: unknown) => {
+  const text = cellText(value)
+  return text === "" || text === "0"
+}
+
+/** Alasan sdate atau edate tidak terbaca; 0 disebut kosong, bukan selisih periode antarbaris. */
+function dateProblem(label: string, value: unknown) {
+  const text = cellText(value)
+  if (text === "") return `${label} kosong`
+  return text === "0" ? `${label} kosong (0)` : `${label} bukan tanggal`
+}
+
+const CHANGE_CODE = { Endorsement: "END", Cancellation: "CANCEL" } as const
+
+/**
+ * No. polis endorsement dan pembatalan hasil upload (Agus, 6 Desember 2026), misalnya
+ * 45013025028257/000001/END/2026-01. Rekap LCH tidak punya no. endorsement: CERTIFICATENO berisi
+ * no. sertifikat yang diubah (000001 dipakai banyak polis) atau 0, dan urutan endorsementnya di kolom
+ * eseqno yang tidak ada di sheet Per Polis. Nomor dari no. polis induk, no. sertifikat, dan bulan
+ * produksi unik antarpolis dan sama setiap kali file yang sama diupload, jadi upload ulang dilewati.
+ * Sheet Per Polis satu baris per polis per asuransi, jadi satu polis dan sertifikat cukup satu
+ * endorsement per bulan produksi.
+ */
+export function changePolicyNo(
+  parentNo: string,
+  certificateNo: string,
+  type: keyof typeof CHANGE_CODE,
+  month: string
+) {
+  return [parentNo, certificateNo, CHANGE_CODE[type], month].filter(Boolean).join("/")
+}
 
 interface ParsedRow {
   row: number
@@ -478,6 +513,11 @@ interface ParsedRow {
   /** No. sertifikat bagian polis Baru/Renewal (kapal, lokasi, objek); null = tanpa sertifikat. */
   part: string | null
   parentPolicyNo: string | null
+  /**
+   * Endorsement, pembatalan, dan deklarasi: tipe, polis induk, dan sertifikat, huruf kecil. Baris gagal
+   * menahan semua baris lain dengan kunci yang sama, juga bila nomornya tidak bisa dibuat.
+   */
+  changeKey: string | null
   previousPolicyNo: string
   insuredName: string
   groupingInsured: string
@@ -611,38 +651,85 @@ export function policiesFromRows(
   }
   const currencies = new Set(context.currencies.map((c) => c.toUpperCase()))
   const existingByNo = new Map(context.policies.map((p) => [p.policyNo.toLowerCase(), p]))
+  const policyNoById = new Map(context.policies.map((p) => [p.id, p.policyNo]))
   const mopNos = new Set((context.mopPolicyNos ?? []).map((no) => no.toLowerCase()))
   // Nomor yang sudah ada dilewati sebelum isian lain diperiksa, supaya file yang sama bisa diupload ulang.
   const skippedByNo = new Map<string, { rows: number[]; policyNo: string }>()
   // Nomor polis yang punya baris gagal: polisnya tidak boleh tersimpan sebagian.
   const brokenNos = new Map<string, number>()
 
-  const parsed: ParsedRow[] = []
-  for (const { values, row } of dataRows) {
+  // Tipe, polis, dan sertifikat semua baris lebih dulu: nomor deklarasi bergantung pada baris lain.
+  const heads = dataRows.map(({ values }) => {
     const text = (key: ColumnKey) => (index[key] < 0 ? "" : cellText(values[index[key]]))
-    const raw = (key: ColumnKey) => (index[key] < 0 ? null : values[index[key]])
-    const problems: string[] = []
-
-    const certificateNo = text("certificateNo")
-    const typeText = text("type")
+    const certificateNo = text("certificateNo") === "0" ? "" : text("certificateNo")
     const policyNoText = text("policyNo")
     const cob = matchCob(text("cob"), context.cobs)
-    const baseType = importType(typeText)
+    const baseType = importType(text("type"))
     const type =
       baseType === "Baru" &&
       isDeclaration({ certificateNo, policyNo: policyNoText, cobCode: cob?.code ?? null }, mopNos)
         ? "Deklarasi"
         : baseType
+    return { certificateNo, policyNoText, cob, type }
+  })
+  // No. sertifikat deklarasi berulang per polis MOP (Rekap LCH Januari–Juni 2026: 926 nomor dipakai
+  // lebih dari satu polis MOP), jadi sertifikat yang sama di bawah dua polis MOP di file ini, atau
+  // yang nomornya sudah dipakai polis lain, disimpan dengan no. polis MOP di depannya.
+  const mopsByCertificate = new Map<string, Set<string>>()
+  for (const h of heads) {
+    if (h.type !== "Deklarasi" || !h.policyNoText) continue
+    const key = h.certificateNo.toLowerCase()
+    mopsByCertificate.set(key, (mopsByCertificate.get(key) ?? new Set<string>()).add(h.policyNoText.toLowerCase()))
+  }
+  /** Nomor ini sudah tercatat sebagai perubahan bertipe sama di bawah polis induk ini. */
+  const recorded = (no: string, type: PolicyType, parentNo: string) => {
+    const p = existingByNo.get(no.toLowerCase())
+    const parent = p?.parentPolicyId ? policyNoById.get(p.parentPolicyId) : undefined
+    return p?.type === type && parent?.toLowerCase() === parentNo.toLowerCase()
+  }
+  /**
+   * No. polis yang disimpan. Perubahan polis memakai nomor yang sudah tercatat di bawah polis induk
+   * yang sama, atau nomor di CERTIFICATENO yang diawali no. polis induknya (dari Rekap Produksi
+   * sistem). Kosong bila nomornya belum bisa dibuat.
+   */
+  const numberFor = (type: PolicyType, parentNo: string, certificateNo: string, month: string | null) => {
+    if (type === "Baru" || type === "Renewal") return parentNo
+    if (!parentNo) return ""
+    if (type === "Deklarasi") {
+      const prefixed = `${parentNo}/${certificateNo}`
+      if (recorded(certificateNo, type, parentNo)) return certificateNo
+      if (existingByNo.has(prefixed.toLowerCase())) return prefixed
+      const taken =
+        existingByNo.has(certificateNo.toLowerCase()) ||
+        (mopsByCertificate.get(certificateNo.toLowerCase())?.size ?? 0) > 1
+      return taken ? prefixed : certificateNo
+    }
+    const own =
+      certificateNo.length > parentNo.length &&
+      certificateNo.toLowerCase().startsWith(parentNo.toLowerCase())
+    if (certificateNo && (own || recorded(certificateNo, type, parentNo))) return certificateNo
+    return month ? changePolicyNo(parentNo, certificateNo, type, month) : ""
+  }
+
+  const parsed: ParsedRow[] = []
+  for (const [i, { values, row }] of dataRows.entries()) {
+    const text = (key: ColumnKey) => (index[key] < 0 ? "" : cellText(values[index[key]]))
+    const raw = (key: ColumnKey) => (index[key] < 0 ? null : values[index[key]])
+    const problems: string[] = []
+
+    const { certificateNo, policyNoText, cob, type } = heads[i]
+    const typeText = text("type")
     if (!type) problems.push(typeText ? `tipe "${typeText}" tidak dikenal (NEW, RENEWAL, ENDORSE, CANCEL)` : "tipe kosong")
     if (!policyNoText) problems.push("policyno kosong")
-    if (type && isChange(type) && !certificateNo) {
-      problems.push(
-        type === "Deklarasi"
-          ? "CERTIFICATENO (no. sertifikat) kosong"
-          : "CERTIFICATENO (no. endorsement atau pembatalan) kosong"
-      )
-    }
-    const policyNo = type && isChange(type) ? certificateNo : policyNoText
+    const effectiveRaw = raw("effective")
+    const effective = isBlank(effectiveRaw) ? null : parseRecapDate(effectiveRaw)
+    const production = parseProductionMonth(text("productionYear"), text("productionMonth"))
+    const productionMonth = "month" in production ? production.month : null
+    // Bulan di no. endorsement: bulan produksi, atau bulan Tanggal Berlaku bila keduanya kosong.
+    const numberMonth = "error" in production ? null : (productionMonth ?? effective?.slice(0, 7) ?? null)
+    const policyNo = type ? numberFor(type, policyNoText, certificateNo, numberMonth) : policyNoText
+    const changeKey =
+      type && isChange(type) && policyNoText ? `${type}|${policyNoText}|${certificateNo}`.toLowerCase() : null
     if (type && policyNo && existingByNo.has(policyNo.toLowerCase())) {
       const entry = skippedByNo.get(policyNo.toLowerCase()) ?? { rows: [], policyNo }
       entry.rows.push(row)
@@ -653,11 +740,9 @@ export function policiesFromRows(
 
     const start = parseRecapDate(raw("start"))
     const end = parseRecapDate(raw("end"))
-    if (!start) problems.push("sdate bukan tanggal")
-    if (!end) problems.push("edate bukan tanggal")
-    const effectiveRaw = raw("effective")
-    const effective = cellText(effectiveRaw) ? parseRecapDate(effectiveRaw) : null
-    if (cellText(effectiveRaw) && !effective) problems.push("Tanggal Berlaku bukan tanggal")
+    if (!start) problems.push(dateProblem("sdate", raw("start")))
+    if (!end) problems.push(dateProblem("edate", raw("end")))
+    if (!isBlank(effectiveRaw) && !effective) problems.push("Tanggal Berlaku bukan tanggal")
     if (type && isChange(type) && !effective) {
       problems.push("Tanggal Berlaku wajib untuk endorsement, pembatalan, dan deklarasi")
     }
@@ -686,8 +771,6 @@ export function policiesFromRows(
       )
     }
 
-    const production = parseProductionMonth(text("productionYear"), text("productionMonth"))
-    const productionMonth = "month" in production ? production.month : null
     if ("error" in production) problems.push(production.error)
     if (productionMonth && !context.admin && context.today && isMonthClosed(productionMonth, context.today)) {
       problems.push(
@@ -715,12 +798,14 @@ export function policiesFromRows(
       problems.push(`Instl "${installmentText}" harus nomor cicilan (1, 2, …) atau kosong`)
     }
     const dueRaw = raw("installmentDue")
-    const installmentDue = cellText(dueRaw) ? parseRecapDate(dueRaw) : null
-    if (cellText(dueRaw) && !installmentDue) problems.push("Jatuh Tempo Cicilan bukan tanggal")
+    const installmentDue = isBlank(dueRaw) ? null : parseRecapDate(dueRaw)
+    if (!isBlank(dueRaw) && !installmentDue) problems.push("Jatuh Tempo Cicilan bukan tanggal")
 
     if (problems.length || !type || !cob || !insurer || !start || !end) {
       fail(row, problems.join("; "))
-      if (policyNo && !brokenNos.has(policyNo.toLowerCase())) brokenNos.set(policyNo.toLowerCase(), row)
+      // Tanpa nomor (bulan tidak terbaca), semua perubahan polis induk dan sertifikat ini ditahan.
+      const key = policyNo ? policyNo.toLowerCase() : changeKey
+      if (key && !brokenNos.has(key)) brokenNos.set(key, row)
       continue
     }
     parsed.push({
@@ -729,6 +814,7 @@ export function policiesFromRows(
       policyNo,
       part: isChange(type) ? null : certificateNo || null,
       parentPolicyNo: isChange(type) ? policyNoText : null,
+      changeKey,
       previousPolicyNo: text("previousPolicyNo"),
       insuredName: insuredName.slice(0, 500),
       groupingInsured: text("grouping").slice(0, 200),
@@ -795,7 +881,8 @@ export function policiesFromRows(
       )
       continue
     }
-    const brokenRow = brokenNos.get(first.policyNo.toLowerCase())
+    const brokenRow =
+      brokenNos.get(first.policyNo.toLowerCase()) ?? (first.changeKey ? brokenNos.get(first.changeKey) : undefined)
     if (brokenRow != null) {
       fail(rowNos, `${first.policyNo}: baris ${brokenRow} polis ini gagal, jadi polisnya tidak disimpan`)
       continue
@@ -887,7 +974,6 @@ export function policiesFromRows(
   )
 
   // Cek Dobel dengan aturan Rekap Produksi: isi sama dengan nomor berbeda, di database atau di file.
-  const policyNoById = new Map(context.policies.map((p) => [p.id, p.policyNo]))
   const candidates: DuplicateCandidate[] = [
     ...context.policies.map((p) => ({
       policyNo: p.policyNo,
@@ -1346,9 +1432,9 @@ export function fillPolicyImportTemplate(wb: Workbook) {
     ["Kolom kuning", "Wajib diisi. Kolom nilai yang kuning (Premium_Gross_OC, Premium_Discount_OC, Commission_OC, EF_OC) diisi 0 bila tidak ada; sel kosong ditolak."],
     ["Kolom abu-abu", "Diisi sistem di Rekap Produksi (pdate, rate, spil/non spil, source file, Group New Source Rev, kolom _IDR, (Income)/Beban, Cek Dobel) dan diabaikan saat upload."],
     ["policyno", "No. polis. Endorsement, pembatalan, dan deklarasi MOP: no. polis induknya."],
-    ["CERTIFICATENO", "ENDORSE dan CANCEL: no. endorsement atau pembatalan, wajib. NEW dan RENEWAL: no. sertifikat bagian polis (kapal, lokasi, objek); sertifikat berbeda dijumlah jadi satu polis, boleh kosong. Deklarasi MOP: no. sertifikat pengiriman."],
-    ["tipe", "NEW, RENEWAL, ENDORSE, atau CANCEL. NEW dengan CERTIFICATENO adalah deklarasi bila no. polisnya polis MOP di sistem atau COB-nya Marine Cargo. Sertifikat NEW dan RENEWAL di no. polis yang sama digabung jadi satu polis Renewal."],
-    ["sdate, edate", "Periode polis. Teks MM/DD/YYYY seperti Rekap Produksi (05/01/2026 = 1 Mei 2026), atau sel tanggal Excel."],
+    ["CERTIFICATENO", "No. sertifikat; kosong atau 0 bila tidak ada. NEW dan RENEWAL: sertifikat bagian polis (kapal, lokasi, objek); sertifikat berbeda dijumlah jadi satu polis. Deklarasi MOP: no. sertifikat pengiriman; bila nomornya juga dipakai polis MOP lain, disimpan dengan no. polis MOP di depannya (45031125000896/005560). ENDORSE dan CANCEL: sertifikat yang diubah, atau kosong bila perubahannya untuk polis. No. endorsement dan pembatalan dibuat sistem dari no. polis induk, sertifikat, dan bulan produksi (bulan Tanggal Berlaku bila year's dan bulan prod LCH kosong), misalnya 45013025028257/000001/END/2026-01 atau 45013025028257/CANCEL/2026-01. Jadi satu polis dan sertifikat satu endorsement per bulan: dua endorsement di bulan yang sama digabung jadi satu baris per asuransi. No. dari Rekap Produksi sistem (diawali no. polis induk) dipakai apa adanya."],
+    ["tipe", "NEW, RENEWAL, ENDORSE, atau CANCEL. NEW dengan CERTIFICATENO (selain 0) adalah deklarasi bila no. polisnya polis MOP di sistem atau COB-nya Marine Cargo. Sertifikat NEW dan RENEWAL di no. polis yang sama digabung jadi satu polis Renewal."],
+    ["sdate, edate", "Periode polis, wajib. Teks MM/DD/YYYY seperti Rekap Produksi (05/01/2026 = 1 Mei 2026), atau sel tanggal Excel. 0 dibaca kosong."],
     ["year's, bulan prod LCH", "Bulan produksi LCH: tahun (2026) dan bulan (1–12), seperti rekap LCH. Boleh kosong keduanya: bulan produksi otomatis dari tanggal mulai, atau bulan produksi terbuka paling awal kalau bulan itu sudah lewat cut off (tanggal 5 bulan berikutnya). Bulan yang sudah ditutup hanya bisa diunggah Admin, misalnya untuk data produksi lama. Semua baris satu polis harus sama."],
     ["Tanggal Berlaku", "Tanggal mulai endorsement, pembatalan, atau deklarasi; wajib untuk tipe itu. Polis NEW dan RENEWAL boleh kosong (memakai sdate). Bulan produksi otomatis mengikuti tanggal ini bila year's dan bulan prod LCH kosong."],
     ["insured", "Tertanggung. Kode di depan nama (\"D45BL00001 - \") dibuang. Bila namanya sama dengan klien di Database Klien, polis ditautkan ke klien itu."],
