@@ -6,6 +6,7 @@ import ExcelJS from "exceljs"
 import type { CobOption } from "../lib/form-options"
 import { momReport } from "../lib/mom-report"
 import {
+  changePolicyNo,
   draftForSave,
   fillPolicyImportTemplate,
   hiddenSheetRows,
@@ -628,8 +629,8 @@ test("format panjang Rekap Produksi ditolak, bukan dibaca sebagai komisi", () =>
 test("nomor yang sudah ada dilewati walau isian lainnya tidak lengkap", () => {
   const rows = [
     HEADERS,
-    // Endorsement dari sheet Per Polis tanpa Tanggal Berlaku, sudah tercatat.
-    row({ ...base, tipe: "ENDORSE", CERTIFICATENO: "OLD/001-E1", Premium_Gross_OC: 1 }),
+    // Endorsement dari sheet Per Polis tanpa Tanggal Berlaku, sudah tercatat di bawah polis induknya.
+    row({ ...base, policyno: "OLD/001", tipe: "ENDORSE", CERTIFICATENO: "OLD/001-E1", Premium_Gross_OC: 1 }),
     row({ ...base, policyno: "OLD/001", asuransi: "LIPPO", Premium_Gross_OC: 1 }),
     row({ ...base, policyno: "OLD/001", asuransi: "LIPPO", Premium_Gross_OC: 1 }),
   ]
@@ -1044,4 +1045,155 @@ test("baris tersembunyi tetap dibaca dan dihitung; file error menampilkan lagi b
   )
   assert.deepEqual(visibleErrors, [4, 5])
   assert.equal(visibleErrors.length, result.failed)
+})
+
+test("endorsement dan pembatalan dinomori per polis induk, sertifikat, dan bulan produksi", () => {
+  // File Agus, 6 Desember 2026: 72 ENDORSE ber-CERTIFICATENO 0 dari 72 polis dibaca satu endorsement
+  // "0", dan sertifikat 000001 dipakai dua polis. Rekap LCH tidak punya no. endorsement.
+  const parents = ["01040125000017", "45040124004981", "45013025028257", "45013125003011"].map((no, i) =>
+    existing({ id: `p-${i}`, policyNo: no, inceptionDate: "2025-05-01", expiryDate: "2026-04-30" })
+  )
+  const endorse = {
+    ...base,
+    tipe: "ENDORSE",
+    sdate: "05/01/2025",
+    edate: "04/30/2026",
+    "Tanggal Berlaku": "05/01/2025",
+    "year's": 2026,
+    "bulan prod LCH": 1,
+    CERTIFICATENO: "0",
+    Premium_Gross_OC: -186.6,
+    Commission_OC: 0.7,
+  }
+  const lines = [
+    { ...endorse, policyno: "01040125000017" },
+    { ...endorse, policyno: "45040124004981" },
+    // Asuransi kedua endorsement yang sama.
+    { ...endorse, policyno: "45040124004981", asuransi: ASTRA, Premium_Gross_OC: -93.3, Commission_OC: 0.35 },
+    { ...endorse, policyno: "45013025028257", CERTIFICATENO: "000001" },
+    { ...endorse, policyno: "45013125003011", CERTIFICATENO: "000001" },
+    // Endorsement polis yang sama di bulan produksi lain.
+    { ...endorse, policyno: "01040125000017", "bulan prod LCH": 2 },
+    // Bulan produksi kosong: bulan Tanggal Berlaku.
+    { ...endorse, tipe: "CANCEL", policyno: "45040124004981", CERTIFICATENO: null, "year's": null, "bulan prod LCH": null, "Tanggal Berlaku": "03/01/2026" },
+  ]
+  const result = policiesFromRows([HEADERS, ...lines.map(row)], context(parents))
+  assert.deepEqual(result.errors, [])
+  assert.deepEqual(
+    result.drafts.map((d) => [d.type, d.policyNo, d.parentPolicyNo, d.rows]),
+    [
+      ["Endorsement", "01040125000017/END/2026-01", "01040125000017", [2]],
+      ["Endorsement", "45040124004981/END/2026-01", "45040124004981", [3, 4]],
+      ["Endorsement", "45013025028257/000001/END/2026-01", "45013025028257", [5]],
+      ["Endorsement", "45013125003011/000001/END/2026-01", "45013125003011", [6]],
+      ["Endorsement", "01040125000017/END/2026-02", "01040125000017", [7]],
+      ["Cancellation", "45040124004981/CANCEL/2026-03", "45040124004981", [8]],
+    ]
+  )
+  assert.equal(changePolicyNo("P/1", "", "Endorsement", "2026-01"), "P/1/END/2026-01")
+
+  // Upload ulang: nomor yang sama sudah tercatat, dilewati. Nomor lama dari upload sebelumnya
+  // (CERTIFICATENO apa adanya) hanya dianggap sama bila di bawah polis induk yang sama.
+  const saved = [
+    ...parents,
+    existing({ id: "e-1", policyNo: "01040125000017/END/2026-01", type: "Endorsement", parentPolicyId: "p-0" }),
+    existing({ id: "e-2", policyNo: "000001", type: "Endorsement", parentPolicyId: "p-2" }),
+  ]
+  const again = policiesFromRows([HEADERS, ...lines.map(row)], context(saved))
+  assert.deepEqual(again.skipped, [
+    { rows: [2], policyNo: "01040125000017/END/2026-01" },
+    { rows: [5], policyNo: "000001" },
+  ])
+  assert.deepEqual(
+    again.drafts.map((d) => d.policyNo),
+    [
+      "45040124004981/END/2026-01",
+      "45013125003011/000001/END/2026-01",
+      "01040125000017/END/2026-02",
+      "45040124004981/CANCEL/2026-03",
+    ]
+  )
+
+  // Bulan satu baris tidak terbaca: nomornya tidak bisa dibuat, baris lain endorsement itu ditahan.
+  const broken = policiesFromRows(
+    [HEADERS, row(lines[1]), row({ ...lines[2], "bulan prod LCH": 13 })],
+    context(parents)
+  )
+  assert.equal(broken.drafts.length, 0)
+  assert.deepEqual(broken.rowErrors.map((e) => e.row), [2, 3])
+  assert.match(broken.rowErrors[0].message, /baris 3 polis ini gagal/)
+})
+
+test("sertifikat deklarasi yang dipakai polis MOP lain memakai no. polis MOP", () => {
+  const mop = (id: string, policyNo: string) =>
+    existing({ id, policyNo, cob: "Marine Cargo", placingSlipId: `slip-${id}`, inceptionDate: "2026-01-01", expiryDate: "2026-12-31" })
+  const policies = [
+    mop("a", "45031125000896"),
+    mop("b", "45031118000037"),
+    existing({ id: "d-1", policyNo: "005562", type: "Deklarasi", parentPolicyId: "b" }),
+    existing({ id: "d-2", policyNo: "005563", type: "Deklarasi", parentPolicyId: "a" }),
+    existing({ id: "d-3", policyNo: "45031125000896/005564", type: "Deklarasi", parentPolicyId: "a" }),
+  ]
+  const cargo = { ...base, cob: "03 - MARINE CARGO", toc: "", policyno: "45031125000896", "Tanggal Berlaku": "02/10/2026", Premium_Gross_OC: 500_000 }
+  const result = policiesFromRows(
+    [
+      HEADERS,
+      row({ ...cargo, CERTIFICATENO: "005560" }),
+      row({ ...cargo, policyno: "45031118000037", CERTIFICATENO: "005560" }),
+      row({ ...cargo, CERTIFICATENO: "005561" }),
+      // Nomor sudah dipakai deklarasi polis MOP lain.
+      row({ ...cargo, CERTIFICATENO: "005562" }),
+      // Sudah tercatat di polis MOP ini, dengan atau tanpa no. polis MOP: dilewati.
+      row({ ...cargo, CERTIFICATENO: "005563" }),
+      row({ ...cargo, CERTIFICATENO: "005564" }),
+      // CERTIFICATENO 0 = tanpa sertifikat: polis kargo biasa, bukan deklarasi bernomor "0".
+      row({ ...cargo, policyno: "CARGO/2026/001", CERTIFICATENO: "0", "Tanggal Berlaku": null }),
+    ],
+    context(policies)
+  )
+  assert.deepEqual(result.errors, [])
+  assert.deepEqual(result.skipped, [
+    { rows: [6], policyNo: "005563" },
+    { rows: [7], policyNo: "45031125000896/005564" },
+  ])
+  assert.deepEqual(
+    result.drafts.map((d) => [d.type, d.policyNo, d.parentPolicyNo]),
+    [
+      ["Baru", "CARGO/2026/001", null],
+      ["Deklarasi", "45031125000896/005560", "45031125000896"],
+      ["Deklarasi", "45031118000037/005560", "45031118000037"],
+      ["Deklarasi", "005561", "45031125000896"],
+      ["Deklarasi", "45031125000896/005562", "45031125000896"],
+    ]
+  )
+})
+
+test("tanggal 0 dari Rekap LCH dibaca kosong, bukan 30 Desember 1899", () => {
+  assert.equal(parseRecapDate(0), null)
+  assert.equal(parseRecapDate("0"), null)
+  const result = policiesFromRows(
+    [
+      HEADERS,
+      // Baris 2–3: polis yang sama, baris kedua tanpa tanggal. Dulu "periode … beda dengan baris 2".
+      row({ ...base, policyno: "LIAB/1", Premium_Gross_OC: 20_000, Commission_OC: -3_000 }),
+      row({ ...base, policyno: "LIAB/1", asuransi: ASTRA, sdate: 0, edate: 0, "Tanggal Berlaku": 0, Premium_Gross_OC: 10_000 }),
+      // edate 0: dulu "edate sebelum tanggal mulai".
+      row({ ...base, policyno: "LIAB/2", edate: 0, Premium_Gross_OC: 1_000_000 }),
+      // Tanggal Berlaku 0 di polis NEW: memakai sdate.
+      row({ ...base, policyno: "LIAB/3", "Tanggal Berlaku": 0, Premium_Gross_OC: 1_000_000 }),
+      // Endorsement wajib Tanggal Berlaku.
+      row({ ...base, policyno: "LIAB/3", tipe: "ENDORSE", "Tanggal Berlaku": 0, Premium_Gross_OC: 1_000 }),
+    ],
+    context()
+  )
+  assert.deepEqual(result.rowErrors, [
+    { row: 2, message: "LIAB/1: baris 3 polis ini gagal, jadi polisnya tidak disimpan" },
+    { row: 3, message: "sdate kosong (0); edate kosong (0)" },
+    { row: 4, message: "edate kosong (0)" },
+    { row: 6, message: "Tanggal Berlaku wajib untuk endorsement, pembatalan, dan deklarasi" },
+  ])
+  assert.deepEqual(
+    result.drafts.map((d) => [d.policyNo, d.inceptionDate, d.expiryDate]),
+    [["LIAB/3", "2026-01-15", "2027-01-15"]]
+  )
 })
