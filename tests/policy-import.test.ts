@@ -8,6 +8,7 @@ import { momReport } from "../lib/mom-report"
 import {
   draftForSave,
   fillPolicyImportTemplate,
+  hiddenSheetRows,
   markPolicyImportErrors,
   matchCob,
   matchInsurer,
@@ -976,4 +977,71 @@ test("file error: baris gagal diwarnai merah dengan Keterangan Error dan bisa di
   assert.equal(nextFill(3), undefined)
   assert.equal(next.getRow(3).getCell(errorCol).value, null)
   assert.equal(nextFill(4), "FFFFC7CE")
+})
+
+test("baris tersembunyi tetap dibaca dan dihitung; file error menampilkan lagi baris gagal", async () => {
+  // Agus, 6 Desember 2026: file dengan baris hidden hanya memperlihatkan 6 baris di Excel, padahal
+  // 279 baris dibaca dan 205 gagal; file error-nya ikut menyembunyikan 199 baris merah.
+  const template = new ExcelJS.Workbook()
+  fillPolicyImportTemplate(template)
+  const sheet = template.getWorksheet("Per Polis")!
+  const col = (h: string) => TEMPLATE_HEADERS.indexOf(h) + 1
+  const values = {
+    ...base,
+    Premium_Gross_OC: 10_000_000,
+    Premium_Discount_OC: 0,
+    Commission_OC: -1_000_000,
+    EF_OC: 0,
+  } as Record<string, unknown>
+  const lines: Record<string, unknown>[] = [
+    // Baris 2: benar dan terlihat.
+    values,
+    // Baris 3: benar tapi tersembunyi.
+    { ...values, policyno: "PAR/2026/0002" },
+    // Baris 4: gagal dan tersembunyi.
+    { ...values, policyno: "PAR/2026/0003", EF_OC: null },
+    // Baris 5: gagal dan terlihat.
+    { ...values, policyno: "PAR/2026/0004", cob: "PERSONAL ACCIDENT" },
+  ]
+  lines.forEach((line, i) => {
+    for (const [h, v] of Object.entries(line)) sheet.getRow(i + 2).getCell(col(h)).value = v as ExcelJS.CellValue
+  })
+  sheet.getRow(3).hidden = true
+  sheet.getRow(4).hidden = true
+  const load = async (wb: ExcelJS.Workbook) => {
+    const copy = new ExcelJS.Workbook()
+    await copy.xlsx.load(await wb.xlsx.writeBuffer())
+    return copy
+  }
+
+  const upload = await load(template)
+  const ws = policyImportSheet(upload)
+  const hidden = hiddenSheetRows(ws)
+  assert.deepEqual([...hidden].sort(), [3, 4])
+  const result = policiesFromRows(sheetRows(ws), context(), hidden)
+  assert.equal(result.read, 4)
+  assert.equal(result.hidden, 2)
+  // Baris tersembunyi diproses seperti baris lain: yang benar siap disimpan, yang salah gagal.
+  assert.deepEqual(
+    result.drafts.map((d) => d.policyNo),
+    ["PAR/2026/0001", "PAR/2026/0002"]
+  )
+  assert.deepEqual(result.rowErrors.map((e) => e.row), [4, 5])
+  assert.equal(result.failed, 2)
+  // Tanpa daftar baris tersembunyi (pemanggil lama) jumlahnya 0.
+  assert.equal(policiesFromRows(sheetRows(ws), context()).hidden, 0)
+
+  // File error: baris gagal yang tersembunyi tampil lagi, baris benar yang tersembunyi tetap.
+  assert.equal(markPolicyImportErrors(upload, result.rowErrors), true)
+  const marked = policyImportSheet(await load(upload))!
+  assert.equal(marked.getRow(3).hidden, true)
+  assert.equal(marked.getRow(4).hidden, false)
+  assert.equal(marked.getRow(5).hidden, false)
+  // Baris merah yang terlihat sama dengan angka Gagal di dialog.
+  const errorCol = TEMPLATE_HEADERS.length + 1
+  const visibleErrors = [2, 3, 4, 5].filter(
+    (r) => !marked.getRow(r).hidden && marked.getRow(r).getCell(errorCol).value
+  )
+  assert.deepEqual(visibleErrors, [4, 5])
+  assert.equal(visibleErrors.length, result.failed)
 })
