@@ -290,6 +290,11 @@ export interface PolicyImportResult {
   fileErrors: string[]
   /** Baris berisi yang dibaca. */
   read: number
+  /**
+   * Baris berisi yang disembunyikan di Excel (hidden atau tersaring filter). Tetap dibaca dan
+   * disimpan seperti baris lain, jadi dialog upload memberi tahu jumlahnya (Agus, 6 Desember 2026).
+   */
+  hidden: number
   /** Baris yang gagal. */
   failed: number
 }
@@ -528,7 +533,8 @@ function pctOf(amount: number, base: number) {
  */
 export function policiesFromRows(
   rows: readonly unknown[][],
-  context: PolicyImportContext
+  context: PolicyImportContext,
+  hiddenRows: ReadonlySet<number> = new Set()
 ): PolicyImportResult {
   const empty = (fileErrors: string[]): PolicyImportResult => ({
     drafts: [],
@@ -539,6 +545,7 @@ export function policiesFromRows(
     rowErrors: [],
     fileErrors,
     read: 0,
+    hidden: 0,
     failed: 0,
   })
   const headerIndex = headerRowIndex(rows)
@@ -926,6 +933,7 @@ export function policiesFromRows(
       .map(([row, list]) => ({ row, message: list.join("; ") })),
     fileErrors: [],
     read,
+    hidden: dataRows.filter(({ row }) => hiddenRows.has(row)).length,
     failed: failedRows.size,
   }
 }
@@ -1234,6 +1242,15 @@ export function sheetRows(ws: Worksheet | undefined): unknown[][] {
   return Array.from(rows, (r) => r ?? [])
 }
 
+/** Nomor baris Excel yang disembunyikan, baik hidden manual maupun tersaring filter. */
+export function hiddenSheetRows(ws: Worksheet | undefined): Set<number> {
+  const hidden = new Set<number>()
+  ws?.eachRow({ includeEmpty: true }, (row, n) => {
+    if (row.hidden) hidden.add(n)
+  })
+  return hidden
+}
+
 /** Judul kolom alasan gagal di file error; diabaikan saat file itu diupload ulang. */
 export const POLICY_IMPORT_ERROR_HEADER = "Keterangan Error"
 /** Merah muda dengan teks merah tua, seperti format "Light Red Fill with Dark Red Text" Excel. */
@@ -1245,7 +1262,9 @@ const errorFill: Fill = { type: "pattern", pattern: "solid", fgColor: { argb: ER
  * File error untuk user (Agus, 4 Desember 2026): workbook yang diupload dengan baris gagal diwarnai
  * merah dan alasannya di kolom Keterangan Error, jadi user cukup memperbaiki baris merah lalu
  * mengupload ulang file yang sama; polis yang sudah tersimpan dilewati. Tanda dari file error
- * sebelumnya dihapus dulu, supaya baris yang sudah benar tidak merah lagi. Mengembalikan false bila
+ * sebelumnya dihapus dulu, supaya baris yang sudah benar tidak merah lagi. Baris gagal yang
+ * disembunyikan di file user (hidden atau filter) ditampilkan lagi, supaya jumlah baris merah yang
+ * terlihat sama dengan angka Gagal di dialog (Agus, 6 Desember 2026). Mengembalikan false bila
  * sheet atau judul kolomnya tidak ditemukan.
  *
  * Style sel hasil load ExcelJS dipakai bersama sel lain yang formatnya sama, jadi tiap sel diberi
@@ -1283,6 +1302,7 @@ export function markPolicyImportErrors(wb: Workbook, rowErrors: readonly PolicyI
   ws.getColumn(column).width = 80
   for (const { row, message } of rowErrors) {
     const line = ws.getRow(row)
+    line.hidden = false
     for (let c = 1; c <= column; c++) {
       const cell = line.getCell(c)
       cell.style = { ...cell.style, fill: errorFill }

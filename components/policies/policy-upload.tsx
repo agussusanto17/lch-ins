@@ -20,6 +20,7 @@ import { dateShort, money, num } from "@/lib/format"
 import {
   draftForSave,
   fillPolicyImportTemplate,
+  hiddenSheetRows,
   markPolicyImportErrors,
   rowRanges,
   POLICY_IMPORT_LIMIT,
@@ -45,12 +46,13 @@ const TYPE_LABEL: Record<PolicyImportDraft["type"], string> = {
   Deklarasi: "Deklarasi",
 }
 
-/** Isi sheet Per Polis, atau sheet pertama, sebagai larik baris. */
+/** Isi sheet Per Polis, atau sheet pertama, sebagai larik baris, dan nomor baris yang tersembunyi. */
 async function readSheetRows(buffer: ArrayBuffer) {
   const { default: ExcelJS } = await import("exceljs")
   const wb = new ExcelJS.Workbook()
   await wb.xlsx.load(buffer)
-  return sheetRows(policyImportSheet(wb))
+  const ws = policyImportSheet(wb)
+  return { rows: sheetRows(ws), hidden: hiddenSheetRows(ws) }
 }
 
 function saveWorkbook(buffer: ArrayBuffer, fileName: string) {
@@ -119,6 +121,7 @@ export function PolicyUpload({
   const [rowErrors, setRowErrors] = React.useState<PolicyImportRowError[]>([])
   const [fileErrors, setFileErrors] = React.useState<string[]>([])
   const [read, setRead] = React.useState(0)
+  const [hidden, setHidden] = React.useState(0)
   const [failed, setFailed] = React.useState(0)
   const [result, setResult] = React.useState<{
     saved: number
@@ -155,13 +158,15 @@ export function PolicyUpload({
     setRowErrors([])
     setFileErrors([])
     setRead(0)
+    setHidden(0)
     setFailed(0)
     setResult(null)
     fileBuffer.current = null
     try {
       const buffer = await file.arrayBuffer()
       fileBuffer.current = buffer
-      const parsed = policiesFromRows(await readSheetRows(buffer), context)
+      const sheet = await readSheetRows(buffer)
+      const parsed = policiesFromRows(sheet.rows, context, sheet.hidden)
       if (parsed.fileErrors.length) {
         setFileErrors(parsed.fileErrors)
         return
@@ -174,6 +179,7 @@ export function PolicyUpload({
       setErrors(parsed.errors)
       setRowErrors(parsed.rowErrors)
       setRead(parsed.read)
+      setHidden(parsed.hidden)
       setFailed(parsed.failed)
     } catch {
       setFileErrors(["File tidak bisa dibaca. Pakai file Excel (.xlsx) dari template Per Polis."])
@@ -410,6 +416,21 @@ export function PolicyUpload({
                 : undefined
             }
           />
+        ) : null}
+
+        {/* Baris tersembunyi tetap dibaca (Agus, 6 Desember 2026): file dengan 273 baris tersembunyi
+            terlihat hanya 6 baris di Excel, padahal 279 baris dibaca dan 205 gagal. */}
+        {hidden && !result ? (
+          <div role="alert" className="rounded-lg bg-warning/10 px-4 py-3 text-sm text-warning">
+            <p className="font-medium">
+              {count(hidden)} dari {count(read)} baris tersembunyi di Excel
+            </p>
+            <p>
+              Baris yang di-hidden atau tersaring filter tetap dibaca, dan yang siap ikut disimpan.
+              Hapus barisnya dari file bila tidak ikut diupload. Excel baris gagal menampilkan semua
+              baris gagal, termasuk yang tersembunyi.
+            </p>
+          </div>
         ) : null}
 
         {skipped.length ? (
