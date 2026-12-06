@@ -2,7 +2,7 @@
 
 - **Tanggal:** 2026-12-07
 - **Branch:** `fix/upload-endorse-per-polis`
-- **PR:** (isi setelah PR dibuka)
+- **PR:** #366
 - **Dikerjakan oleh:** Agus Susanto dengan Claude Code
 
 ## Latar belakang
