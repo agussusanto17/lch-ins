@@ -2,7 +2,7 @@
 
 - **Tanggal:** 2026-12-06
 - **Branch:** `fix/upload-polis-baris-tersembunyi`
-- **PR:** belum ada
+- **PR:** #365
 - **Dikerjakan oleh:** Agus Susanto dengan Claude Code
 
 ## Latar belakang
