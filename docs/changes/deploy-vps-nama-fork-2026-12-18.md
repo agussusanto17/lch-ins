@@ -2,7 +2,7 @@
 
 - **Tanggal:** 2026-12-18
 - **Branch:** `fix/deploy-vps-nama-fork`
-- **PR:** (isi setelah PR dibuka)
+- **PR:** #369
 - **Dikerjakan oleh:** Agus Susanto dengan Claude Code
 
 ## Latar belakang
