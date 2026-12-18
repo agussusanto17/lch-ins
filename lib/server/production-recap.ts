@@ -95,15 +95,7 @@ function efNotePolicyIdOf(row: RecapPolicyRow) {
  * Laporan MOM.
  */
 export async function listProductionRecap(start: string, end: string): Promise<RecapPolicy[]> {
-  // Source per cabang klien, untuk slip yang Source-nya kosong (MoM review Phase 1, 17 November 2026).
-  const sources = await prisma.source.findMany({ select: { code: true, name: true } })
-  const branchSource = (branchCode: string | null | undefined) => {
-    const branch =
-      (Object.keys(CLIENT_BRANCH_CODES) as ClientBranch[]).find(
-        (b) => CLIENT_BRANCH_CODES[b] === branchCode
-      ) ?? "Jakarta"
-    return sources.find((s) => s.code === BRANCH_SOURCE_CODES[branch]) ?? null
-  }
+  const branchSource = await branchSourceLookup()
   const rows = await prisma.policy.findMany({
     where: {
       productionMonth: { gte: new Date(monthStartIso(monthOf(start))), lte: new Date(end) },
@@ -121,6 +113,29 @@ export async function listProductionRecap(start: string, end: string): Promise<R
     const noteId = efNotePolicyIdOf(row)
     return { ...toRecapPolicy(row, branchSource), efNote: noteId ? (noteById.get(noteId) ?? null) : null }
   })
+}
+
+/**
+ * Data rekap polis per id, untuk sheet Data Produksi Loss Ratio per Asuransi (Agus, 18 Desember
+ * 2026). Polis nota EF MAG tidak dimuat karena hanya dipakai Rekap Produksi versi 2.
+ */
+export async function recapPoliciesById(ids: readonly string[]): Promise<Record<string, RecapPolicy>> {
+  if (!ids.length) return {}
+  const branchSource = await branchSourceLookup()
+  const rows = await prisma.policy.findMany({ where: { id: { in: [...ids] } }, include: recapInclude })
+  return Object.fromEntries(rows.map((row) => [row.id, toRecapPolicy(row, branchSource)]))
+}
+
+/** Source per cabang klien, untuk slip yang Source-nya kosong (MoM review Phase 1, 17 November 2026). */
+async function branchSourceLookup() {
+  const sources = await prisma.source.findMany({ select: { code: true, name: true } })
+  return (branchCode: string | null | undefined) => {
+    const branch =
+      (Object.keys(CLIENT_BRANCH_CODES) as ClientBranch[]).find(
+        (b) => CLIENT_BRANCH_CODES[b] === branchCode
+      ) ?? "Jakarta"
+    return sources.find((s) => s.code === BRANCH_SOURCE_CODES[branch]) ?? null
+  }
 }
 
 function toRecapPolicy(

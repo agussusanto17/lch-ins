@@ -468,7 +468,7 @@ export const recapMonth = (p: Pick<RecapPolicy, "productionMonth" | "productionD
   p.productionMonth ?? p.productionDate.slice(0, 7)
 
 /** Kolom identitas satu baris, nilai uang 0. */
-function baseRow(line: InsurerLine): RecapRow {
+function baseRow(line: Pick<InsurerLine, "policy" | "insurer" | "rate">): RecapRow {
   const { policy: p, insurer: ins, rate } = line
   const [year, month] = recapMonth(p).split("-").map(Number)
   // Endorsement, pembatalan, dan deklarasi ditulis di bawah nomor polis induknya.
@@ -545,6 +545,16 @@ function baseRow(line: InsurerLine): RecapRow {
     "Cek Dobel": "",
   }
 }
+
+/**
+ * Kolom identitas rekap satu polis untuk satu asuransinya, nilai uang 0. Dipakai sheet Data Produksi
+ * Loss Ratio per Asuransi supaya kolomnya sama dengan Rekap Produksi.
+ */
+export const recapIdentity = (
+  policy: RecapPolicy,
+  insurer: RecapPolicy["insurers"][number],
+  rate: number
+): RecapRow => baseRow({ policy, insurer, rate })
 
 /** Tanda dobel per polis rekap, lihat `duplicateFlags`. */
 function recapDuplicateFlags(policies: readonly RecapPolicy[]): Map<RecapPolicy, string> {
