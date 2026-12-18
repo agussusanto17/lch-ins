@@ -17,7 +17,7 @@ export default async function ReportExcelPage() {
       />
       {/* Daftar asuransi untuk pilihan di dialog Loss Ratio per Asuransi. */}
       <FormOptionsBoundary>
-        <ReportCatalog menu="/report-excel" />
+        <ReportCatalog />
       </FormOptionsBoundary>
     </PageShell>
   )

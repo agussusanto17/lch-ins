@@ -116,10 +116,8 @@ export const ACCESS_MATRIX: Record<string, readonly AccessLevel[]> = {
   "/finance/notes": [K, L, L, L, K, L, L, T],
   "/finance/payments": [K, L, L, L, K, K, L, T],
   "/finance/receivables": [K, L, L, L, K, K, L, T],
-  "/finance/reports": [K, T, T, T, L, L, L, T],
   "/accounting/journal": [K, T, T, T, K, K, L, T],
   "/accounting/statements": [K, T, T, T, L, K, L, T],
-  "/accounting/reports": [K, T, T, T, L, L, L, T],
   "/master-data": [K, T, T, T, T, T, T, T],
   // Lihat sudah mencakup filter, print, dan export karena tanpa aksi ubah (10 November 2026).
   // Bagian Klaim diatur `canSeeReportClaims`. Finance dan Accounting Lihat sejak 2 Desember 2026
@@ -127,6 +125,7 @@ export const ACCESS_MATRIX: Record<string, readonly AccessLevel[]> = {
   "/reports": [K, L, K, L, L, L, L, T],
   // Menu Report (MoM review Phase 1, 17 November 2026): setiap report di dalamnya mengikuti
   // menu sumber datanya (lib/report-catalog.ts); Rekap Produksi mengikuti Report Operational.
+  // Kelompok Finance & Accounting diatur `canSeeReportFinance`.
   "/report-excel": [K, L, K, L, L, L, L, T],
   "/users": [K, T, T, T, T, T, L, T],
 
@@ -221,12 +220,34 @@ const REPORT_CLAIM_ROLES: readonly RoleCode[] = [
   "direksi",
 ]
 
-export function canSeeReportClaims(
-  roles: string | string[] | undefined
+/**
+ * Role yang melihat kelompok Finance & Accounting di menu Report: Reserve Basis, Laporan MOM,
+ * dan Produksi OJK (18 Desember 2026). Peran ganda mengikuti role paling longgar.
+ */
+const REPORT_FINANCE_ROLES: readonly RoleCode[] = [
+  "admin",
+  "finance",
+  "accounting",
+  "direksi",
+]
+
+function hasAnyRole(
+  roles: string | string[] | undefined,
+  allowed: readonly RoleCode[]
 ): boolean {
   if (!roles) return false
   const roleList = Array.isArray(roles) ? roles : [roles]
-  return roleList.some((role) =>
-    (REPORT_CLAIM_ROLES as readonly string[]).includes(role)
-  )
+  return roleList.some((role) => (allowed as readonly string[]).includes(role))
+}
+
+export function canSeeReportClaims(
+  roles: string | string[] | undefined
+): boolean {
+  return hasAnyRole(roles, REPORT_CLAIM_ROLES)
+}
+
+export function canSeeReportFinance(
+  roles: string | string[] | undefined
+): boolean {
+  return hasAnyRole(roles, REPORT_FINANCE_ROLES)
 }

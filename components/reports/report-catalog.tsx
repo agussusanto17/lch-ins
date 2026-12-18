@@ -46,7 +46,6 @@ import {
   visibleReports,
   type ReportDefinition,
   type ReportId,
-  type ReportMenu,
 } from "@/lib/report-catalog"
 
 /** Jumlah data yang masuk file, beserta satuannya untuk toast. */
@@ -199,10 +198,10 @@ function InsurerField({
   )
 }
 
-export function ReportCatalog({ menu = "/report-excel" }: { menu?: ReportMenu }) {
+export function ReportCatalog() {
   const permission = usePermission()
   const today = useToday()
-  const groups = visibleReports(permission.canAccess, permission.roles, menu)
+  const groups = visibleReports(permission.canAccess, permission.roles)
   const [active, setActive] = React.useState<ReportDefinition | null>(null)
   const [period, setPeriod] = React.useState(() => defaultReportPeriod(today))
   const [error, setError] = React.useState<string | null>(null)
