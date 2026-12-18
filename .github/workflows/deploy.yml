@@ -14,8 +14,10 @@ concurrency:
 jobs:
   deploy:
     name: Deploy to Production VPS
-    # Repo agussusanto17 dan fork vourdev memakai VPS yang sama; hanya fork yang deploy.
-    if: github.repository == 'vourdev/lch-ins'
+    # Repo agussusanto17 dan fork-nya memakai VPS yang sama; hanya fork yang deploy.
+    # Dicek lewat ID repo muhammad-adhinugroho/lch-ins (dulu vourdev/lch-ins): ID tetap sama
+    # walau nama akun berganti, sedangkan syarat lewat nama membuat deploy dilewati diam-diam.
+    if: github.repository_id == '1425703254'
     runs-on: ubuntu-latest
     # Build di VPS (2 vCPU) sekitar 10-15 menit.
     timeout-minutes: 30

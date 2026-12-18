@@ -29,9 +29,10 @@ config.
 5. **Sebelum push:** `npx tsc --noEmit` dan `npm run build` harus lolos.
 6. **Push branch lalu buka PR.** Merge ke `main` hanya setelah disetujui.
 
-Catatan deploy: project Vercel membangun produksi dari fork `vourdev/lch-ins`,
-bukan dari repo ini. Setelah PR di-merge, fork perlu disinkronkan
-(`gh repo sync vourdev/lch-ins -b main`) supaya demo ikut terbaru.
+Catatan deploy: project Vercel membangun produksi dari fork
+`muhammad-adhinugroho/lch-ins` (dulu `vourdev/lch-ins`), bukan dari repo ini.
+Setelah PR di-merge, fork perlu disinkronkan
+(`gh repo sync muhammad-adhinugroho/lch-ins -b main`) supaya demo ikut terbaru.
 
 ## Catatan perubahan (`docs/changes/`)
 
