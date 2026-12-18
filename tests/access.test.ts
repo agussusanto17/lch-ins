@@ -71,6 +71,27 @@ test("ACCESS_MATRIX restricts master menus to admin and opens reports read-only 
   }
 })
 
+test("finance, accounting, admin, dan direksi dapat membuka Report Finance dan Report Akuntansi", () => {
+  for (const path of ["/finance/reports", "/accounting/reports"]) {
+    assert.deepEqual(ACCESS_MATRIX[path], [
+      "kelola", // admin
+      "tidak", // marketing
+      "tidak", // placement
+      "tidak", // claim
+      "lihat", // finance
+      "lihat", // accounting
+      "lihat", // direksi
+      "tidak", // policy_admin
+    ])
+    for (const role of ["admin", "finance", "accounting", "direksi"]) {
+      assert.equal(canAccess([role], path), true, `${role} should open ${path}`)
+    }
+    for (const role of ["marketing", "placement", "claim", "policy_admin"]) {
+      assert.equal(canAccess([role], path), false, `${role} should not open ${path}`)
+    }
+  }
+})
+
 test("placement can manage the reports menu", () => {
   assert.equal(canAccess(["placement"], "/reports"), true)
   assert.equal(canAccess(["placement"], "/reports/export"), true)
@@ -127,12 +148,15 @@ test("policy_admin cannot access other restricted modules", () => {
     "/finance/notes",
     "/finance/payments",
     "/finance/receivables",
+    "/finance/reports",
     "/accounting",
     "/accounting/journal",
     "/accounting/statements",
+    "/accounting/reports",
     "/master-data",
     "/placement/master-clauses",
     "/reports",
+    "/report-excel",
     "/users",
     "/audit-trail",
     "/settings",

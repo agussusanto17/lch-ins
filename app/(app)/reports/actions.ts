@@ -6,6 +6,7 @@ import { canSeeReportClaims } from "@/lib/access"
 import type { ClaimStatisticsData } from "@/lib/claim-statistics"
 import { lossRatioAccounts, type LossRatioReportData } from "@/lib/loss-ratio-report"
 import type { RecapPolicy } from "@/lib/production-recap"
+import { REPORTS, type ReportId } from "@/lib/report-catalog"
 import { listClaimStatistics } from "@/lib/server/claim-statistics"
 import { listLossRatioReport } from "@/lib/server/loss-ratio-report"
 import { listProductionRecap } from "@/lib/server/production-recap"
@@ -19,13 +20,18 @@ export interface ActionResponse<T = unknown> {
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
 
-/** Data rekap produksi format LCH untuk periode Report Operational. */
+/** Data rekap produksi format LCH untuk periode Report Operational, Finance, dan Akuntansi. */
 export async function productionRecapAction(
   start: string,
-  end: string
+  end: string,
+  reportId?: ReportId
 ): Promise<ActionResponse<RecapPolicy[]>> {
   try {
-    await requireAccess("/reports")
+    const report = reportId ? REPORTS.find((r) => r.id === reportId) : undefined
+    if (reportId && !report) {
+      return { ok: false, error: "Jenis report tidak dikenal." }
+    }
+    await requireAccess(report?.access ?? "/reports")
     if (!ISO_DATE.test(start) || !ISO_DATE.test(end) || start > end) {
       return { ok: false, error: "Periode rekap tidak valid." }
     }

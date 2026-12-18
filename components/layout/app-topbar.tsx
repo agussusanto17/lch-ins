@@ -70,6 +70,11 @@ const SEGMENT_LABELS: Record<string, string> = {
   "change-password": "Ganti Kata Sandi",
 }
 
+const PATH_LABELS: Record<string, string> = {
+  "/finance/reports": "Report Finance",
+  "/accounting/reports": "Report Akuntansi",
+}
+
 /** Routes with their own page; intermediate segments stay unlinked so breadcrumbs avoid 404s. */
 const PAGES = new Set([
   "/marketing",
@@ -84,8 +89,10 @@ const PAGES = new Set([
   "/finance/notes",
   "/finance/payments",
   "/finance/receivables",
+  "/finance/reports",
   "/accounting/journal",
   "/accounting/statements",
+  "/accounting/reports",
   "/master-data",
   "/master-data/cob",
   "/master-data/wording-forms",
@@ -109,7 +116,7 @@ function buildCrumbs(pathname: string) {
   let href = ""
   for (const segment of segments) {
     href += `/${segment}`
-    const label = SEGMENT_LABELS[segment]
+    const label = PATH_LABELS[href] ?? SEGMENT_LABELS[segment]
     if (!label) continue
     crumbs.push({ label, href, linkable: PAGES.has(href) })
   }
