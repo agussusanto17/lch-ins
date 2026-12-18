@@ -70,10 +70,12 @@ export async function claimStatisticsAction(
 /**
  * Data report loss ratio (template Team LCH, 20 November 2026): polis yang tahun polisnya mulai
  * di periode beserta klaimnya. Role yang boleh sama dengan bagian Klaim di Report Operational.
+ * `attachment` menambah data lampiran Loss Ratio per Asuransi (Data Produksi dan Klaim).
  */
 export async function lossRatioReportAction(
   start: string,
-  end: string
+  end: string,
+  attachment = false
 ): Promise<ActionResponse<LossRatioReportData>> {
   try {
     const user = await requireAccess("/reports")
@@ -83,7 +85,7 @@ export async function lossRatioReportAction(
     if (!ISO_DATE.test(start) || !ISO_DATE.test(end) || start > end) {
       return { ok: false, error: "Periode report tidak valid." }
     }
-    return { ok: true, data: await listLossRatioReport(start, end) }
+    return { ok: true, data: await listLossRatioReport(start, end, { attachment }) }
   } catch (err: unknown) {
     unstable_rethrow(err)
     const message = err instanceof Error ? err.message : "Gagal mengambil data loss ratio."

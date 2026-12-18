@@ -2,13 +2,22 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import ExcelJS from "exceljs"
 
+import type { ClaimStatRow } from "../lib/claim-statistics"
+import { FX } from "../lib/calc"
+import { CLAIM_STATUSES } from "../lib/data/reference"
+import type { ClaimStatus } from "../lib/data/types"
 import {
   accountLossRatio,
+  attachmentStart,
   fillAccountLossRatio,
   fillInsurerCobLossRatio,
   insurerCobLossRatio,
   lossRatioAccounts,
   magAsOf,
+  magAttachment,
+  magClaimPivot,
+  magProductionPivot,
+  magSheetMonth,
   magTotalLoss,
   magYearLabel,
   netPremium,
@@ -249,15 +258,16 @@ test("workbook loss ratio: sheet per asuransi dan sheet akun", async () => {
     "MAG (2)",
     "LIPPO (2)",
   ])
+  // Semua asuransi: satu sheet COMPAR per asuransi, mulai kolom B seperti Excel MAG.
   const mag = read.getWorksheet("MAG")!
-  assert.equal(mag.getCell("A1").value, "MAG")
-  assert.equal(mag.getCell("A2").value, "AS OF OKTOBER 2026")
-  assert.equal(mag.getCell("A3").value, "PROPERTY")
+  assert.equal(mag.getCell("B1").value, "MAG")
+  assert.equal(mag.getCell("B2").value, "AS OF OKTOBER 2026")
+  assert.equal(mag.getCell("B3").value, "PROPERTY")
   assert.deepEqual(
-    ["A4", "B4", "C4", "D4", "E4", "F4"].map((c) => mag.getCell(c).value),
-    ["TAHUN", "SUM OF GROSS\nPREMIUM", "SUM OF NET\nPREMIUM", "SUM OF CLAIM", "RATIO BASE ON\nGROSS PREMIUM", "RATIO BASE ON\nNET PREMIUM"]
+    ["B4", "C4", "D4", "E4", "F4", "G4"].map((c) => mag.getCell(c).value),
+    ["TAHUN", "SUM OF GROSS PREMIUM", "SUM OF NET PREMIUM", "SUM OF CLAIM", "RATIO BASE ON GROSS PREMIUM", "RATIO BASE ON NET PREMIUM"]
   )
-  assert.deepEqual([mag.getCell("A5").value, mag.getCell("B5").value, mag.getCell("D5").value], [2024, 66_000_000, 18_600_000])
+  assert.deepEqual([mag.getCell("B5").value, mag.getCell("C5").value, mag.getCell("E5").value], [2024, 66_000_000, 18_600_000])
   const perYear = read.getWorksheet("Per Tahun")!
   assert.equal(perYear.getCell("A6").value, "TOTAL 2025-2026")
 })
@@ -282,40 +292,354 @@ test("loss ratio per asuransi: sheet persis COB.pdf MAG", async () => {
   fillInsurerCobLossRatio(wb, insurerCobLossRatio(data), { start: "2021-01-01", end: "2026-10-31" }, "2026-12-02")
   const read = new ExcelJS.Workbook()
   await read.xlsx.load(await wb.xlsx.writeBuffer())
-  assert.deepEqual(read.worksheets.map((w) => w.name), ["MAG", "Keterangan"])
-  const ws = read.getWorksheet("MAG")!
+  // Satu asuransi tanpa data lampiran: nama sheet seperti Excel MAG.
+  assert.deepEqual(read.worksheets.map((w) => w.name), ["COMPAR PREMI VS CLAIM (Okt)", "Keterangan"])
+  const ws = read.getWorksheet("COMPAR PREMI VS CLAIM (Okt)")!
   const value = (ref: string) => ws.getCell(ref).value
 
-  // Judul di tengah A–F, lalu tabel urut COB.pdf: Marine Hull sesudah Miscellaneous.
-  assert.deepEqual([value("A1"), value("A2")], ["MAG", "AS OF OKTOBER 2026"])
-  assert.ok(ws.model.merges.includes("A1:F1"))
+  // Kolom A kosong seperti Excel MAG; judul di tengah B–G, lalu tabel urut COB.pdf: Marine Hull
+  // sesudah Miscellaneous.
+  assert.deepEqual([value("B1"), value("B2")], ["MAG", "AS OF OKTOBER 2026"])
+  assert.ok(ws.model.merges.includes("B1:G1"))
   assert.deepEqual(
-    ["A3", "A9", "A14", "A20"].map(value),
+    ["B3", "B9", "B14", "B20"].map(value),
     ["PROPERTY", "MISCELLANEOUS", "MARINE HULL", "ALL BISNIS"]
   )
+  assert.equal(value("A3"), null)
 
   // Tahun angka, tahun berjalan "as at 31 Oktober", baris total tanpa label.
-  assert.deepEqual(["A5", "A6", "A7"].map(value), [2025, "as at 31 Oktober", null])
-  assert.deepEqual(value("E5"), { formula: 'IF(B5=0,"-",D5/B5)', result: 1.5 })
-  assert.deepEqual(value("B7"), { formula: "SUM(B5:B6)", result: 150_000_000 })
+  assert.deepEqual(["B5", "B6", "B7"].map(value), [2025, "as at 31 Oktober", null])
+  assert.deepEqual(value("F5"), { formula: 'IF(C5=0,"-",E5/C5)', result: 1.5 })
+  assert.deepEqual(value("C7"), { formula: "SUM(C5:C6)", result: 150_000_000 })
   // Accounting seperti Excel MAG; dicek di workbook tulisan karena exceljs membuang "\" saat membaca.
-  const written = wb.getWorksheet("MAG")!
-  assert.equal(written.getCell("B5").numFmt, '_-* #,##0.00_-;\\-* #,##0.00_-;_-* "-"??_-;_-@_-')
-  assert.equal(written.getCell("E5").numFmt, "0.00%")
-  // Catatan akun klaim terbesar tanpa judul kolom, hanya di baris berklaim.
-  assert.deepEqual([value("G4"), value("G5"), value("G6")], [null, "D BEST GROUP", null])
+  const written = wb.getWorksheet("COMPAR PREMI VS CLAIM (Okt)")!
+  assert.equal(written.getCell("C5").numFmt, '_-* #,##0.00_-;\\-* #,##0.00_-;_-* "-"??_-;_-@_-')
+  assert.equal(written.getCell("F5").numFmt, "0.00%")
+  // Catatan akun klaim terbesar di kolom H tanpa judul kolom, hanya di baris berklaim.
+  assert.deepEqual([value("H4"), value("H5"), value("H6")], [null, "D BEST GROUP", null])
 
   // Klaim 150 jt melebihi net premium: total merah. Marine Hull tanpa klaim: hijau.
-  assert.equal(ws.getCell("B7").font.color?.argb, "FFFF0000")
-  assert.equal(ws.getCell("B7").font.bold, true)
-  assert.equal(ws.getCell("F18").font.color?.argb, "FF00B050")
+  assert.equal(ws.getCell("C7").font.color?.argb, "FFFF0000")
+  assert.equal(ws.getCell("C7").font.bold, true)
+  assert.equal(ws.getCell("G18").font.color?.argb, "FF00B050")
   // Premi 0: rasio "-", bukan #DIV/0!.
-  assert.deepEqual(value("E17"), { formula: 'IF(B17=0,"-",D17/B17)', result: "-" })
+  assert.deepEqual(value("F17"), { formula: 'IF(C17=0,"-",E17/C17)', result: "-" })
 
   // ALL BISNIS tanpa catatan akun, seperti COB.pdf.
-  assert.deepEqual([value("A22"), value("B22"), value("G22")], [2025, 130_000_000, null])
+  assert.deepEqual([value("B22"), value("C22"), value("H22")], [2025, 130_000_000, null])
 
   assert.equal(read.getWorksheet("Keterangan")!.getCell("A1").value, "LOSS RATIO PER ASURANSI")
+})
+
+// Lampiran seperti Excel produksi MAG "Produksi Lestari Cipta Hokindo all COB" (Agus, 18 Desember 2026).
+
+const claimRow = (over: Partial<ClaimStatRow>): ClaimStatRow => ({
+  claimNo: "K",
+  insuredName: "PT SATU",
+  insurer: "MAG",
+  insurers: [],
+  policyNo: "P-A",
+  cob: "Property",
+  currency: "IDR",
+  sumInsured: 0,
+  estimatedLoss: 0,
+  claimedAmount: 0,
+  paidAmount: 0,
+  adjusterFeeAmount: 0,
+  salvageAmount: 0,
+  lossDate: "2026-04-01",
+  reportedDate: null,
+  documentCompleteDate: null,
+  spkDate: null,
+  lodDate: null,
+  status: "Outstanding",
+  stage: "Tunggu Dokumen",
+  adjuster: "",
+  lossDescription: "",
+  notes: "",
+  lastFollowup: null,
+  ...over,
+})
+
+const COINSURED = [
+  { insurer: "MAG", share: 60, additionalFeePct: 10, leader: true },
+  { insurer: "LIPPO", share: 40, additionalFeePct: 0 },
+]
+
+/** Tahun polis 2025 (sudah lewat) dan 2026 (as at 30 November) untuk lampiran. */
+const ATTACHED: LossRatioReportData = {
+  policies: [
+    policy({ id: "a", rootId: "a", yearStart: "2026-03-01", policyNo: "P-A", account: "SATU", discount: 5_000_000, insurers: COINSURED }),
+    policy({ id: "a1", rootId: "a", yearStart: "2026-03-01", policyNo: "P-A/E1", type: "Endorsement", account: "SATU", premium: 10_000_000, insurers: COINSURED }),
+    policy({
+      id: "b",
+      rootId: "b",
+      yearStart: "2026-05-01",
+      policyNo: "P-B",
+      cobCode: "03",
+      cob: "MARINE CARGO",
+      account: "PT A",
+      currency: "USD",
+      premium: 1_000,
+      brokeragePct: 20,
+      insurers: [{ insurer: "MAG", share: 100, additionalFeePct: 0 }],
+    }),
+    // Polis induk MOP tanpa premi deposit: tidak punya baris produksi.
+    policy({ id: "m", rootId: "m", yearStart: "2026-02-01", policyNo: "MOP-1", cobCode: "03", cob: "MARINE CARGO", premium: 0, insurers: [{ insurer: "MAG", share: 100, additionalFeePct: 0 }] }),
+    // Tahun polis 2025 hanya di COMPAR, tidak di lampiran.
+    policy({ id: "o", rootId: "o", yearStart: "2025-06-01", policyNo: "P-O", premium: 50_000_000, insurers: [{ insurer: "MAG", share: 100, additionalFeePct: 0 }] }),
+  ],
+  claims: [
+    { id: "k1", claimNo: "CLM-1", rootId: "a", status: "Settled", paidAmount: 20_000_000, adjusterFeeAmount: 1_000_000, salvageAmount: 0, currency: "IDR" },
+    { id: "k2", claimNo: "CLM-2", rootId: "b", status: "Rejected", paidAmount: 5_000, adjusterFeeAmount: 0, salvageAmount: 0, currency: "USD" },
+    { id: "k3", claimNo: "CLM-3", rootId: "o", status: "Settled", paidAmount: 10_000_000, adjusterFeeAmount: 0, salvageAmount: 0, currency: "IDR" },
+  ],
+  attachment: {
+    start: "2026-01-01",
+    policies: {
+      a: recap({
+        policyNo: "P-A",
+        insuredName: "PT SATU",
+        clientName: "PT SATU",
+        clientCodes: { MAG: "D01SA00001" },
+        sourceCode: "SRC",
+        sourceName: "LCH JAKARTA",
+        cobName: "Property",
+        coverCode: "PAR",
+        coverName: "Property All Risk",
+        periodStart: "2026-03-01",
+        periodEnd: "2027-03-01",
+        productionDate: "2026-03-01",
+        productionMonth: "2026-03",
+        recordedDate: "2026-02-25",
+        insurers: COINSURED,
+      }),
+      a1: recap({
+        policyNo: "P-A/E1",
+        parentPolicyNo: "P-A",
+        type: "Endorsement",
+        insuredName: "PT SATU",
+        clientName: "PT SATU",
+        clientCodes: { MAG: "D01SA00001" },
+        periodStart: "2026-03-01",
+        periodEnd: "2027-03-01",
+        productionDate: "2026-06-10",
+        productionMonth: "2026-06",
+        recordedDate: "2026-06-10",
+        insurers: COINSURED,
+      }),
+      b: recap({
+        policyNo: "P-B",
+        cobCode: "03",
+        cobName: "Marine Cargo",
+        currency: "USD",
+        productionDate: "2026-05-01",
+        productionMonth: "2026-05",
+        insurers: [{ insurer: "MAG", share: 100, additionalFeePct: 0 }],
+      }),
+      m: recap({ policyNo: "MOP-1", openCoverMaster: true, premium: 0, cobCode: "03", cobName: "Marine Cargo" }),
+    },
+    claims: [
+      claimRow({ claimNo: "CLM-1", sumInsured: 1_000_000_000, estimatedLoss: 25_000_000, reportedDate: "2026-04-10", status: "Settled", notes: "Kebakaran gudang", lastFollowup: { date: "2026-05-02", note: "Dokumen lengkap" } }),
+      claimRow({ claimNo: "CLM-2", insuredName: "PT A", policyNo: "P-B", currency: "USD", sumInsured: 2_000, estimatedLoss: 1_000, reportedDate: "2026-07-01", status: "Rejected" }),
+    ],
+    statusLabels: Object.fromEntries(CLAIM_STATUSES.map((st) => [st, st.toUpperCase()])) as Record<ClaimStatus, string>,
+  },
+}
+
+test("lampiran loss ratio: mulai 1 Januari tahun akhir periode dan nama sheet seperti MAG", () => {
+  assert.equal(attachmentStart("2021-01-01", "2026-11-30"), "2026-01-01")
+  // Periode yang mulai di tengah tahun akhir: lampiran mulai dari awal periode.
+  assert.equal(attachmentStart("2026-04-01", "2026-11-30"), "2026-04-01")
+  assert.equal(magSheetMonth("2026-11-30"), "Nov 26")
+  assert.equal(magSheetMonth("2026-12-18"), "Des 26")
+})
+
+test("lampiran loss ratio: Data Produksi per polis per asuransi seperti data produksi MAG", () => {
+  const att = magAttachment(ATTACHED, "MAG")!
+  // Urut bulan produksi: P-A (Maret), P-B (Mei), endorsement P-A (Juni); MOP tanpa premi dan tahun
+  // polis 2025 tidak ikut.
+  assert.deepEqual(
+    att.production.map((r) => [r.values.thn, r.values.mth, r.values.policyno, r.values.CERTIFICATENO, r.values.tipe]),
+    [
+      [2026, 3, "P-A", "", "NEW"],
+      [2026, 5, "P-B", "", "NEW"],
+      [2026, 6, "P-A", "P-A/E1", "ENDORSE"],
+    ]
+  )
+  const [a, b] = att.production
+  assert.deepEqual(
+    [a.values.insured, a.values.aname, a.values.source, a.values.cob, a.values.toc, a.values.INS_TYPE],
+    ["D01SA00001 - PT SATU", "PT SATU", "SRC - LCH JAKARTA", "01 - PROPERTY", "PAR - Property All Risk", "COINSURANCE LEADER"]
+  )
+  assert.deepEqual([a.values.pdate, a.values.sdate, a.values.edate, a.values.tgl_paid], ["02/25/2026", "03/01/2026", "03/01/2027", 0])
+  // 100 jt × 60%: diskon 5 jt, brokerage 15%, EF 10% excl. VAT, PPN 2,2% × (BF + EF); keluar negatif.
+  assert.deepEqual(
+    ["Premium_Gross", "Premium_Discount", "Premium_Commission", "RM_Fee", "PPN"].map((k) => a.values[k as "PPN"]),
+    [60_000_000, -3_000_000, -9_000_000, -6_000_000, -330_000]
+  )
+  // USD: nilai OC dan IDR dengan kurs report; tanpa diskon tetap 0, bukan -0.
+  assert.equal(b.values.rate, FX.USD)
+  assert.deepEqual(
+    ["Premium_Gross_OC", "Premium_Gross", "Premium_Commission_OC", "Premium_Commission", "PPN_OC", "Premium_Discount"].map(
+      (k) => b.values[k as "PPN"]
+    ),
+    [1_000, 1_000 * FX.USD, -200, -200 * FX.USD, -4.4, 0]
+  )
+  assert.ok(Object.is(b.values.Premium_Discount, 0))
+  assert.equal(b.values.INS_TYPE, "DIRECT INSURANCE")
+  // Anggota co-insurance.
+  const lippo = magAttachment(ATTACHED, "LIPPO")!.production[0]
+  assert.deepEqual([lippo.values.insured, lippo.values.INS_TYPE, lippo.values.Premium_Gross], ["PT SATU", "COINSURANCE MEMBER", 40_000_000])
+})
+
+test("lampiran loss ratio: Sum Produksi dan Sum Klaim sama dengan baris as at di COMPAR", () => {
+  const [mag] = insurerCobLossRatio(ATTACHED, "MAG")
+  const asAt = mag.all.years.find((y) => y.year === "2026")!
+  const att = magAttachment(ATTACHED, "MAG")!
+
+  const production = magProductionPivot(att.production, false)
+  assert.deepEqual(production.map((n) => n.label), ["01 - PROPERTY", "03 - MARINE CARGO"])
+  assert.deepEqual(production[0].children.map((n) => n.label), ["D01SA00001 - PT SATU"])
+  const sum = (i: number) => production.reduce((t, n) => t + n.values[i], 0)
+  // Gross, diskon, komisi, RM fee, PPN; Net Premi = jumlahnya = net premium COMPAR.
+  assert.equal(sum(0), asAt.gross)
+  assert.equal(Math.round(sum(0) + sum(1) + sum(2) + sum(3) + sum(4)), Math.round(netPremium(asAt)))
+  assert.equal(Math.round(netPremium(asAt)), 59_025_720)
+
+  // Klaim: CLM-1 (bagian MAG 60%) dan CLM-2 (Rejected, nilai 0); klaim tahun polis 2025 tidak ikut.
+  assert.deepEqual(
+    att.claims.map((c) => [c.claimNo, c.share, c.sumInsured, c.estimatedLoss, c.claim, c.status]),
+    [
+      ["CLM-1", 0.6, 600_000_000, 15_000_000, 12_600_000, "SETTLED"],
+      ["CLM-2", 1, 2_000 * FX.USD, 1_000 * FX.USD, 0, "REJECTED"],
+    ]
+  )
+  assert.deepEqual([att.claims[0].remark, att.claims[0].note], ["02 Mei 2026: Dokumen lengkap", "Kebakaran gudang"])
+  const claims = magClaimPivot(att.claims, false)
+  // Tanpa Rejected; Grand Total klaim loss ratio = klaim baris as at COMPAR.
+  assert.deepEqual(claims.map((n) => [n.label, n.values]), [["01 - PROPERTY", [15_000_000, 12_600_000]]])
+  assert.equal(claims[0].values[1], asAt.claim)
+})
+
+test("workbook loss ratio satu asuransi: lima sheet seperti Excel MAG", async () => {
+  const end = "2026-11-30"
+  const wb = new ExcelJS.Workbook()
+  fillInsurerCobLossRatio(
+    wb,
+    insurerCobLossRatio(ATTACHED, "MAG"),
+    { start: "2021-01-01", end },
+    "2026-12-18",
+    magAttachment(ATTACHED, "MAG")
+  )
+  const read = new ExcelJS.Workbook()
+  await read.xlsx.load(await wb.xlsx.writeBuffer())
+  assert.deepEqual(read.worksheets.map((w) => w.name), [
+    "Data Produksi Nov 26",
+    "Sum Produksi Nov 26",
+    "Klaim Nov 26",
+    "Sum Klaim Nov 26",
+    "COMPAR PREMI VS CLAIM (Nov)",
+    "Keterangan",
+  ])
+
+  const data = read.getWorksheet("Data Produksi Nov 26")!
+  assert.deepEqual(
+    (data.getRow(1).values as unknown[]).slice(1),
+    ["thn", "mth", "insured", "aname", "source", "cob", "toc", "tipe", "INS_TYPE", "tgl_paid", "policyno", "CERTIFICATENO", "pdate", "sdate", "edate", "adate", "currency", "rate", "Premium_Gross_OC", "Premium_Gross", "Premium_Discount_OC", "Premium_Discount", "Premium_Commission_OC", "Premium_Commission", "RM_Fee_OC", "RM_Fee", "PPN_OC", "PPN"]
+  )
+  assert.deepEqual([data.getCell("C2").value, data.getCell("T2").value, data.getCell("AB2").value], ["D01SA00001 - PT SATU", 60_000_000, -330_000])
+  assert.equal(data.views[0].state, "frozen")
+  assert.equal(wb.getWorksheet("Data Produksi Nov 26")!.getCell("T2").numFmt, '_-* #,##0_-;\\-* #,##0_-;_-* "-"??_-;_-@_-')
+
+  const sp = read.getWorksheet("Sum Produksi Nov 26")!
+  assert.deepEqual([sp.getCell("A1").value, sp.getCell("A3").value, sp.getCell("B3").value], ["PRODUKSI MAG AS OF NOVEMBER 2026", "asuransi", "MAG"])
+  assert.deepEqual((sp.getRow(5).values as unknown[]).slice(1), [
+    "Row Labels",
+    "Sum of Premium_Gross",
+    "Sum of Premium_Discount",
+    "Sum of Premium_Commission",
+    "Sum of RM_Fee",
+    "Sum of PPN",
+    "Net Premi",
+  ])
+  // Baris COB kuning, tertanggung menjorok, Grand Total terakhir dengan Net Premi rumus.
+  assert.deepEqual(["A6", "A7", "A8", "A9", "A10"].map((c) => sp.getCell(c).value), [
+    "01 - PROPERTY",
+    "D01SA00001 - PT SATU",
+    "03 - MARINE CARGO",
+    "PT A",
+    "Grand Total",
+  ])
+  assert.equal((sp.getCell("A6").fill as ExcelJS.FillPattern).fgColor?.argb, "FFFFFF00")
+  assert.equal(sp.getCell("A7").alignment.indent, 1)
+  assert.deepEqual(sp.getCell("G10").value, { formula: "SUM(B10:F10)", result: 59_025_720 })
+  assert.equal(sp.getCell("B10").value, 82_200_000)
+
+  const klaim = read.getWorksheet("Klaim Nov 26")!
+  assert.equal(klaim.getCell("A1").value, "LIST CLAIM 2026")
+  assert.deepEqual(
+    ["A6", "B6", "G6", "H6", "I6", "J6", "K6", "Q6"].map((c) => klaim.getCell(c).value),
+    ["No.", "Register No", "Share", "Sum Insured", "Estimated Claim", "Claim Loss Ratio", "DOL", "Note"]
+  )
+  assert.equal(klaim.getCell("B7").value, "No. Registrasi")
+  assert.deepEqual(["A8", "B8", "D8", "F8", "J8", "O8"].map((c) => klaim.getCell(c).value), [1, "CLM-1", "MAG", "01 - PROPERTY", 12_600_000, "SETTLED"])
+  assert.deepEqual(klaim.getCell("L8").value, new Date("2026-04-10T00:00:00.000Z"))
+
+  const sk = read.getWorksheet("Sum Klaim Nov 26")!
+  assert.equal(sk.getCell("A1").value, "CLAIM MAG AS OF NOVEMBER 2026")
+  assert.deepEqual(["A3", "B3", "A4", "B4"].map((c) => sk.getCell(c).value), ["Insurer", "MAG", "Status", "Tanpa Rejected"])
+  assert.deepEqual((sk.getRow(6).values as unknown[]).slice(1), ["Row Labels", "Sum of Estimated Claim", "Sum of Claim Loss Ratio"])
+  assert.deepEqual(["A7", "A8", "A9", "C9"].map((c) => sk.getCell(c).value), ["01 - PROPERTY", "PT SATU", "Grand Total", 12_600_000])
+
+  // COMPAR: baris as at 30 November sama dengan Grand Total Sum Produksi dan Sum Klaim.
+  const compar = read.getWorksheet("COMPAR PREMI VS CLAIM (Nov)")!
+  const allBisnis = compar.getColumn(2).values.findIndex((v) => v === "ALL BISNIS")
+  assert.deepEqual(
+    [2, 3, 4, 5].map((c) => compar.getRow(allBisnis + 3).getCell(c).value),
+    ["as at 30 November", 82_200_000, 59_025_720, 12_600_000]
+  )
+  const notes = read.getWorksheet("Keterangan")!
+  assert.match(String(notes.getCell("A7").value), /^Lampiran \(Data Produksi, Sum Produksi, Klaim, Sum Klaim\)/)
+})
+
+test("workbook loss ratio semua asuransi: lampiran digabung, COMPAR per asuransi", async () => {
+  const wb = new ExcelJS.Workbook()
+  fillInsurerCobLossRatio(
+    wb,
+    insurerCobLossRatio(ATTACHED),
+    { start: "2021-01-01", end: "2026-11-30" },
+    "2026-12-18",
+    magAttachment(ATTACHED)
+  )
+  const read = new ExcelJS.Workbook()
+  await read.xlsx.load(await wb.xlsx.writeBuffer())
+  assert.deepEqual(read.worksheets.map((w) => w.name), [
+    "Data Produksi Nov 26",
+    "Sum Produksi Nov 26",
+    "Klaim Nov 26",
+    "Sum Klaim Nov 26",
+    "LIPPO",
+    "MAG",
+    "Keterangan",
+  ])
+  const data = read.getWorksheet("Data Produksi Nov 26")!
+  assert.equal(data.getCell("AC1").value, "asuransi")
+  assert.deepEqual(["K2", "AC2", "K3", "AC3"].map((c) => data.getCell(c).value), ["P-A", "LIPPO", "P-A", "MAG"])
+  const sp = read.getWorksheet("Sum Produksi Nov 26")!
+  assert.deepEqual([sp.getCell("A1").value, sp.getCell("B3").value], ["PRODUKSI SEMUA ASURANSI AS OF NOVEMBER 2026", "(All)"])
+  // Asuransi, lalu COB, lalu tertanggung.
+  assert.deepEqual(["A6", "A7", "A8", "A9", "A10", "A11"].map((c) => sp.getCell(c).value), [
+    "LIPPO",
+    "01 - PROPERTY",
+    "PT SATU",
+    "MAG",
+    "01 - PROPERTY",
+    "D01SA00001 - PT SATU",
+  ])
+  assert.deepEqual([sp.getCell("A7").alignment.indent, sp.getCell("A8").alignment.indent], [1, 2])
+  // Grand Total semua asuransi: 110 jt × 100% + USD 1.000.
+  assert.deepEqual([sp.getCell("A14").value, sp.getCell("B14").value], ["Grand Total", 110_000_000 + 1_000 * FX.USD])
 })
 
 test("loss ratio per asuransi: label tahun dan judul periode", () => {

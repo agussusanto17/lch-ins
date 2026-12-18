@@ -103,7 +103,7 @@ export const REPORTS: readonly ReportDefinition[] = [
     id: "loss-ratio-asuransi",
     title: "Loss Ratio per Asuransi",
     description:
-      "Per asuransi, per COB, per tahun polis: gross premium, net premium, klaim, dan rasio terhadap gross dan net, seperti laporan produksi dari asuransi.",
+      "Per asuransi, per COB, per tahun polis: gross premium, net premium, klaim, dan rasio terhadap gross dan net, dengan lampiran data produksi dan klaim tahun terakhir, seperti Excel produksi dari asuransi.",
     division: "Klaim",
     menu: "/report-excel",
     access: "/reports",

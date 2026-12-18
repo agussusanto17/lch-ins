@@ -1,17 +1,30 @@
 import "server-only"
 
 import { CLAIM_STATUS_CODES, POLICY_TYPE_CODES, systemValueFromRow } from "@/lib/form-options"
-import type { LossRatioReportData, LrClaim, LrPolicy } from "@/lib/loss-ratio-report"
+import {
+  attachmentStart,
+  type LossRatioReportData,
+  type LrAttachment,
+  type LrClaim,
+  type LrPolicy,
+} from "@/lib/loss-ratio-report"
 import { prisma } from "@/lib/prisma"
+import { claimStatistics } from "@/lib/server/claim-statistics"
+import { recapPoliciesById } from "@/lib/server/production-recap"
 
 const isoDate = (d: Date) => d.toISOString().slice(0, 10)
 
 /**
  * Data report loss ratio: polis yang tahun polisnya (polis Baru/Renewal induk) mulai di periode,
  * beserta endorsement, pembatalan, dan deklarasinya, serta klaimnya. Klaim yang tercatat di polis
- * perubahan ikut ke polis induk tahun polisnya.
+ * perubahan ikut ke polis induk tahun polisnya. `attachment` menambah data lampiran tahun terakhir
+ * periode (sheet Data Produksi dan Klaim Loss Ratio per Asuransi).
  */
-export async function listLossRatioReport(start: string, end: string): Promise<LossRatioReportData> {
+export async function listLossRatioReport(
+  start: string,
+  end: string,
+  options: { attachment?: boolean } = {}
+): Promise<LossRatioReportData> {
   const rows = await prisma.policy.findMany({
     select: {
       id: true,
@@ -119,5 +132,24 @@ export async function listLossRatioReport(start: string, end: string): Promise<L
       currency: c.currencyCode,
     })
   }
-  return { policies, claims }
+  if (!options.attachment) return { policies, claims }
+  return { policies, claims, attachment: await listAttachment(policies, claims, attachmentStart(start, end)) }
+}
+
+/**
+ * Lampiran seperti Excel produksi MAG (Agus, 18 Desember 2026): data rekap polis dan register klaim
+ * tahun polis lampiran, yaitu baris tahun terakhir (as at) di sheet COMPAR.
+ */
+async function listAttachment(
+  policies: readonly LrPolicy[],
+  claims: readonly LrClaim[],
+  start: string
+): Promise<LrAttachment> {
+  const roots = new Set(policies.filter((p) => p.id === p.rootId && p.yearStart >= start).map((p) => p.id))
+  const claimNos = claims.filter((c) => roots.has(c.rootId)).map((c) => c.claimNo)
+  const [recap, register] = await Promise.all([
+    recapPoliciesById(policies.filter((p) => p.yearStart >= start).map((p) => p.id)),
+    claimStatistics({ claimNo: { in: claimNos } }),
+  ])
+  return { start, policies: recap, claims: register.claims, statusLabels: register.statusLabels }
 }

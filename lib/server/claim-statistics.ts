@@ -3,6 +3,7 @@ import "server-only"
 import type { ClaimStatisticsData, ClaimStatRow } from "@/lib/claim-statistics"
 import { CLAIM_STATUSES } from "@/lib/data/reference"
 import type { ClaimStatus } from "@/lib/data/types"
+import type { Prisma } from "@/lib/generated/prisma/client"
 import { CLAIM_STATUS_CODES, systemValueFromRow } from "@/lib/form-options"
 import { normalizeCob } from "@/lib/format"
 import { prisma } from "@/lib/prisma"
@@ -16,11 +17,17 @@ const isoDate = (d: Date) => d.toISOString().slice(0, 10)
  */
 export async function listClaimStatistics(start: string, end: string): Promise<ClaimStatisticsData> {
   const range = { gte: new Date(start), lte: new Date(end) }
+  return claimStatistics({ OR: [{ reportedDate: range }, { reportedDate: null, lossDate: range }] })
+}
+
+/**
+ * Klaim format register LCH untuk filter apa pun; dipakai juga sheet Klaim Loss Ratio per Asuransi
+ * (Agus, 18 Desember 2026).
+ */
+export async function claimStatistics(where: Prisma.ClaimWhereInput): Promise<ClaimStatisticsData> {
   const [claims, statusLookups, stageLookups] = await Promise.all([
     prisma.claim.findMany({
-      where: {
-        OR: [{ reportedDate: range }, { reportedDate: null, lossDate: range }],
-      },
+      where,
       select: {
         claimNo: true,
         currencyCode: true,

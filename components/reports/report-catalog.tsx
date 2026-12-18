@@ -32,6 +32,7 @@ import {
   fillAccountLossRatio,
   fillInsurerCobLossRatio,
   insurerCobLossRatio,
+  magAttachment,
 } from "@/lib/loss-ratio-report"
 import { fillOjkProduction } from "@/lib/ojk-production"
 import { downloadWorkbook } from "@/lib/export"
@@ -122,13 +123,14 @@ const GENERATORS: Record<
     }
     return { count: res.data.length, unit: "polis" }
   },
+  // Seperti Excel produksi MAG: lampiran tahun terakhir lalu COMPAR (Agus, 18 Desember 2026).
   "loss-ratio-asuransi": async (start, end, today, params) => {
-    const res = await lossRatioReportAction(start, end)
+    const res = await lossRatioReportAction(start, end, true)
     if (!res.ok || !res.data) throw new Error(res.error ?? "Gagal mengambil data loss ratio.")
     const results = insurerCobLossRatio(res.data, params.insurer)
     if (results.length) {
       const wb = await newWorkbook()
-      fillInsurerCobLossRatio(wb, results, { start, end }, today)
+      fillInsurerCobLossRatio(wb, results, { start, end }, today, magAttachment(res.data, params.insurer))
       const name = params.insurer ? fileSlug(params.insurer) : "semua-asuransi"
       await downloadWorkbook(wb, `loss-ratio-${name}-${start}-sd-${end}`)
     }
@@ -185,15 +187,14 @@ function InsurerField({
 }) {
   const masterOptions = useFormOptions()
   return (
+    // "Semua asuransi" berupa placeholder, bukan pilihan, supaya nama asuransi bisa langsung diketik.
     <SearchSelect
       label="Asuransi"
-      items={[
-        { label: "Semua asuransi", value: "" },
-        ...masterOptions.insurers.map((i) => ({ label: i.name, value: i.name })),
-      ]}
-      value={value ?? ""}
-      onValueChange={(v) => onChange(v || null)}
-      description="Semua asuransi: satu sheet per asuransi."
+      placeholder="Semua asuransi"
+      items={masterOptions.insurers.map((i) => ({ label: i.name, value: i.name }))}
+      value={value}
+      onValueChange={onChange}
+      description="Kosong berarti semua asuransi: lampiran digabung, lalu satu sheet COMPAR per asuransi."
     />
   )
 }
