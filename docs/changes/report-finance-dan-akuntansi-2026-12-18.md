@@ -2,7 +2,7 @@
 
 - **Tanggal:** 2026-12-18
 - **Branch:** `feat/report-finance-accounting`
-- **PR:** # (isi setelah PR dibuka)
+- **PR:** #367
 - **Dikerjakan oleh:** Agus Susanto dengan Antigravity
 
 ## Latar belakang
