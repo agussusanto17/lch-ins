@@ -25,12 +25,16 @@ export type ReportParam = "insurer" | "account"
  */
 export type ReportPeriodKind = "month" | "quarter" | "years" | "ytd"
 
+export type ReportMenu = "/report-excel" | "/finance/reports" | "/accounting/reports"
+
 export interface ReportDefinition {
   id: ReportId
   title: string
   description: string
   /** Kelompok di halaman Report. */
   division: string
+  /** Halaman menu tempat report ditampilkan. */
+  menu: ReportMenu
   /**
    * Menu yang hak aksesnya menentukan siapa yang melihat report ini, sesuai matriks hak akses
    * LCH. Rekap Produksi mengikuti Report Operational, tempat tombolnya sebelumnya.
@@ -57,6 +61,7 @@ export const REPORTS: readonly ReportDefinition[] = [
     description:
       "Format kolom LCH per polis, per asuransi, dan per unsur pendapatan (COMM, EF, margin), plus sheet Per Polis. Nilai dalam mata uang polis dan IDR.",
     division: "Produksi",
+    menu: "/report-excel",
     access: "/reports",
     dateBasis: "bulan produksi (cut off tanggal 5 bulan berikutnya)",
   },
@@ -67,6 +72,7 @@ export const REPORTS: readonly ReportDefinition[] = [
     description:
       "Seperti Rekap Produksi, tetapi EF MAG ditulis sebagai komisi (COMM) atas nama Polis Nota EF MAG yang dipilih di Policy Database, dan EF asuransi lain sebagai O/I-SPONSORSHIP. Tanpa sheet Per Polis.",
     division: "Produksi",
+    menu: "/report-excel",
     access: "/reports",
     dateBasis: "bulan produksi (cut off tanggal 5 bulan berikutnya)",
   },
@@ -76,18 +82,20 @@ export const REPORTS: readonly ReportDefinition[] = [
     description:
       "Jumlah dan nilai klaim per status, per COB, per asuransi, dan per tahapan dokumen, beserta daftar klaim seperti register LCH.",
     division: "Klaim",
+    menu: "/report-excel",
     access: "/reports",
     claims: true,
     dateBasis: "tanggal lapor klaim (tanggal kejadian bila tanggal lapor kosong)",
   },
-  // Template report Team LCH (20 November 2026).
+  // Template report Team LCH (20 November 2026); masuk menu Akuntansi.
   {
     id: "produksi-ojk",
     title: "Produksi OJK (LR 01 & LR 02)",
     description:
       "Laporan triwulanan OJK: jumlah polis, premi, dan pendapatan jasa keperantaraan per lini usaha, lokasi penempatan, dan penanggung.",
-    division: "Produksi",
-    access: "/reports",
+    division: "Akuntansi",
+    menu: "/accounting/reports",
+    access: "/accounting/reports",
     dateBasis: "bulan produksi (cut off tanggal 5 bulan berikutnya)",
     defaultPeriod: "quarter",
   },
@@ -97,6 +105,7 @@ export const REPORTS: readonly ReportDefinition[] = [
     description:
       "Per asuransi, per COB, per tahun polis: gross premium, net premium, klaim, dan rasio terhadap gross dan net, seperti laporan produksi dari asuransi.",
     division: "Klaim",
+    menu: "/report-excel",
     access: "/reports",
     claims: true,
     dateBasis: "tanggal mulai tahun polis (polis Baru atau Renewal)",
@@ -109,6 +118,7 @@ export const REPORTS: readonly ReportDefinition[] = [
     description:
       "Satu akun (grouping insured) per tahun polis per asuransi: premi gross, BF, diskon, EF, net premium, klaim, dan loss ratio, beserta gabungan semua tahun.",
     division: "Klaim",
+    menu: "/report-excel",
     access: "/reports",
     claims: true,
     dateBasis: "tanggal mulai tahun polis (polis Baru atau Renewal)",
@@ -121,7 +131,8 @@ export const REPORTS: readonly ReportDefinition[] = [
     description:
       "Per insured per bulan: pendapatan (COMM, COMM via interco, EF, margin) dan kolom beban marketing untuk diisi, lalu reserve 40% pendapatan dikurangi beban.",
     division: "Finance",
-    access: "/reports",
+    menu: "/finance/reports",
+    access: "/finance/reports",
     dateBasis: "bulan produksi (cut off tanggal 5 bulan berikutnya)",
   },
   // Template Laporan MOM Team LCH (23 November 2026), untuk meeting bulanan dengan LCH Singapore.
@@ -131,7 +142,8 @@ export const REPORTS: readonly ReportDefinition[] = [
     description:
       "Per bulan, tahun ini dibanding tahun lalu: pendapatan, beban, dan NET bisnis LCH Indonesia, serta brokerage MAG dan Others bisnis LCH Singapore.",
     division: "Finance",
-    access: "/reports",
+    menu: "/finance/reports",
+    access: "/finance/reports",
     dateBasis: "bulan produksi (cut off tanggal 5 bulan berikutnya), dibandingkan dengan bulan yang sama tahun sebelumnya",
     defaultPeriod: "ytd",
     sameYear: true,
@@ -143,13 +155,15 @@ export interface ReportGroup {
   reports: ReportDefinition[]
 }
 
-/** Report yang boleh dilihat role, dikelompokkan per divisi dengan urutan daftar. */
+/** Report yang boleh dilihat role pada halaman menu terkait, dikelompokkan per divisi. */
 export function visibleReports(
   canAccess: (path: string) => boolean,
-  roles: readonly string[]
+  roles: readonly string[],
+  menu?: ReportMenu
 ): ReportGroup[] {
   const groups = new Map<string, ReportDefinition[]>()
   for (const report of REPORTS) {
+    if (menu && report.menu !== menu) continue
     if (!canAccess(report.access)) continue
     if (report.claims && !canSeeReportClaims([...roles])) continue
     groups.set(report.division, [...(groups.get(report.division) ?? []), report])

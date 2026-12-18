@@ -69,6 +69,11 @@ export const NAV_GROUPS: NavGroup[] = [
         icon: Landmark,
         soon: true,
       },
+      {
+        title: "Report Finance",
+        href: "/finance/reports",
+        icon: FileSpreadsheet,
+      },
     ],
   },
   {
@@ -85,6 +90,11 @@ export const NAV_GROUPS: NavGroup[] = [
         href: "/accounting/statements",
         icon: Calculator,
         soon: true,
+      },
+      {
+        title: "Report Akuntansi",
+        href: "/accounting/reports",
+        icon: FileSpreadsheet,
       },
     ],
   },
@@ -115,7 +125,6 @@ export const NAV_GROUPS: NavGroup[] = [
           { title: "Nilai Pilihan Dropdown", href: "/master-data/lookups" },
         ],
       },
-      // Report keuangan dan akuntansi nanti jadi menu sendiri (Agus, 9 November 2026).
       { title: "Report", href: "/report-excel", icon: FileSpreadsheet },
       { title: "Report Operational", href: "/reports", icon: ChartColumn },
     ],

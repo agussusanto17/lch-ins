@@ -45,6 +45,7 @@ import {
   visibleReports,
   type ReportDefinition,
   type ReportId,
+  type ReportMenu,
 } from "@/lib/report-catalog"
 
 /** Jumlah data yang masuk file, beserta satuannya untuk toast. */
@@ -77,7 +78,7 @@ const GENERATORS: Record<
   (start: string, end: string, today: string, params: ReportParams) => Promise<ReportResult>
 > = {
   "rekap-produksi": async (start, end, today) => {
-    const res = await productionRecapAction(start, end)
+    const res = await productionRecapAction(start, end, "rekap-produksi")
     if (!res.ok || !res.data) throw new Error(res.error ?? "Gagal mengambil rekap produksi.")
     if (res.data.length) {
       const wb = await newWorkbook()
@@ -88,7 +89,7 @@ const GENERATORS: Record<
   },
   // EF MAG jadi komisi atas nama polis nota, EF lain O/I-SPONSORSHIP (Harry, 4 Desember 2026).
   "rekap-produksi-v2": async (start, end, today) => {
-    const res = await productionRecapAction(start, end)
+    const res = await productionRecapAction(start, end, "rekap-produksi-v2")
     if (!res.ok || !res.data) throw new Error(res.error ?? "Gagal mengambil rekap produksi.")
     if (res.data.length) {
       const wb = await newWorkbook()
@@ -112,7 +113,7 @@ const GENERATORS: Record<
   },
   // Template report Team LCH (20 November 2026).
   "produksi-ojk": async (start, end, today) => {
-    const res = await productionRecapAction(start, end)
+    const res = await productionRecapAction(start, end, "produksi-ojk")
     if (!res.ok || !res.data) throw new Error(res.error ?? "Gagal mengambil data produksi.")
     if (res.data.length) {
       const wb = await newWorkbook()
@@ -134,7 +135,7 @@ const GENERATORS: Record<
     return { count: results.length, unit: "asuransi" }
   },
   "reserve-basis": async (start, end, today) => {
-    const res = await productionRecapAction(start, end)
+    const res = await productionRecapAction(start, end, "reserve-basis")
     if (!res.ok || !res.data) throw new Error(res.error ?? "Gagal mengambil data produksi.")
     const months = reserveBasis(res.data)
     if (months.length) {
@@ -147,8 +148,8 @@ const GENERATORS: Record<
   // Periode laporan dan tanggal yang sama tahun sebelumnya.
   "laporan-mom": async (start, end, today) => {
     const [current, previous] = await Promise.all([
-      productionRecapAction(start, end),
-      productionRecapAction(previousYearDate(start), previousYearDate(end)),
+      productionRecapAction(start, end, "laporan-mom"),
+      productionRecapAction(previousYearDate(start), previousYearDate(end), "laporan-mom"),
     ])
     if (!current.ok || !current.data || !previous.ok || !previous.data) {
       throw new Error(current.error ?? previous.error ?? "Gagal mengambil data produksi.")
@@ -175,15 +176,36 @@ const GENERATORS: Record<
   },
 }
 
-export function ReportCatalog() {
+function InsurerField({
+  value,
+  onChange,
+}: {
+  value: string | null
+  onChange: (value: string | null) => void
+}) {
+  const masterOptions = useFormOptions()
+  return (
+    <SearchSelect
+      label="Asuransi"
+      items={[
+        { label: "Semua asuransi", value: "" },
+        ...masterOptions.insurers.map((i) => ({ label: i.name, value: i.name })),
+      ]}
+      value={value ?? ""}
+      onValueChange={(v) => onChange(v || null)}
+      description="Semua asuransi: satu sheet per asuransi."
+    />
+  )
+}
+
+export function ReportCatalog({ menu = "/report-excel" }: { menu?: ReportMenu }) {
   const permission = usePermission()
   const today = useToday()
-  const groups = visibleReports(permission.canAccess, permission.roles)
+  const groups = visibleReports(permission.canAccess, permission.roles, menu)
   const [active, setActive] = React.useState<ReportDefinition | null>(null)
   const [period, setPeriod] = React.useState(() => defaultReportPeriod(today))
   const [error, setError] = React.useState<string | null>(null)
   const [busy, setBusy] = React.useState(false)
-  const masterOptions = useFormOptions()
   const [params, setParams] = React.useState<ReportParams>({ insurer: null, account: null })
   const [accounts, setAccounts] = React.useState<string[] | null>(null)
   const wants = (param: "insurer" | "account") => Boolean(active?.params?.includes(param))
@@ -314,15 +336,9 @@ export function ReportCatalog() {
               </Field>
             </div>
             {wants("insurer") ? (
-              <SearchSelect
-                label="Asuransi"
-                items={[
-                  { label: "Semua asuransi", value: "" },
-                  ...masterOptions.insurers.map((i) => ({ label: i.name, value: i.name })),
-                ]}
-                value={params.insurer ?? ""}
-                onValueChange={(v) => setParams((p) => ({ ...p, insurer: v || null }))}
-                description="Semua asuransi: satu sheet per asuransi."
+              <InsurerField
+                value={params.insurer}
+                onChange={(v) => setParams((p) => ({ ...p, insurer: v }))}
               />
             ) : null}
             {wants("account") ? (

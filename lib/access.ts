@@ -116,12 +116,14 @@ export const ACCESS_MATRIX: Record<string, readonly AccessLevel[]> = {
   "/finance/notes": [K, L, L, L, K, L, L, T],
   "/finance/payments": [K, L, L, L, K, K, L, T],
   "/finance/receivables": [K, L, L, L, K, K, L, T],
+  "/finance/reports": [K, T, T, T, L, L, L, T],
   "/accounting/journal": [K, T, T, T, K, K, L, T],
   "/accounting/statements": [K, T, T, T, L, K, L, T],
+  "/accounting/reports": [K, T, T, T, L, L, L, T],
   "/master-data": [K, T, T, T, T, T, T, T],
   // Lihat sudah mencakup filter, print, dan export karena tanpa aksi ubah (10 November 2026).
   // Bagian Klaim diatur `canSeeReportClaims`. Finance dan Accounting Lihat sejak 2 Desember 2026
-  // supaya bisa mengambil Rekap Produksi, Reserve Basis, dan Laporan MOM.
+  // supaya bisa mengambil Rekap Produksi.
   "/reports": [K, L, K, L, L, L, L, T],
   // Menu Report (MoM review Phase 1, 17 November 2026): setiap report di dalamnya mengikuti
   // menu sumber datanya (lib/report-catalog.ts); Rekap Produksi mengikuti Report Operational.
