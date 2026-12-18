@@ -2,7 +2,7 @@
 
 - **Tanggal:** 2026-12-18
 - **Branch:** `fix/report-finance-accounting-satu-halaman`
-- **PR:** (isi setelah PR dibuka)
+- **PR:** #370
 - **Dikerjakan oleh:** Agus Susanto dengan Claude Code
 
 ## Latar belakang
