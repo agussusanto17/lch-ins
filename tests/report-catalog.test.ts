@@ -9,42 +9,17 @@ import {
   visibleReports,
 } from "../lib/report-catalog"
 
-test("report tampil sesuai menu dan hak akses sumbernya", () => {
+test("report tampil dalam kelompok Produksi, Klaim, serta Finance & Accounting", () => {
   const all = visibleReports(() => true, ["admin"])
   assert.deepEqual(
     all.map((g) => [g.division, g.reports.map((r) => r.id)]),
     [
       ["Produksi", ["rekap-produksi", "rekap-produksi-v2"]],
       ["Klaim", ["statistik-klaim", "loss-ratio-asuransi", "loss-ratio-akun"]],
-      ["Akuntansi", ["produksi-ojk"]],
-      ["Finance", ["reserve-basis", "laporan-mom"]],
+      ["Finance & Accounting", ["reserve-basis", "laporan-mom", "produksi-ojk"]],
     ]
   )
-  assert.deepEqual(
-    visibleReports(() => true, ["admin"], "/report-excel").map((g) => [
-      g.division,
-      g.reports.map((r) => r.id),
-    ]),
-    [
-      ["Produksi", ["rekap-produksi", "rekap-produksi-v2"]],
-      ["Klaim", ["statistik-klaim", "loss-ratio-asuransi", "loss-ratio-akun"]],
-    ]
-  )
-  assert.deepEqual(
-    visibleReports(() => true, ["admin"], "/finance/reports").map((g) => [
-      g.division,
-      g.reports.map((r) => r.id),
-    ]),
-    [["Finance", ["reserve-basis", "laporan-mom"]]]
-  )
-  assert.deepEqual(
-    visibleReports(() => true, ["admin"], "/accounting/reports").map((g) => [
-      g.division,
-      g.reports.map((r) => r.id),
-    ]),
-    [["Akuntansi", ["produksi-ojk"]]]
-  )
-  assert.deepEqual(visibleReports((path) => path !== "/reports", ["admin"], "/report-excel"), [])
+  assert.deepEqual(visibleReports((path) => path !== "/reports", ["admin"]), [])
 })
 
 test("report klaim hanya untuk role yang melihat bagian Klaim di Report Operational", () => {
@@ -55,55 +30,24 @@ test("report klaim hanya untuk role yang melihat bagian Klaim di Report Operatio
     assert.ok(ids([role]).includes("loss-ratio-akun"), role)
   }
   // Loss ratio memuat nilai klaim, jadi ikut aturan report klaim.
-  assert.deepEqual(ids(["placement"]), [
-    "rekap-produksi",
-    "rekap-produksi-v2",
-    "produksi-ojk",
-    "reserve-basis",
-    "laporan-mom",
-  ])
+  assert.deepEqual(ids(["placement"]), ["rekap-produksi", "rekap-produksi-v2"])
 })
 
-test("Finance dan Accounting melihat report Finance, Akuntansi, dan Produksi tanpa Klaim", () => {
-  for (const role of ["finance", "accounting"]) {
-    assert.deepEqual(
-      visibleReports((path) => canAccess([role], path), [role], "/report-excel").map((g) => [
-        g.division,
-        g.reports.map((r) => r.id),
-      ]),
-      [["Produksi", ["rekap-produksi", "rekap-produksi-v2"]]],
-      role
-    )
-    assert.deepEqual(
-      visibleReports((path) => canAccess([role], path), [role], "/finance/reports").map((g) => [
-        g.division,
-        g.reports.map((r) => r.id),
-      ]),
-      [["Finance", ["reserve-basis", "laporan-mom"]]],
-      role
-    )
-    assert.deepEqual(
-      visibleReports((path) => canAccess([role], path), [role], "/accounting/reports").map((g) => [
-        g.division,
-        g.reports.map((r) => r.id),
-      ]),
-      [["Akuntansi", ["produksi-ojk"]]],
-      role
-    )
-  }
-  for (const role of ["marketing", "placement", "claim"]) {
-    assert.deepEqual(
-      visibleReports((path) => canAccess([role], path), [role], "/finance/reports"),
-      [],
-      role
-    )
-    assert.deepEqual(
-      visibleReports((path) => canAccess([role], path), [role], "/accounting/reports"),
-      [],
-      role
-    )
-  }
-  assert.deepEqual(visibleReports((path) => canAccess(["policy_admin"], path), ["policy_admin"]), [])
+test("kelompok Finance & Accounting tampil untuk Admin, Finance, Accounting, dan Direksi", () => {
+  const divisions = (...roles: string[]) =>
+    visibleReports((path) => canAccess(roles, path), roles).map((g) => g.division)
+  const semua = ["Produksi", "Klaim", "Finance & Accounting"]
+  assert.deepEqual(divisions("admin"), semua)
+  assert.deepEqual(divisions("direksi"), semua)
+  // Peran ganda: Admin saja sudah cukup, tanpa tambahan Finance dan Accounting.
+  assert.deepEqual(divisions("marketing", "placement", "admin"), semua)
+  // Finance dan Accounting tidak melihat data klaim.
+  assert.deepEqual(divisions("finance"), ["Produksi", "Finance & Accounting"])
+  assert.deepEqual(divisions("accounting"), ["Produksi", "Finance & Accounting"])
+  assert.deepEqual(divisions("marketing"), ["Produksi", "Klaim"])
+  assert.deepEqual(divisions("claim"), ["Produksi", "Klaim"])
+  assert.deepEqual(divisions("placement"), ["Produksi"])
+  assert.deepEqual(divisions("policy_admin"), [])
 })
 
 test("setiap report punya menu hak akses", () => {

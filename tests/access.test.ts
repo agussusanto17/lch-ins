@@ -8,6 +8,7 @@ import {
   canAccess,
   canManage,
   canSeeReportClaims,
+  canSeeReportFinance,
   isValidRoleCode,
   validateRoleCodes,
 } from "../lib/access"
@@ -71,27 +72,6 @@ test("ACCESS_MATRIX restricts master menus to admin and opens reports read-only 
   }
 })
 
-test("finance, accounting, admin, dan direksi dapat membuka Report Finance dan Report Akuntansi", () => {
-  for (const path of ["/finance/reports", "/accounting/reports"]) {
-    assert.deepEqual(ACCESS_MATRIX[path], [
-      "kelola", // admin
-      "tidak", // marketing
-      "tidak", // placement
-      "tidak", // claim
-      "lihat", // finance
-      "lihat", // accounting
-      "lihat", // direksi
-      "tidak", // policy_admin
-    ])
-    for (const role of ["admin", "finance", "accounting", "direksi"]) {
-      assert.equal(canAccess([role], path), true, `${role} should open ${path}`)
-    }
-    for (const role of ["marketing", "placement", "claim", "policy_admin"]) {
-      assert.equal(canAccess([role], path), false, `${role} should not open ${path}`)
-    }
-  }
-})
-
 test("placement can manage the reports menu", () => {
   assert.equal(canAccess(["placement"], "/reports"), true)
   assert.equal(canAccess(["placement"], "/reports/export"), true)
@@ -121,6 +101,19 @@ test("Report Operational hides claims only from placement without a claim-visibl
   assert.equal(canSeeReportClaims([]), false)
 })
 
+test("kelompok Finance & Accounting di menu Report hanya untuk admin, finance, accounting, dan direksi", () => {
+  for (const role of ["admin", "finance", "accounting", "direksi"]) {
+    assert.equal(canSeeReportFinance([role]), true, `${role} should see finance reports`)
+  }
+  for (const role of ["marketing", "placement", "claim", "policy_admin"]) {
+    assert.equal(canSeeReportFinance([role]), false, `${role} should not see finance reports`)
+  }
+  // Peran ganda: Admin saja sudah cukup, tanpa tambahan Finance dan Accounting.
+  assert.equal(canSeeReportFinance(["marketing", "placement", "admin"]), true)
+  assert.equal(canSeeReportFinance(undefined), false)
+  assert.equal(canSeeReportFinance([]), false)
+})
+
 test("policy_admin is a valid canonical role", () => {
   assert.equal(isValidRoleCode("policy_admin"), true)
   assert.deepEqual(validateRoleCodes(["policy_admin"]), {
@@ -148,11 +141,9 @@ test("policy_admin cannot access other restricted modules", () => {
     "/finance/notes",
     "/finance/payments",
     "/finance/receivables",
-    "/finance/reports",
     "/accounting",
     "/accounting/journal",
     "/accounting/statements",
-    "/accounting/reports",
     "/master-data",
     "/placement/master-clauses",
     "/reports",

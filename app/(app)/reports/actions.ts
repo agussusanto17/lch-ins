@@ -2,7 +2,7 @@
 
 import { unstable_rethrow } from "next/navigation"
 
-import { canSeeReportClaims } from "@/lib/access"
+import { canSeeReportClaims, canSeeReportFinance } from "@/lib/access"
 import type { ClaimStatisticsData } from "@/lib/claim-statistics"
 import { lossRatioAccounts, type LossRatioReportData } from "@/lib/loss-ratio-report"
 import type { RecapPolicy } from "@/lib/production-recap"
@@ -20,7 +20,10 @@ export interface ActionResponse<T = unknown> {
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
 
-/** Data rekap produksi format LCH untuk periode Report Operational, Finance, dan Akuntansi. */
+/**
+ * Data rekap produksi format LCH, sumber Rekap Produksi dan report Finance & Accounting.
+ * `reportId` menentukan role yang boleh mengambilnya.
+ */
 export async function productionRecapAction(
   start: string,
   end: string,
@@ -31,7 +34,10 @@ export async function productionRecapAction(
     if (reportId && !report) {
       return { ok: false, error: "Jenis report tidak dikenal." }
     }
-    await requireAccess(report?.access ?? "/reports")
+    const user = await requireAccess(report?.access ?? "/reports")
+    if (report?.finance && !canSeeReportFinance(user.roles)) {
+      return { ok: false, error: "Role Anda tidak bisa melihat report Finance & Accounting." }
+    }
     if (!ISO_DATE.test(start) || !ISO_DATE.test(end) || start > end) {
       return { ok: false, error: "Periode rekap tidak valid." }
     }
