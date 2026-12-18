@@ -40,6 +40,7 @@ import {
   CLAUSE_GROUP_SUGGESTIONS,
   CLAUSE_GROUP_TITLE_MAX,
 } from "@/lib/clause-groups"
+import { wordingText } from "@/lib/data"
 import {
   Select,
   SelectContent,
@@ -101,11 +102,7 @@ export function ClauseForm({
   )
   const [saving, setSaving] = React.useState(false)
 
-  const words = wording
-    .replace(/<[^>]+>/g, " ")
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean).length
+  const words = wordingText(wording).split(" ").filter(Boolean).length
 
   const cobItems = [
     { label: "Berlaku semua class", value: NONE },
