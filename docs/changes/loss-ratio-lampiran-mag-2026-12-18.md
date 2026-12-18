@@ -2,7 +2,7 @@
 
 - **Tanggal:** 2026-12-18
 - **Branch:** `feat/loss-ratio-lampiran-mag`
-- **PR:** (isi setelah PR dibuka)
+- **PR:** #368
 - **Dikerjakan oleh:** Agus Susanto dengan Claude Code
 
 ## Latar belakang
