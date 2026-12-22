@@ -5,15 +5,16 @@ import {
   ACCRUAL_NOTE,
   ACCRUAL_POLICY_COLUMNS,
   ACCRUAL_POLICY_WIDTHS,
+  ACCRUAL_REALIZATION,
   ACCRUAL_RECIPIENT_WIDTHS,
   ACCRUAL_TITLE,
-  accrualAccount,
   accrualAmount,
   accrualDateLabel,
   accrualDigits,
   accrualMoney,
   accrualMonthLabel,
   accrualReference,
+  accrualSource,
   type AccrualForm,
   type AccrualFormMeta,
 } from "@/lib/marketing-accrual"
@@ -95,9 +96,7 @@ function SectionHeading({ children }: { children: React.ReactNode }) {
 }
 
 function Form({ form, meta, index }: { form: AccrualForm; meta: AccrualFormMeta; index: number }) {
-  const account = accrualAccount(form.account)
   const digits = accrualDigits(form)
-  const nasabah = account.recipientType === "nasabah"
   return (
     <section
       style={{ page: pageName(index) }}
@@ -188,17 +187,14 @@ function Form({ form, meta, index }: { form: AccrualForm; meta: AccrualFormMeta;
           <tr>
             <td className={cn(CELL, SOFT_LABEL)}>Jenis Penerima</td>
             <td className={CELL}>
-              <Choice checked={nasabah}>Nasabah / Tertanggung (Cashback)</Choice>
-              <Choice checked={!nasabah}>Pihak Ketiga / Referrer (Referral Fee)</Choice>
+              <Choice checked>Nasabah / Tertanggung (Cashback)</Choice>
+              <Choice checked={false}>Pihak Ketiga / Referrer (Referral Fee)</Choice>
             </td>
           </tr>
           <tr>
             <td className={cn(CELL, SOFT_LABEL)}>Nama &amp; NIK/NPWP Penerima</td>
             <td className={CELL}>
-              Nama:{" "}
-              <span className={cn(form.recipientName && VALUE, form.recipientName && "font-bold")}>
-                {form.recipientName ?? BLANK}
-              </span>
+              Nama: <span className={cn(VALUE, "font-bold")}>{form.recipientName}</span>
               &nbsp;&nbsp;|&nbsp;&nbsp;NIK/NPWP:{" "}
               <span className={cn(form.recipientIdentity && VALUE)}>
                 {form.recipientIdentity ?? BLANK}
@@ -208,7 +204,7 @@ function Form({ form, meta, index }: { form: AccrualForm; meta: AccrualFormMeta;
           <tr>
             <td className={cn(CELL, SOFT_LABEL)}>Dasar Hak / Perjanjian</td>
             <td className={CELL}>
-              <Choice checked={nasabah}>Tertanggung langsung</Choice>
+              <Choice checked>Tertanggung langsung</Choice>
               <Choice checked={false}>PKS / Referral Agreement No.: {BLANK}</Choice>
               <Choice checked={false}>Persetujuan Khusus</Choice>
             </td>
@@ -261,11 +257,13 @@ function Form({ form, meta, index }: { form: AccrualForm; meta: AccrualFormMeta;
         </tbody>
       </table>
       <p className="mt-[3pt] text-[7.5pt] text-[#4B5563]">
+        Sumber angka: {accrualSource(form)}
+        <br />
         Korespondensi report: {accrualReference(form)}
       </p>
       <p className="mt-[5pt] mb-[2pt]">
         <span className="font-bold">Syarat / Rencana Realisasi Pembayaran:</span>{" "}
-        <span className={VALUE}>{account.realization}</span>
+        <span className={VALUE}>{ACCRUAL_REALIZATION}</span>
       </p>
 
       <div className="break-inside-avoid">

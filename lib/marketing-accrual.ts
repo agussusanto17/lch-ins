@@ -1,14 +1,19 @@
 /**
- * Form Pengajuan Accrual Cashback / Referral Fee (ACC-CBRF) untuk setiap beban marketing di report
- * (Harry, 22 Desember 2026), mengikuti format Form_Accrual_Cashback_Referral_Fee_Pialang_Asuransi.
- * Satu form per bulan produksi, akun beban, dan penerima. Tabel polisnya satu baris per polis per
- * asuransi seperti sheet Per Polis. Nilainya dari `marketingExpenseLines`, jadi jumlah form satu
- * bulan dan satu akun sama dengan kolom MARKETING EXP-* Laporan MOM dan Reserve Basis.
+ * Form Pengajuan Accrual Cashback / Referral Fee (ACC-CBRF) untuk additional discount yang
+ * ditanggung LCH, mengikuti format Form_Accrual_Cashback_Referral_Fee_Pialang_Asuransi (Harry,
+ * 22 Desember 2026). Beban marketing lain (cashback, referral fee, premi beban LCH, beban komisi)
+ * tidak masuk form (Agus, 22 Desember 2026). Satu form per bulan produksi dan klien, satu baris per
+ * polis per asuransi seperti sheet Per Polis.
  */
 
 import { roundCents } from "@/lib/calc"
 import { monthLabel, num } from "@/lib/format"
-import { recapAccount, type MarketingExpenseLine } from "@/lib/production-recap"
+import {
+  MARKETING_DISCOUNT,
+  recapAccount,
+  type AdditionalDiscountLine,
+  type RecapPolicy,
+} from "@/lib/production-recap"
 
 export const ACCRUAL_TITLE = "FORM PENGAJUAN ACCRUAL CASHBACK / REFERRAL FEE"
 
@@ -18,86 +23,12 @@ export const ACCRUAL_NOTE =
 export const ACCRUAL_DISCLAIMER =
   "Pengajuan accrual ini disusun berdasarkan transaksi/perjanjian yang sah dengan estimasi wajar, hanya ditujukan untuk pencatatan accrual di pembukuan (bukan pencairan dana), dan akan disesuaikan atau di-reversal apabila terjadi perubahan nilai, pembatalan polis, atau ketidaksesuaian syarat sesuai kebijakan perusahaan."
 
-export type AccrualAccountCode =
-  | "discount"
-  | "cashback"
-  | "premi_beban_lch"
-  | "referral_fee"
-  | "comm"
+/** Isian awal Syarat / Rencana Realisasi Pembayaran; bisa diubah di file Word. */
+export const ACCRUAL_REALIZATION =
+  "Tidak dibayarkan terpisah ke klien: additional discount langsung mengurangi tagihan premi klien."
 
-/** Jenis penerima di Bagian B: klien polis (cashback) atau pihak ketiga (referral fee). */
-export type AccrualRecipientType = "nasabah" | "pihak_ketiga"
-
-export interface AccrualAccount {
-  code: AccrualAccountCode
-  /** Kolom beban di Reserve Basis, dan di Laporan MOM kecuali MARKETING EXP-COMM. */
-  report: string
-  /** Sub akun pnl baris bebannya di Rekap Produksi. */
-  recap: string
-  recipientType: AccrualRecipientType
-  /** Isian awal Syarat / Rencana Realisasi Pembayaran; bisa diubah di file Word. */
-  realization: string
-  amount: (line: MarketingExpenseLine) => number
-}
-
-/** Contoh isian di template form untuk beban yang dibayarkan ke penerimanya. */
-const PAID_SEPARATELY =
-  "Diajukan terpisah untuk realisasi setelah premi lunas 100%, komisi diterima perusahaan, dan dokumen lengkap."
-
-/** Urutan form dalam satu bulan mengikuti urutan akun ini. */
-export const ACCRUAL_ACCOUNTS: readonly AccrualAccount[] = [
-  {
-    code: "discount",
-    report: "MARKETING EXP-DISCOUNT",
-    recap: "MARKETING-DISCOUNT BEBAN LCH",
-    recipientType: "nasabah",
-    // Additional discount tidak dibayarkan ke klien: tagihan premi klien sudah dikurangi.
-    realization:
-      "Tidak dibayarkan terpisah ke klien: additional discount langsung mengurangi tagihan premi klien.",
-    amount: (line) => line.marketingDiscount,
-  },
-  {
-    code: "cashback",
-    report: "MARKETING EXP-CASHBACK",
-    recap: "MARKETING-CASHBACK",
-    recipientType: "nasabah",
-    realization: PAID_SEPARATELY,
-    amount: (line) => line.cashback,
-  },
-  {
-    code: "premi_beban_lch",
-    report: "MARKETING EXP-PREMI BEBAN LCH",
-    recap: "MARKETING-PREMI BEBAN LCH",
-    recipientType: "nasabah",
-    realization:
-      "Tidak dibayarkan ke klien: premi yang ditanggung LCH dibayarkan ke asuransi bersama premi polis.",
-    amount: (line) => line.lchPremiumExpense,
-  },
-  {
-    code: "referral_fee",
-    report: "MARKETING EXP-REFERRAL FEE",
-    recap: "MARKETING-REFERRAL FEE",
-    recipientType: "pihak_ketiga",
-    realization: PAID_SEPARATELY,
-    amount: (line) => line.referralFee,
-  },
-  {
-    // Beban komisi dari upload Per Polis; sharing brokerage ke LCH Singapore bukan beban marketing.
-    code: "comm",
-    report: "MARKETING EXP-COMM",
-    // Baris COMM EXPENSE sharing LCH Singapore berisi penerima di sub akun comm exp.
-    recap: "COMM EXPENSE (sub akun comm exp kosong)",
-    recipientType: "pihak_ketiga",
-    realization: PAID_SEPARATELY,
-    amount: (line) => line.commissionExpense,
-  },
-]
-
-export function accrualAccount(code: AccrualAccountCode): AccrualAccount {
-  const account = ACCRUAL_ACCOUNTS.find((a) => a.code === code)
-  if (!account) throw new Error(`Akun accrual ${code} tidak dikenal.`)
-  return account
-}
+/** Kolom `account` di `marketing_accrual_forms`, bagian dari kunci nomor form. */
+export const ACCRUAL_ACCOUNT = "discount"
 
 export interface AccrualFormRow {
   /** Nomor polis, endorsement, atau deklarasi. */
@@ -108,24 +39,26 @@ export interface AccrualFormRow {
   insurer: string
   /** Premi bruto bagian asuransi, IDR. */
   gross: number
-  /** Estimasi accrual, IDR. */
+  /** Estimasi accrual, IDR: persen additional discount × premi bruto. */
   accrual: number
 }
 
 export interface AccrualFormDraft {
   /** Bulan produksi "YYYY-MM". */
   month: string
-  account: AccrualAccountCode
-  /** Kunci penerima di `marketing_accrual_forms`. */
+  /** Kunci klien di `marketing_accrual_forms`. */
   recipientKey: string
-  /** Kosong bila penerima referral fee atau beban komisi belum dicatat. */
-  recipientName: string | null
-  /** Klien penerima cashback, untuk NPWP atau NIK dari Database Klien. */
+  recipientName: string
+  /** Klien penerima, untuk NPWP atau NIK dari Database Klien. */
   clientId: string | null
   /** Grouping Insured polis, sama dengan kolom INSURED Reserve Basis. */
   groupings: string[]
+  /** Persen additional discount polis di form ini, dari kecil ke besar. */
+  percents: number[]
   rows: AccrualFormRow[]
   total: number
+  /** Selisih dengan kolom report: admin cost dan stamp duty polis yang dibayar penuh LCH. */
+  lchCharges: number
 }
 
 export interface AccrualForm extends AccrualFormDraft {
@@ -144,69 +77,55 @@ export interface AccrualFormMeta {
 
 const normalized = (text: string) => text.trim().replace(/\s+/g, " ").toUpperCase()
 
-/** Penerima satu baris beban: klien polis untuk nasabah, nama penerima untuk pihak ketiga. */
-function recipientOf(line: MarketingExpenseLine, account: AccrualAccount) {
-  const p = line.policy
-  if (account.recipientType === "nasabah") {
-    const name = p.clientName?.trim() || p.insuredName.trim()
-    return p.clientId
-      ? { key: `client:${p.clientId}`, name, clientId: p.clientId }
-      : { key: `insured:${normalized(name)}`, name, clientId: null }
-  }
-  // Penerima beban komisi dari upload belum dicatat di sistem (Rekap: sub akun comm exp kosong).
-  const name = account.code === "referral_fee" ? p.referralFeeRecipient?.trim() || null : null
-  return { key: `name:${name ? normalized(name) : ""}`, name, clientId: null }
+/** Penerima additional discount: klien polis, atau tertanggung bila polisnya tanpa klien. */
+function recipientOf(p: RecapPolicy) {
+  const recipientName = p.clientName?.trim() || p.insuredName.trim()
+  return p.clientId
+    ? { recipientKey: `client:${p.clientId}`, recipientName, clientId: p.clientId }
+    : { recipientKey: `insured:${normalized(recipientName)}`, recipientName, clientId: null }
 }
 
-const MONEY_EPSILON = 0.005
-
 /**
- * Draft form per bulan produksi, akun, dan penerima, diurutkan per bulan, urutan akun, lalu nama
- * penerima (penerima yang belum dicatat paling akhir). Baris bernilai 0 tidak ditulis; baris negatif
- * (misalnya pembatalan) tetap ditulis supaya jumlahnya sama dengan report.
+ * Draft form per bulan produksi dan klien, diurutkan per bulan lalu nama klien. Baris negatif
+ * (misalnya pembatalan) ikut ditulis supaya jumlahnya sama dengan report.
  */
-export function accrualFormDrafts(lines: readonly MarketingExpenseLine[]): AccrualFormDraft[] {
+export function accrualFormDrafts(lines: readonly AdditionalDiscountLine[]): AccrualFormDraft[] {
   const drafts = new Map<string, AccrualFormDraft>()
   for (const line of lines) {
-    for (const account of ACCRUAL_ACCOUNTS) {
-      const accrual = account.amount(line)
-      if (Math.abs(accrual) < MONEY_EPSILON) continue
-      const recipient = recipientOf(line, account)
-      const key = `${line.month}|${account.code}|${recipient.key}`
-      let draft = drafts.get(key)
-      if (!draft) {
-        draft = {
-          month: line.month,
-          account: account.code,
-          recipientKey: recipient.key,
-          recipientName: recipient.name,
-          clientId: recipient.clientId,
-          groupings: [],
-          rows: [],
-          total: 0,
-        }
-        drafts.set(key, draft)
+    const recipient = recipientOf(line.policy)
+    const key = `${line.month}|${recipient.recipientKey}`
+    let draft = drafts.get(key)
+    if (!draft) {
+      draft = {
+        month: line.month,
+        ...recipient,
+        groupings: [],
+        percents: [],
+        rows: [],
+        total: 0,
+        lchCharges: 0,
       }
-      const grouping = recapAccount(line.policy)
-      if (!draft.groupings.includes(grouping)) draft.groupings.push(grouping)
-      draft.rows.push({
-        policyNo: line.policy.policyNo,
-        insured: line.policy.insuredName,
-        cob: line.policy.cobName,
-        insurer: line.insurer,
-        gross: line.gross,
-        accrual,
-      })
-      draft.total = roundCents(draft.total + accrual)
+      drafts.set(key, draft)
     }
+    const grouping = recapAccount(line.policy)
+    if (!draft.groupings.includes(grouping)) draft.groupings.push(grouping)
+    const percent = line.policy.additionalDiscountPct ?? 0
+    if (!draft.percents.includes(percent)) draft.percents.push(percent)
+    draft.rows.push({
+      policyNo: line.policy.policyNo,
+      insured: line.policy.insuredName,
+      cob: line.policy.cobName,
+      insurer: line.insurer,
+      gross: line.gross,
+      accrual: line.additionalDiscount,
+    })
+    draft.total = roundCents(draft.total + line.additionalDiscount)
+    draft.lchCharges = roundCents(draft.lchCharges + line.lchCharges)
   }
-  const order = (code: AccrualAccountCode) => ACCRUAL_ACCOUNTS.findIndex((a) => a.code === code)
+  for (const draft of drafts.values()) draft.percents.sort((a, b) => a - b)
   return [...drafts.values()].sort(
     (a, b) =>
-      a.month.localeCompare(b.month) ||
-      order(a.account) - order(b.account) ||
-      Number(a.recipientName === null) - Number(b.recipientName === null) ||
-      (a.recipientName ?? "").localeCompare(b.recipientName ?? "", "id")
+      a.month.localeCompare(b.month) || a.recipientName.localeCompare(b.recipientName, "id")
   )
 }
 
@@ -237,10 +156,13 @@ export function accrualDateLabel(iso: string) {
   return `${day}/${month}/${year}`
 }
 
+const hasCents = (value: number) => Math.abs(Math.round(value * 100) % 100) > 0
+
 /** Desimal nilai form: 2 bila ada sen (polis valas), selain itu tanpa desimal. */
 export function accrualDigits(form: Pick<AccrualFormDraft, "rows" | "total">) {
-  const cents = (v: number) => Math.abs(Math.round(v * 100) % 100) > 0
-  return form.rows.some((r) => cents(r.gross) || cents(r.accrual)) || cents(form.total) ? 2 : 0
+  return form.rows.some((r) => hasCents(r.gross) || hasCents(r.accrual)) || hasCents(form.total)
+    ? 2
+    : 0
 }
 
 /** Nilai di tabel polis; "Rp" ditulis di judul kolom supaya angka besar tidak patah baris. */
@@ -268,20 +190,31 @@ export const ACCRUAL_RECIPIENT_WIDTHS = [2850, 7230] as const
  */
 export const ACCRUAL_POLICY_WIDTHS = [480, 1640, 1670, 1670, 1400, 1540, 1680] as const
 
+const percentList = new Intl.ListFormat("id-ID", { type: "conjunction" })
+
+/** Asal angka form: isian polis yang dipakai dan persennya. */
+export function accrualSource(form: Pick<AccrualFormDraft, "percents">) {
+  const percents = percentList.format(form.percents.map((p) => `${num(p, 0, 6)}%`))
+  return `Additional Discount polis di Policy Database, ${percents} dari premi bruto.`
+}
+
 /**
- * Dasar angka form untuk dicocokkan dengan report: kolom Laporan MOM dan Reserve Basis, sub akun
- * Rekap Produksi, bulan produksi, dan Grouping Insured.
+ * Kolom report untuk mencocokkan angka form: Laporan MOM dan Reserve Basis, sub akun Rekap Produksi,
+ * bulan produksi, dan Grouping Insured. Polis yang dibayar penuh LCH membuat nilai di report lebih
+ * besar dari form, jadi selisihnya ikut ditulis.
  */
-export function accrualReference(form: Pick<AccrualFormDraft, "account" | "month" | "groupings">) {
-  const account = accrualAccount(form.account)
-  const reports =
-    account.code === "comm" ? "Reserve Basis" : "Laporan MOM dan Reserve Basis"
-  return [
-    `${reports} kolom ${account.report}`,
-    `Rekap Produksi sub akun ${account.recap}`,
+export function accrualReference(
+  form: Pick<AccrualFormDraft, "month" | "groupings" | "lchCharges">
+) {
+  const reference = [
+    "Laporan MOM dan Reserve Basis kolom MARKETING EXP-DISCOUNT",
+    `Rekap Produksi sub akun ${MARKETING_DISCOUNT}`,
     `bulan produksi ${accrualMonthLabel(form.month)}`,
     `Grouping Insured ${form.groupings.join(", ")}`,
   ].join(" · ")
+  if (!form.lchCharges) return reference
+  const charges = accrualMoney(form.lchCharges, hasCents(form.lchCharges) ? 2 : 0)
+  return `${reference}. Nilai di report lebih besar ${charges}: admin cost dan stamp duty polis yang dibayar penuh LCH.`
 }
 
 /** Nama file Word dan judul halaman cetak (nama file default Save as PDF). */

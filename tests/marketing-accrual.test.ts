@@ -6,7 +6,6 @@ import test from "node:test"
 import { strFromU8, unzipSync } from "fflate"
 
 import {
-  ACCRUAL_ACCOUNTS,
   ACCRUAL_POLICY_COLUMNS,
   ACCRUAL_POLICY_WIDTHS,
   ACCRUAL_RECIPIENT_WIDTHS,
@@ -15,17 +14,18 @@ import {
   accrualFormDrafts,
   accrualMonthLabel,
   accrualReference,
+  accrualSource,
   recipientIdentity,
   type AccrualForm,
   type AccrualFormMeta,
 } from "../lib/marketing-accrual"
 import { accrualDocxBuffer } from "../lib/marketing-accrual-docx"
-import { marketingExpenseLines, recapIncome, type RecapPolicy } from "../lib/production-recap"
+import { additionalDiscountLines, recapIncome, recapRows, type RecapPolicy } from "../lib/production-recap"
 import { formatDocumentNumber } from "../server/services/number-generator"
 
 /**
- * Form accrual marketing expense (Harry, 22 Desember 2026): satu form per bulan produksi, akun
- * beban, dan penerima, dengan nilai yang sama dengan kolom MARKETING EXP Laporan MOM.
+ * Form accrual additional discount beban LCH (Harry dan Agus, 22 Desember 2026): satu form per bulan
+ * produksi dan klien. Beban marketing lain tidak masuk form.
  */
 function policy(over: Partial<RecapPolicy> = {}): RecapPolicy {
   return {
@@ -67,7 +67,7 @@ function policy(over: Partial<RecapPolicy> = {}): RecapPolicy {
   }
 }
 
-const drafts = (policies: RecapPolicy[]) => accrualFormDrafts(marketingExpenseLines(policies))
+const drafts = (policies: RecapPolicy[]) => accrualFormDrafts(additionalDiscountLines(policies))
 
 test("additional discount: satu form per klien per bulan, satu baris per polis per asuransi", () => {
   const [form, ...rest] = drafts([
@@ -76,11 +76,12 @@ test("additional discount: satu form per klien per bulan, satu baris per polis p
   ])
   assert.equal(rest.length, 0)
   assert.equal(form.month, "2026-11")
-  assert.equal(form.account, "discount")
   assert.equal(form.recipientKey, "client:client-margamas")
   assert.equal(form.recipientName, "PT Margamas Indah Development")
   assert.equal(form.clientId, "client-margamas")
   assert.deepEqual(form.groupings, ["D'BEST GROUP"])
+  assert.deepEqual(form.percents, [5, 10])
+  assert.equal(form.lchCharges, 0)
   assert.deepEqual(
     form.rows.map((r) => [r.policyNo, r.insurer, r.gross, r.accrual]),
     [
@@ -101,13 +102,41 @@ test("additional discount: satu form per klien per bulan, satu baris per polis p
   })
 })
 
-test("polis dibayar penuh LCH: admin cost dan stamp duty ikut, sama dengan Rekap", () => {
-  const [form] = drafts([policy({ additionalDiscountPct: 100, adminCost: 30_000, stampDuty: 30_000 })])
+test("polis dibayar penuh LCH: accrual hanya additional discount, admin cost dan stamp duty jadi selisih", () => {
+  const paid = policy({ additionalDiscountPct: 100, adminCost: 30_000, stampDuty: 30_000 })
+  const [form] = drafts([paid])
   assert.deepEqual(
-    form.rows.map((r) => r.accrual),
-    [60_036_000, 40_024_000]
+    form.rows.map((r) => [r.gross, r.accrual]),
+    [
+      [60_000_000, 60_000_000],
+      [40_000_000, 40_000_000],
+    ]
   )
-  assert.equal(form.total, 100_060_000)
+  assert.equal(form.total, 100_000_000)
+  assert.equal(form.lchCharges, 60_000)
+  // Kolom MARKETING EXP-DISCOUNT di report tetap memuat admin cost dan stamp duty.
+  const report = recapIncome([paid]).reduce((s, l) => s + l.marketingDiscount, 0)
+  assert.equal(form.total + form.lchCharges, report)
+})
+
+test("slip dengan additional discount 100%: accrual sebesar premi bruto kedua polisnya", () => {
+  // Bentuk slip PAR + EQVET dengan sembilan asuransi: dua polis, delapan belas baris.
+  const panel = [20, 15, 15, 12.5, 12.5, 10, 5, 5, 5].map((share, i) => ({
+    insurer: `PT Asuransi ${i + 1}`,
+    share,
+    additionalFeePct: 30,
+  }))
+  const slip = { additionalDiscountPct: 100, adminCost: 30_000, stampDuty: 30_000, insurers: panel }
+  const [form, ...rest] = drafts([
+    policy({ ...slip, policyNo: "001/CI (PAR)", premium: 1_200_000_000 }),
+    policy({ ...slip, policyNo: "001/CI (EQVET)", premium: 800_000_000 }),
+  ])
+  assert.equal(rest.length, 0)
+  assert.equal(form.rows.length, 18)
+  assert.equal(form.total, 2_000_000_000)
+  assert.equal(form.lchCharges, 120_000)
+  assert.ok(form.rows.every((r) => r.accrual === r.gross))
+  assert.deepEqual(form.percents, [100])
 })
 
 test("form dipisah per bulan dan per klien, diurutkan bulan lalu nama penerima", () => {
@@ -131,57 +160,20 @@ test("form dipisah per bulan dan per klien, diurutkan bulan lalu nama penerima",
   assert.equal(forms[1].clientId, null)
 })
 
-test("referral fee: penerima pihak ketiga dari isian slip; yang belum diisi paling akhir", () => {
-  const forms = drafts([
-    policy({ additionalDiscountPct: 0, referralFeePct: 10, referralFeeRecipient: "  budi  santoso " }),
-    policy({ policyNo: "PAR/2026/0002", additionalDiscountPct: 0, referralFeePct: 10, referralFeeRecipient: "BUDI SANTOSO" }),
-    policy({ policyNo: "PAR/2026/0003", additionalDiscountPct: 0, referralFeePct: 10, referralFeeRecipient: null }),
-    policy({ policyNo: "PAR/2026/0004", additionalDiscountPct: 0, referralFeePct: 10, referralFeeRecipient: "Andi" }),
-  ])
-  assert.deepEqual(
-    forms.map((f) => [f.account, f.recipientKey, f.recipientName, f.clientId, f.rows.length]),
-    [
-      ["referral_fee", "name:ANDI", "Andi", null, 2],
-      ["referral_fee", "name:BUDI SANTOSO", "budi  santoso", null, 4],
-      ["referral_fee", "name:", null, null, 2],
-    ]
-  )
-  // 10% dari brokerage 15% × premi bagian asuransi.
-  assert.deepEqual(forms[0].rows.map((r) => r.accrual), [900_000, 600_000])
-})
-
-test("beban dari upload Per Polis: cashback dan premi beban LCH ke klien, beban komisi tanpa penerima", () => {
-  const forms = drafts([
-    policy({
-      additionalDiscountPct: 0,
-      other: {
-        sponsorship: 1_000_000,
-        cashback: 2_000_000,
-        commissionExpense: 3_000_000,
-        referralFee: 0,
-        lchPremiumExpense: 4_000_000,
-      },
-    }),
-  ])
-  assert.deepEqual(
-    forms.map((f) => [f.account, f.recipientName, f.total]),
-    [
-      ["cashback", "PT Margamas Indah Development", 2_000_000],
-      ["premi_beban_lch", "PT Margamas Indah Development", 4_000_000],
-      // Penerima beban komisi dari upload belum dicatat di sistem.
-      ["comm", null, 3_000_000],
-    ]
-  )
-  assert.deepEqual(
-    ACCRUAL_ACCOUNTS.map((a) => [a.code, a.recipientType]),
-    [
-      ["discount", "nasabah"],
-      ["cashback", "nasabah"],
-      ["premi_beban_lch", "nasabah"],
-      ["referral_fee", "pihak_ketiga"],
-      ["comm", "pihak_ketiga"],
-    ]
-  )
+test("beban marketing lain tidak masuk form: cashback, referral fee, premi beban LCH, beban komisi", () => {
+  const other = {
+    sponsorship: 1_000_000,
+    cashback: 2_000_000,
+    commissionExpense: 3_000_000,
+    referralFee: 500_000,
+    lchPremiumExpense: 4_000_000,
+  }
+  const referral = { referralFeePct: 10, referralFeeRecipient: "Budi Santoso" }
+  assert.deepEqual(drafts([policy({ additionalDiscountPct: 0, other, ...referral })]), [])
+  const [form, ...rest] = drafts([policy({ other, ...referral })])
+  assert.equal(rest.length, 0)
+  assert.equal(form.recipientName, "PT Margamas Indah Development")
+  assert.equal(form.total, 5_000_000)
 })
 
 test("baris 0 tidak ditulis; pembatalan negatif tetap ditulis dan mengurangi total", () => {
@@ -203,9 +195,10 @@ test("baris 0 tidak ditulis; pembatalan negatif tetap ditulis dan mengurangi tot
   assert.equal(forms[0].total, 2_500_000)
 })
 
-test("total form per bulan per akun sama dengan beban Laporan MOM (recapIncome)", () => {
+test("total form per bulan sama dengan MARKETING EXP-DISCOUNT Laporan MOM dan Additional_Discount Rekap", () => {
   const policies = [
     policy(),
+    policy({ policyNo: "PAR/2026/0009", additionalDiscountPct: 100, adminCost: 30_000, stampDuty: 30_000 }),
     // Polis USD: nilai IDR dengan sen, pembulatan sama dengan report.
     policy({
       policyNo: "MC/2026/0007",
@@ -214,28 +207,20 @@ test("total form per bulan per akun sama dengan beban Laporan MOM (recapIncome)"
       additionalDiscountPct: 7.5,
       clientId: "client-usd",
       clientName: "PT Valas",
-      referralFeePct: 12.5,
-      referralFeeRecipient: "Agen A",
     }),
     policy({ policyNo: "PAR/2026/0008", productionMonth: "2026-12", other: { sponsorship: 0, cashback: 777_777, commissionExpense: 55_555, referralFee: 33_333, lchPremiumExpense: 11_111 } }),
   ]
   const forms = drafts(policies)
-  const income = recapIncome(policies)
-  const fields = {
-    discount: "marketingDiscount",
-    cashback: "cashback",
-    premi_beban_lch: "lchPremiumExpense",
-    referral_fee: "referralFee",
-    comm: "commissionExpense",
-  } as const
+  const sum = (values: number[]) => values.reduce((a, b) => a + b, 0)
   for (const month of ["2026-11", "2026-12"]) {
-    for (const [code, field] of Object.entries(fields)) {
-      const report = income.filter((l) => l.month === month).reduce((s, l) => s + l[field], 0)
-      const form = forms
-        .filter((f) => f.month === month && f.account === code)
-        .reduce((s, f) => s + f.total, 0)
-      assert.ok(Math.abs(report - form) < 0.001, `${month} ${code}: ${report} vs ${form}`)
-    }
+    const ofMonth = forms.filter((f) => f.month === month)
+    const total = sum(ofMonth.map((f) => f.total))
+    const income = recapIncome(policies).filter((l) => l.month === month)
+    const mom = sum(income.map((l) => l.marketingDiscount))
+    assert.ok(Math.abs(mom - total - sum(ofMonth.map((f) => f.lchCharges))) < 0.001, `${month} MOM`)
+    const inMonth = policies.filter((p) => p.productionMonth === month)
+    const recap = sum(recapRows(inMonth).map((r) => Number(r.Additional_Discount)))
+    assert.ok(Math.abs(recap - total) < 0.001, `${month} Rekap: ${recap} vs ${total}`)
   }
   const usd = forms.find((f) => f.recipientName === "PT Valas")!
   assert.equal(accrualDigits(usd), 2)
@@ -257,17 +242,25 @@ test("NIK/NPWP penerima: NPWP dulu, lalu nomor identitas dengan jenisnya", () =>
   assert.equal(recipientIdentity({ npwp: null, idNumber: " ", idType: ktp }), null)
 })
 
-test("teks form: periode, tanggal pengajuan, dan dasar korespondensi report", () => {
+test("teks form: periode, tanggal pengajuan, sumber angka, dan korespondensi report", () => {
   assert.equal(accrualMonthLabel("2026-11"), "November 2026")
   assert.equal(accrualDateLabel("2026-12-22"), "22/12/2026")
   assert.equal(
-    accrualReference({ account: "discount", month: "2026-11", groupings: ["D'BEST GROUP"] }),
-    "Laporan MOM dan Reserve Basis kolom MARKETING EXP-DISCOUNT · Rekap Produksi sub akun MARKETING-DISCOUNT BEBAN LCH · bulan produksi November 2026 · Grouping Insured D'BEST GROUP"
+    accrualSource({ percents: [100] }),
+    "Additional Discount polis di Policy Database, 100% dari premi bruto."
   )
-  // MARKETING EXP-COMM hanya ada di Reserve Basis; Laporan MOM menggabungnya di COMM EXPENSES.
-  assert.match(
-    accrualReference({ account: "comm", month: "2026-11", groupings: ["A", "B"] }),
-    /^Reserve Basis kolom MARKETING EXP-COMM · .* · Grouping Insured A, B$/
+  assert.equal(
+    accrualSource({ percents: [5, 7.5] }),
+    "Additional Discount polis di Policy Database, 5% dan 7,5% dari premi bruto."
+  )
+  const form = { month: "2026-11", groupings: ["D'BEST GROUP"], lchCharges: 0 }
+  const reference =
+    "Laporan MOM dan Reserve Basis kolom MARKETING EXP-DISCOUNT · Rekap Produksi sub akun MARKETING-DISCOUNT BEBAN LCH · bulan produksi November 2026 · Grouping Insured D'BEST GROUP"
+  assert.equal(accrualReference(form), reference)
+  // Polis yang dibayar penuh LCH: selisih dengan report ditulis supaya bisa dicocokkan.
+  assert.equal(
+    accrualReference({ ...form, lchCharges: 120_000 }),
+    `${reference}. Nilai di report lebih besar Rp 120.000: admin cost dan stamp duty polis yang dibayar penuh LCH.`
   )
 })
 
@@ -292,7 +285,7 @@ test("file Word: satu section A4 per form, isi sama dengan halaman cetak", async
   }
   const forms: AccrualForm[] = drafts([
     policy(),
-    policy({ policyNo: "PAR/2026/0002", additionalDiscountPct: 0, referralFeePct: 10, referralFeeRecipient: "Budi & Rekan" }),
+    policy({ policyNo: "PAR/2026/0002", clientId: null, clientName: null, insuredName: "PT Budi & Rekan" }),
   ]).map((draft, i) => ({
     ...draft,
     formNo: `ACC-CBRF/2026/11/00${i + 1}`,
@@ -318,6 +311,8 @@ test("file Word: satu section A4 per form, isi sama dengan halaman cetak", async
     "Premi Bruto (Rp)",
     "Rp 5.000.000",
     "Tidak dibayarkan terpisah ke klien",
+    "Sumber angka: Additional Discount polis di Policy Database, 5% dari premi bruto.",
+    "Korespondensi report: Laporan MOM dan Reserve Basis kolom MARKETING EXP-DISCOUNT",
     "BAGIAN E: PERSETUJUAN &amp; PENCATATAN ACCOUNTING (INTERNAL)",
   ]) {
     assert.ok(xml.includes(text), text)
@@ -328,9 +323,9 @@ test("file Word: satu section A4 per form, isi sama dengan halaman cetak", async
   // Satu section per form, kertas A4 tegak.
   assert.equal(xml.match(/<w:sectPr/g)?.length, 2)
   assert.equal(xml.match(/<w:pgSz w:w="11906" w:h="16838"/g)?.length, 2)
-  // Jenis penerima: nasabah di form pertama, pihak ketiga di form kedua.
-  assert.ok(xml.includes("[X]\u00A0Nasabah / Tertanggung (Cashback)"))
-  assert.ok(xml.includes("[X]\u00A0Pihak Ketiga / Referrer (Referral Fee)"))
+  // Penerima additional discount selalu klien, jadi pilihan pihak ketiga kosong.
+  assert.equal(xml.split("[X]\u00A0Nasabah / Tertanggung (Cashback)").length - 1, 2)
+  assert.ok(!xml.includes("[X]\u00A0Pihak Ketiga / Referrer (Referral Fee)"))
   assert.ok(xml.includes("[\u00A0\u00A0]\u00A0Commercial"))
 })
 

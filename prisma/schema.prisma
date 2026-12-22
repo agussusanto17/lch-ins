@@ -2162,8 +2162,8 @@ model JournalLine {
   @@map("journal_lines")
 }
 
-/// Nomor Form Pengajuan Accrual Cashback / Referral Fee (ACC-CBRF) untuk beban marketing di report
-/// (Harry, 22 Desember 2026): satu form per bulan produksi, akun beban, dan penerima. Hanya nomornya
+/// Nomor Form Pengajuan Accrual Cashback / Referral Fee (ACC-CBRF) untuk additional discount beban
+/// LCH (Harry dan Agus, 22 Desember 2026): satu form per bulan produksi dan klien. Hanya nomornya
 /// yang disimpan supaya tetap saat dicetak ulang; isi form dihitung ulang dari data produksi seperti
 /// Laporan MOM dan Reserve Basis (lib/marketing-accrual.ts).
 model MarketingAccrualForm {
@@ -2171,10 +2171,9 @@ model MarketingAccrualForm {
   formNo       String   @unique @map("form_no")
   /// Bulan produksi "YYYY-MM", cut off tanggal 5 seperti report.
   month        String
-  /// Kode akun beban di `ACCRUAL_ACCOUNTS`, misalnya discount atau referral_fee.
+  /// Akun beban form: `ACCRUAL_ACCOUNT`, yaitu discount (additional discount beban LCH).
   account      String
-  /// Penerima: `client:<id klien>`, `insured:<nama>` untuk polis tanpa klien, atau
-  /// `name:<nama>` untuk penerima referral fee.
+  /// Penerima: `client:<id klien>`, atau `insured:<nama>` untuk polis tanpa klien.
   recipientKey String   @map("recipient_key")
   /// User yang pertama membuka form ini, untuk jejak. Pengaju di form adalah user yang mencetak.
   createdById  String?  @map("created_by_id") @db.Uuid
