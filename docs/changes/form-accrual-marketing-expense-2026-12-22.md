@@ -2,7 +2,7 @@
 
 - **Tanggal:** 2026-12-22
 - **Branch:** `feat/form-accrual-marketing`
-- **PR:** belum ada
+- **PR:** #372
 - **Dikerjakan oleh:** Agus Susanto dengan Claude Code
 
 ## Latar belakang
