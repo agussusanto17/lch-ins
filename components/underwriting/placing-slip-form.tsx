@@ -2981,7 +2981,7 @@ function SlipEditor({
                     : ""}
                   Persen dari brokerage yang di-sharing ke LCH Insurance Brokers Pte Ltd; kosong
                   bila tidak ada sharing. Tidak dicetak di dokumen; tercatat sebagai beban komisi
-                  di Rekap Produksi.
+                  di Excel Rekap Produksi.
                 </p>
               </div>
               {/* Referral fee diambil dari brokerage, persen atau nominal (Agus, 4 Desember 2026). */}
@@ -3057,7 +3057,7 @@ function SlipEditor({
                       ? "Persen dihitung dari brokerage selisih premi; pengembalian premi membalik referral fee. "
                       : "Persen dari brokerage sebelum PPN, atau nominal. "}
                   Kosong bila tidak ada. Tidak dicetak di dokumen; tercatat sebagai beban
-                  MARKETING-REFERRAL FEE di Rekap Produksi.
+                  MARKETING-REFERRAL FEE di Excel Rekap Produksi.
                 </p>
                 {/* Nama penerima referral fee, isian bebas (Agus, 4 Desember 2026). */}
                 <Field>
@@ -3072,7 +3072,7 @@ function SlipEditor({
                 </Field>
                 <p className="text-xs text-muted-foreground sm:col-span-2 sm:pt-7">
                   Isian bebas, tidak dicetak. Ikut ke polis dan ditulis di kolom sub akun comm exp
-                  baris MARKETING-REFERRAL FEE di Rekap Produksi.
+                  baris MARKETING-REFERRAL FEE di Excel Rekap Produksi.
                 </p>
               </div>
               {usesAdditionalFee(slip.cob) ? (

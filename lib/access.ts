@@ -41,6 +41,11 @@ export const CANONICAL_ROLES = [
     label: "Policy Admin",
     description: "Pengelolaan database polis dengan akses lihat modul Marketing dan Teknik",
   },
+  {
+    code: "report_full",
+    label: "Report Lengkap",
+    description: "Dashboard dan semua report, termasuk Excel lengkap Rekap Produksi",
+  },
 ] as const
 
 export type RoleCode = (typeof CANONICAL_ROLES)[number]["code"]
@@ -58,6 +63,7 @@ export const ROLE_LABELS: Record<RoleCode, string> = {
   accounting: "Accounting",
   direksi: "Direksi",
   policy_admin: "Policy Admin",
+  report_full: "Report Lengkap",
 }
 
 export function isValidRoleCode(code: string): code is RoleCode {
@@ -92,7 +98,10 @@ const K = "kelola" as const
 const L = "lihat" as const
 const T = "tidak" as const
 
-/** Urutan kolom pada ACCESS_MATRIX, mengikuti Sheet Hak Akses LCH. */
+/**
+ * Urutan kolom pada ACCESS_MATRIX, mengikuti Sheet Hak Akses LCH. Report Lengkap (Agus,
+ * 22 Desember 2026) hanya membuka report, supaya bisa ditambahkan ke role mana pun.
+ */
 const COLUMNS = [
   "admin",
   "marketing",
@@ -102,36 +111,39 @@ const COLUMNS = [
   "accounting",
   "direksi",
   "policy_admin",
+  "report_full",
 ] as const satisfies readonly RoleCode[]
 
 /** Matriks hak akses per menu dari Sheet Hak Akses LCH; subrute ikut awalan terpanjang. */
 export const ACCESS_MATRIX: Record<string, readonly AccessLevel[]> = {
-  // Kolom: Admin, Marketing, Placement, Claim, Finance, Accounting, Direksi, Policy Admin
-  "/": [K, L, L, L, L, L, L, L],
-  "/marketing": [K, K, K, L, T, T, L, L],
-  "/placement": [K, L, K, L, L, L, L, L],
-  "/placement/master-clauses": [K, T, T, T, T, T, T, T],
-  "/policies": [K, L, K, L, L, L, L, K],
-  "/claims": [K, L, K, K, L, L, L, T],
-  "/finance/notes": [K, L, L, L, K, L, L, T],
-  "/finance/payments": [K, L, L, L, K, K, L, T],
-  "/finance/receivables": [K, L, L, L, K, K, L, T],
-  "/accounting/journal": [K, T, T, T, K, K, L, T],
-  "/accounting/statements": [K, T, T, T, L, K, L, T],
-  "/master-data": [K, T, T, T, T, T, T, T],
+  // Kolom: Admin, Marketing, Placement, Claim, Finance, Accounting, Direksi, Policy Admin,
+  // Report Lengkap
+  "/": [K, L, L, L, L, L, L, L, L],
+  "/marketing": [K, K, K, L, T, T, L, L, T],
+  "/placement": [K, L, K, L, L, L, L, L, T],
+  "/placement/master-clauses": [K, T, T, T, T, T, T, T, T],
+  "/policies": [K, L, K, L, L, L, L, K, T],
+  "/claims": [K, L, K, K, L, L, L, T, T],
+  "/finance/notes": [K, L, L, L, K, L, L, T, T],
+  "/finance/payments": [K, L, L, L, K, K, L, T, T],
+  "/finance/receivables": [K, L, L, L, K, K, L, T, T],
+  "/accounting/journal": [K, T, T, T, K, K, L, T, T],
+  "/accounting/statements": [K, T, T, T, L, K, L, T, T],
+  "/master-data": [K, T, T, T, T, T, T, T, T],
   // Lihat sudah mencakup filter, print, dan export karena tanpa aksi ubah (10 November 2026).
   // Bagian Klaim diatur `canSeeReportClaims`. Finance dan Accounting Lihat sejak 2 Desember 2026
   // supaya bisa mengambil Rekap Produksi.
-  "/reports": [K, L, K, L, L, L, L, T],
+  "/reports": [K, L, K, L, L, L, L, T, L],
   // Menu Report (MoM review Phase 1, 17 November 2026): setiap report di dalamnya mengikuti
   // menu sumber datanya (lib/report-catalog.ts); Rekap Produksi mengikuti Report Operational.
-  // Kelompok Finance & Accounting diatur `canSeeReportFinance`.
-  "/report-excel": [K, L, K, L, L, L, L, T],
-  "/users": [K, T, T, T, T, T, L, T],
+  // Kelompok Finance & Accounting diatur `canSeeReportFinance`, dan Excel lengkap Rekap Produksi
+  // diatur `canDownloadFullRecap`.
+  "/report-excel": [K, L, K, L, L, L, L, T, L],
+  "/users": [K, T, T, T, T, T, L, T, T],
 
   // Menu audit trail dan pengaturan dibatasi Admin karena berdampak lintas modul.
-  "/audit-trail": [K, T, T, T, T, T, T, T],
-  "/settings": [K, T, T, T, T, T, T, T],
+  "/audit-trail": [K, T, T, T, T, T, T, T, T],
+  "/settings": [K, T, T, T, T, T, T, T, T],
 }
 
 /** Public routes accessible without authentication. */
@@ -218,6 +230,7 @@ const REPORT_CLAIM_ROLES: readonly RoleCode[] = [
   "marketing",
   "claim",
   "direksi",
+  "report_full",
 ]
 
 /**
@@ -229,7 +242,14 @@ const REPORT_FINANCE_ROLES: readonly RoleCode[] = [
   "finance",
   "accounting",
   "direksi",
+  "report_full",
 ]
+
+/**
+ * Role yang boleh mengunduh Rekap Produksi dalam Excel format lengkap (Agus, 22 Desember 2026).
+ * Role lain, termasuk Admin, hanya mendapat PDF-nya.
+ */
+const FULL_RECAP_ROLES: readonly RoleCode[] = ["report_full"]
 
 function hasAnyRole(
   roles: string | string[] | undefined,
@@ -250,4 +270,10 @@ export function canSeeReportFinance(
   roles: string | string[] | undefined
 ): boolean {
   return hasAnyRole(roles, REPORT_FINANCE_ROLES)
+}
+
+export function canDownloadFullRecap(
+  roles: string | string[] | undefined
+): boolean {
+  return hasAnyRole(roles, FULL_RECAP_ROLES)
 }

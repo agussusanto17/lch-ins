@@ -1454,7 +1454,7 @@ export function fillPolicyImportTemplate(wb: Workbook) {
     ["O/I-SPONSORSHIP_OC", "Sponsorship, ditulis negatif (pendapatan)."],
     ["Kolom beban", "EXPENSE-COMMISIONS_OC, MARKETING-CASHBACK_OC, MARKETING-REFERRAL FEE_OC, MARKETING-PREMI BEBAN LCH_OC, dan MARKETING-DISCOUNT BEBAN LCH_OC ditulis positif. Discount beban LCH hanya untuk NEW, RENEWAL, dan deklarasi MOP."],
     ["Baris kedua", "Baris dengan sertifikat atau cicilan yang sama persis dengan baris sebelumnya adalah dobel: tidak dihitung dan ditandai. Tanpa CERTIFICATENO dan Instl, baris kembar ditandai dan polisnya tidak disimpan, karena tidak bisa dibedakan dari cicilan; yang nilainya beda perlu digabung. EF ditulis di EF_OC baris yang sama, bukan baris sendiri di Commission_OC."],
-    ["Dobel", "No. polis yang sudah ada di Policy Database dilewati. Polis yang isinya sama dengan polis lain (tipe, tertanggung, COB, asuransi, periode, mata uang, premi) tetap disimpan dan ditandai Dobel? di Rekap Produksi."],
+    ["Dobel", "No. polis yang sudah ada di Policy Database dilewati. Polis yang isinya sama dengan polis lain (tipe, tertanggung, COB, asuransi, periode, mata uang, premi) tetap disimpan dan ditandai Dobel? di Report Operational."],
     ["Polis induk", "Polis induk endorsement dan pembatalan harus sudah ada di Policy Database atau ada di file yang sama. Deklarasi hanya di bawah polis MOP dari slip open cover yang sudah ada."],
     ["Batas", `Maksimal ${POLICY_IMPORT_LIMIT.toLocaleString("id-ID")} baris per file.`],
   ]

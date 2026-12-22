@@ -527,9 +527,9 @@ export function InsurersAdjustersTab({
                   </SelectContent>
                 </Select>
                 <p className="text-xs text-muted-foreground">
-                  Sub akun pnl baris EF (additional fee) asuransi ini di Rekap Produksi. Daftarnya
-                  diatur di Master Data, kategori Sub Akun EF. EF (MAG): EF incl. VAT dihitung
-                  seperti produksi MAG, yaitu fee dikurangi PPN komisi.
+                  Sub akun pnl baris EF (additional fee) asuransi ini di Excel Rekap Produksi.
+                  Daftarnya diatur di Master Data, kategori Sub Akun EF. EF (MAG): EF incl. VAT
+                  dihitung seperti produksi MAG, yaitu fee dikurangi PPN komisi.
                 </p>
               </div>
             )}

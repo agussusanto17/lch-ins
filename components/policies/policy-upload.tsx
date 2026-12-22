@@ -257,7 +257,7 @@ export function PolicyUpload({
         ? `${count(skipped.length + alreadySaved)} polis sudah ada di Policy Database dan dilewati. `
         : ""
     const duplicateNote = duplicates.length
-      ? `${count(duplicates.length)} polis ditandai Dobel? di Rekap Produksi. `
+      ? `${count(duplicates.length)} polis ditandai Dobel? di Report Operational. `
       : ""
     const groupingNote = newGroupings
       ? `${count(newGroupings)} Grouping Insured baru masuk Master Data.`
@@ -361,8 +361,8 @@ export function PolicyUpload({
             ) : null}
           </div>
           <p className="text-xs text-muted-foreground">
-            Pakai template ini atau sheet Per Polis dari Rekap Produksi. Satu baris per polis per
-            asuransi; cicilan diberi nomor di kolom Instl, sertifikat (kapal, lokasi, objek) di
+            Pakai template ini atau sheet Per Polis dari Excel Rekap Produksi. Satu baris per polis
+            per asuransi; cicilan diberi nomor di kolom Instl, sertifikat (kapal, lokasi, objek) di
             CERTIFICATENO. Premi, diskon, komisi, dan EF wajib diisi, 0 bila tidak ada. Pendapatan
             ditulis negatif dan beban positif; petunjuk kolom ada di sheet Petunjuk. Maksimal{" "}
             {count(POLICY_IMPORT_LIMIT)} baris per file; no. polis yang sudah ada dilewati.
@@ -485,7 +485,7 @@ export function PolicyUpload({
             {count(duplicates.length)} polis isinya sama dengan polis lain (tipe, tertanggung,
             COB, asuransi, periode, mata uang, dan premi), misalnya{" "}
             {duplicates[0].policyNo}: {duplicates[0].duplicate.replace(/^DOBEL\? /, "")}. Polisnya
-            tetap disimpan dan ditandai Dobel? di Rekap Produksi; cek lalu hapus yang dobel.
+            tetap disimpan dan ditandai Dobel? di Report Operational; cek lalu hapus yang dobel.
           </p>
         ) : null}
 
