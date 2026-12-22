@@ -2,7 +2,7 @@
 
 - **Tanggal:** 2026-12-22
 - **Branch:** `feat/role-rekap-lengkap`
-- **PR:** #<nomor>
+- **PR:** #373
 - **Dikerjakan oleh:** Agus Susanto dengan Claude Code
 
 ## Latar belakang
