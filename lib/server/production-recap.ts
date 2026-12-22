@@ -155,6 +155,7 @@ function toRecapPolicy(
     endorsementSeq: row.endorsementSeq,
     insuredName: row.insuredName,
     clientName: row.client?.name ?? null,
+    clientId: row.clientId,
     clientType: row.client?.clientType.name ?? null,
     clientCodes: Object.fromEntries(
       (row.client?.insurerCodes ?? []).map((c) => [c.insurer.name, c.code])

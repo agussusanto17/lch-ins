@@ -54,6 +54,9 @@ import {
 /** Format file report: Excel untuk semua report, PDF untuk report yang punya `pdfPath`. */
 type ReportFormat = "excel" | "pdf"
 
+/** Report yang hanya dibuka di halaman cetak, tanpa unduhan Excel. */
+type ExcelReportId = Exclude<ReportId, "form-accrual-marketing">
+
 /** Jumlah data yang masuk file, beserta satuannya untuk toast. */
 interface ReportResult {
   count: number
@@ -80,7 +83,7 @@ const fileSlug = (text: string) =>
 
 /** Pembuat file Excel per report untuk periode yang dipilih; `today` dicetak sebagai tanggal buat. */
 const GENERATORS: Record<
-  ReportId,
+  ExcelReportId,
   (start: string, end: string, today: string, params: ReportParams) => Promise<ReportResult>
 > = {
   "rekap-produksi": async (start, end, today) => {
@@ -219,7 +222,9 @@ export function ReportCatalog() {
   // Halaman PDF dibuat di server; dialog menunggu sampai halamannya siap.
   const [opening, startOpening] = React.useTransition()
   const working = busy || opening
-  const pdf = format === "pdf" && Boolean(active?.pdfPath)
+  // Report tanpa Excel selalu dibuka di halaman cetaknya.
+  const printOnly = Boolean(active?.printOnly && active.pdfPath)
+  const pdf = printOnly || (format === "pdf" && Boolean(active?.pdfPath))
   const wants = (param: "insurer" | "account") => Boolean(active?.params?.includes(param))
 
   function openReport(report: ReportDefinition) {
@@ -260,7 +265,9 @@ export function ReportCatalog() {
     const range = `${dateShort(period.start)} s/d ${dateShort(period.end)}`
     setBusy(true)
     try {
-      const result = await GENERATORS[active.id](period.start, period.end, today, params)
+      // Report printOnly sudah dibuka di halaman cetak di atas.
+      const generate = GENERATORS[active.id as ExcelReportId]
+      const result = await generate(period.start, period.end, today, params)
       if (!result.count) {
         toast.info(`Tidak ada ${result.unit} di periode ini`, { description: range })
         return
@@ -299,14 +306,22 @@ export function ReportCatalog() {
                   className="flex items-start gap-3 rounded-xl border border-border bg-card p-5 text-left text-sm transition-colors hover:border-primary/40 hover:bg-primary/4 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
                 >
                   <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/8 text-primary">
-                    <FileSpreadsheet className="size-4.5" aria-hidden />
+                    {report.printOnly ? (
+                      <FileText className="size-4.5" aria-hidden />
+                    ) : (
+                      <FileSpreadsheet className="size-4.5" aria-hidden />
+                    )}
                   </span>
                   <span className="flex min-w-0 flex-col gap-1">
                     <span className="text-base font-semibold">{report.title}</span>
                     <span className="text-muted-foreground">{report.description}</span>
                     <span className="mt-1 inline-flex items-center gap-1.5 font-medium text-primary">
                       <Download className="size-3.5" aria-hidden />
-                      {report.pdfPath ? "Unduh Excel atau PDF" : "Unduh Excel"}
+                      {report.printOnly
+                        ? "Buka PDF atau Word"
+                        : report.pdfPath
+                          ? "Unduh Excel atau PDF"
+                          : "Unduh Excel"}
                     </span>
                   </span>
                 </button>
@@ -329,12 +344,14 @@ export function ReportCatalog() {
               <DialogTitle>{active?.title}</DialogTitle>
               <DialogDescription>
                 Periode berdasarkan {active?.dateBasis}.{" "}
-                {pdf
-                  ? "PDF dibuka di halaman cetak, lalu simpan lewat Print / Save PDF."
-                  : "File Excel langsung terunduh."}
+                {printOnly
+                  ? "Form dibuka di halaman cetak: simpan lewat Print / Save PDF, atau Save Word untuk melengkapi isian manual."
+                  : pdf
+                    ? "PDF dibuka di halaman cetak, lalu simpan lewat Print / Save PDF."
+                    : "File Excel langsung terunduh."}
               </DialogDescription>
             </DialogHeader>
-            {active?.pdfPath ? (
+            {active?.pdfPath && !printOnly ? (
               <div className="flex flex-col gap-2">
                 <p className="text-sm font-medium">Format</p>
                 <ToggleGroup
@@ -414,7 +431,15 @@ export function ReportCatalog() {
                 ) : (
                   <Download data-icon="inline-start" />
                 )}
-                {working ? (pdf ? "Membuka…" : "Menyiapkan…") : pdf ? "Buka PDF" : "Unduh Excel"}
+                {working
+                  ? pdf
+                    ? "Membuka…"
+                    : "Menyiapkan…"
+                  : printOnly
+                    ? "Buka form"
+                    : pdf
+                      ? "Buka PDF"
+                      : "Unduh Excel"}
               </Button>
             </DialogFooter>
           </form>

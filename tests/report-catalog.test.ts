@@ -12,7 +12,7 @@ import {
   visibleReports,
 } from "../lib/report-catalog"
 
-test("report tampil dalam kelompok Produksi, Klaim, serta Finance & Accounting", () => {
+test("report tampil dalam kelompok Produksi, Klaim, Finance & Accounting, dan Marketing", () => {
   const all = visibleReports(() => true, ["admin"])
   assert.deepEqual(
     all.map((g) => [g.division, g.reports.map((r) => r.id)]),
@@ -20,6 +20,7 @@ test("report tampil dalam kelompok Produksi, Klaim, serta Finance & Accounting",
       ["Produksi", ["rekap-produksi", "rekap-produksi-v2"]],
       ["Klaim", ["statistik-klaim", "loss-ratio-asuransi", "loss-ratio-akun"]],
       ["Finance & Accounting", ["reserve-basis", "laporan-mom", "produksi-ojk"]],
+      ["Marketing", ["form-accrual-marketing"]],
     ]
   )
   assert.deepEqual(visibleReports((path) => path !== "/reports", ["admin"]), [])
@@ -33,23 +34,28 @@ test("report klaim hanya untuk role yang melihat bagian Klaim di Report Operatio
     assert.ok(ids([role]).includes("loss-ratio-akun"), role)
   }
   // Loss ratio memuat nilai klaim, jadi ikut aturan report klaim.
-  assert.deepEqual(ids(["placement"]), ["rekap-produksi", "rekap-produksi-v2"])
+  assert.deepEqual(ids(["placement"]), [
+    "rekap-produksi",
+    "rekap-produksi-v2",
+    "form-accrual-marketing",
+  ])
 })
 
 test("kelompok Finance & Accounting tampil untuk Admin, Finance, Accounting, dan Direksi", () => {
   const divisions = (...roles: string[]) =>
     visibleReports((path) => canAccess(roles, path), roles).map((g) => g.division)
-  const semua = ["Produksi", "Klaim", "Finance & Accounting"]
+  const semua = ["Produksi", "Klaim", "Finance & Accounting", "Marketing"]
   assert.deepEqual(divisions("admin"), semua)
   assert.deepEqual(divisions("direksi"), semua)
   // Peran ganda: Admin saja sudah cukup, tanpa tambahan Finance dan Accounting.
   assert.deepEqual(divisions("marketing", "placement", "admin"), semua)
   // Finance dan Accounting tidak melihat data klaim.
-  assert.deepEqual(divisions("finance"), ["Produksi", "Finance & Accounting"])
-  assert.deepEqual(divisions("accounting"), ["Produksi", "Finance & Accounting"])
-  assert.deepEqual(divisions("marketing"), ["Produksi", "Klaim"])
-  assert.deepEqual(divisions("claim"), ["Produksi", "Klaim"])
-  assert.deepEqual(divisions("placement"), ["Produksi"])
+  assert.deepEqual(divisions("finance"), ["Produksi", "Finance & Accounting", "Marketing"])
+  assert.deepEqual(divisions("accounting"), ["Produksi", "Finance & Accounting", "Marketing"])
+  // Form accrual diajukan Marketing, jadi tidak dibatasi ke role Finance & Accounting.
+  assert.deepEqual(divisions("marketing"), ["Produksi", "Klaim", "Marketing"])
+  assert.deepEqual(divisions("claim"), ["Produksi", "Klaim", "Marketing"])
+  assert.deepEqual(divisions("placement"), ["Produksi", "Marketing"])
   assert.deepEqual(divisions("policy_admin"), [])
 })
 
@@ -93,10 +99,20 @@ test("periode wajib lengkap dan berurutan", () => {
   )
 })
 
-test("Rekap Produksi Versi 2 bisa dibuka sebagai PDF; report lain hanya Excel", () => {
+test("Rekap Produksi Versi 2 dan Form Accrual bisa dibuka sebagai PDF; report lain hanya Excel", () => {
   assert.deepEqual(
     REPORTS.filter((r) => r.pdfPath).map((r) => r.id),
-    ["rekap-produksi-v2"]
+    ["rekap-produksi-v2", "form-accrual-marketing"]
+  )
+  // Form accrual tanpa Excel: dialog langsung membuka halaman cetaknya.
+  assert.deepEqual(
+    REPORTS.filter((r) => r.printOnly).map((r) => r.id),
+    ["form-accrual-marketing"]
+  )
+  const form = REPORTS.find((r) => r.id === "form-accrual-marketing")!
+  assert.equal(
+    reportPdfHref(form, "2026-11-01", "2026-11-30"),
+    "/reports/print/form-accrual-marketing?start=2026-11-01&end=2026-11-30"
   )
   const v2 = REPORTS.find((r) => r.id === "rekap-produksi-v2")!
   assert.equal(

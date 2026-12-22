@@ -15,7 +15,7 @@ import type { Prisma } from "@/lib/generated/prisma/client"
  */
 
 export type DocumentTypeCode =
-  "PS" | "QS" | "CVN" | "CI" | "DN" | "CN" | "CLM" | "JV"
+  "PS" | "QS" | "CVN" | "CI" | "DN" | "CN" | "CLM" | "JV" | "ACC"
 
 /** Kode lookup reset_period di seed. */
 export type ResetPeriodCode = "monthly" | "yearly" | "continuous"

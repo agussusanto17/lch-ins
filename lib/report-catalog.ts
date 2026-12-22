@@ -15,6 +15,7 @@ export type ReportId =
   | "loss-ratio-akun"
   | "reserve-basis"
   | "laporan-mom"
+  | "form-accrual-marketing"
 
 /** Pilihan di dialog selain periode: asuransi (boleh semua) atau akun (wajib). */
 export type ReportParam = "insurer" | "account"
@@ -58,6 +59,11 @@ export interface ReportDefinition {
    * tersedia. Periode dikirim sebagai query `start` dan `end` (lihat `reportPdfHref`).
    */
   pdfPath?: string
+  /**
+   * Tanpa Excel: dialog langsung membuka halaman cetak `pdfPath`, yang juga bisa disimpan ke Word
+   * (Form Accrual Marketing Expense).
+   */
+  printOnly?: boolean
 }
 
 export const REPORTS: readonly ReportDefinition[] = [
@@ -150,6 +156,19 @@ export const REPORTS: readonly ReportDefinition[] = [
     finance: true,
     dateBasis: "bulan produksi (cut off tanggal 5 bulan berikutnya)",
     defaultPeriod: "quarter",
+  },
+  // Memo internal per beban marketing, format form ACC-CBRF Team LCH (Harry, 22 Desember 2026).
+  // Pengajunya Marketing, jadi tidak dibatasi ke role Finance & Accounting.
+  {
+    id: "form-accrual-marketing",
+    title: "Form Accrual Marketing Expense",
+    description:
+      "Form Pengajuan Accrual Cashback / Referral Fee per bulan, per akun beban (additional discount beban LCH, cashback, premi beban LCH, referral fee, beban komisi), dan per penerima. Nilainya sama dengan kolom MARKETING EXP Laporan MOM dan Reserve Basis.",
+    division: "Marketing",
+    access: "/reports",
+    dateBasis: "bulan produksi (cut off tanggal 5 bulan berikutnya)",
+    pdfPath: "/reports/print/form-accrual-marketing",
+    printOnly: true,
   },
 ]
 
