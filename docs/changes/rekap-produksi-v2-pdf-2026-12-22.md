@@ -2,7 +2,7 @@
 
 - **Tanggal:** 2026-12-22
 - **Branch:** `feat/rekap-v2-pdf`
-- **PR:** (isi setelah PR dibuka)
+- **PR:** #371
 - **Dikerjakan oleh:** Agus Susanto dengan Claude Code
 
 ## Latar belakang
