@@ -39,6 +39,8 @@ export interface RecapPolicy {
   endorsementSeq: number | null
   insuredName: string
   clientName: string | null
+  /** Id klien polis: penerima cashback di form accrual marketing expense. */
+  clientId?: string | null
   /** Nama tipe klien dari master: Korporasi atau Perorangan. */
   clientType: string | null
   /** Kode klien per nama asuransi, dari Marketing. */
@@ -1032,6 +1034,47 @@ export function recapIncome(
       cashback: idr(line.cashback),
       referralFee: idr(line.referralFee),
       lchPremiumExpense: idr(line.lchPremiumExpense),
+    }
+  })
+}
+
+/** Beban marketing satu polis untuk satu asuransinya, dalam IDR. */
+export interface MarketingExpenseLine {
+  policy: RecapPolicy
+  insurer: string
+  /** Bulan produksi "YYYY-MM". */
+  month: string
+  /** Premi bruto bagian asuransi ini. */
+  gross: number
+  /** MARKETING EXP-DISCOUNT: additional discount yang ditanggung LCH. */
+  marketingDiscount: number
+  cashback: number
+  lchPremiumExpense: number
+  referralFee: number
+  /** MARKETING EXP-COMM Reserve Basis: beban komisi dari upload, tanpa sharing LCH Singapore. */
+  commissionExpense: number
+}
+
+/**
+ * Beban marketing per polis per asuransi untuk form accrual (Harry, 22 Desember 2026), dengan
+ * pembulatan `recapIncome`, jadi jumlahnya sama dengan Laporan MOM dan Reserve Basis.
+ */
+export function marketingExpenseLines(
+  policies: RecapPolicy[],
+  fx: Record<string, number> = FX
+): MarketingExpenseLine[] {
+  return insurerLines(policies, fx).map((line) => {
+    const idr = (raw: number) => roundCents(raw * line.rate)
+    return {
+      policy: line.policy,
+      insurer: line.insurer.insurer,
+      month: recapMonth(line.policy),
+      gross: idr(line.gross),
+      marketingDiscount: idr(line.marketingDiscount),
+      cashback: idr(line.cashback),
+      lchPremiumExpense: idr(line.lchPremiumExpense),
+      referralFee: idr(line.referralFee),
+      commissionExpense: idr(line.commissionExpense),
     }
   })
 }

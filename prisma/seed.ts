@@ -441,6 +441,8 @@ async function seedDocumentTypes() {
     ["CN", "Credit Note", "{seq:4}/CNLCH/{MM}/{YYYY}"],
     ["CLM", "Klaim", "CLM-LCH{seq:3}/{COVER}/{MMROMAN}/{YYYY}"],
     ["JV", "Jurnal", "{seq:4}/JV/{MM}/{YYYY}"],
+    // Form accrual beban marketing, urut per bulan accrual (Harry, 22 Desember 2026).
+    ["ACC", "Form Accrual Marketing Expense", "ACC-CBRF/{YYYY}/{MM}/{seq:3}"],
   ]
   for (const [code, name, numberPattern] of list) {
     await prisma.documentType.upsert({
