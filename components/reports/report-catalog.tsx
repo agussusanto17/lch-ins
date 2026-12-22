@@ -1,7 +1,8 @@
 "use client"
 
 import * as React from "react"
-import { Download, FileSpreadsheet, Loader2 } from "lucide-react"
+import { useRouter } from "next/navigation"
+import { Download, FileSpreadsheet, FileText, Loader2 } from "lucide-react"
 import { toast } from "sonner"
 
 import {
@@ -26,6 +27,7 @@ import {
 } from "@/components/ui/dialog"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { fillClaimStatistics } from "@/lib/claim-statistics"
 import {
   accountLossRatio,
@@ -42,11 +44,15 @@ import { fillMomReport, momReport, previousYearDate } from "@/lib/mom-report"
 import { fillReserveBasis, reserveBasis } from "@/lib/reserve-basis"
 import {
   defaultReportPeriod,
+  reportPdfHref,
   reportPeriodError,
   visibleReports,
   type ReportDefinition,
   type ReportId,
 } from "@/lib/report-catalog"
+
+/** Format file report: Excel untuk semua report, PDF untuk report yang punya `pdfPath`. */
+type ReportFormat = "excel" | "pdf"
 
 /** Jumlah data yang masuk file, beserta satuannya untuk toast. */
 interface ReportResult {
@@ -199,6 +205,7 @@ function InsurerField({
 }
 
 export function ReportCatalog() {
+  const router = useRouter()
   const permission = usePermission()
   const today = useToday()
   const groups = visibleReports(permission.canAccess, permission.roles)
@@ -208,6 +215,11 @@ export function ReportCatalog() {
   const [busy, setBusy] = React.useState(false)
   const [params, setParams] = React.useState<ReportParams>({ insurer: null, account: null })
   const [accounts, setAccounts] = React.useState<string[] | null>(null)
+  const [format, setFormat] = React.useState<ReportFormat>("excel")
+  // Halaman PDF dibuat di server; dialog menunggu sampai halamannya siap.
+  const [opening, startOpening] = React.useTransition()
+  const working = busy || opening
+  const pdf = format === "pdf" && Boolean(active?.pdfPath)
   const wants = (param: "insurer" | "account") => Boolean(active?.params?.includes(param))
 
   function openReport(report: ReportDefinition) {
@@ -215,6 +227,7 @@ export function ReportCatalog() {
     setError(null)
     setPeriod(defaultReportPeriod(today, report.defaultPeriod))
     setParams({ insurer: null, account: null })
+    setFormat("excel")
     // Daftar akun dimuat saat dialog Loss Ratio Akun dibuka.
     if (report.params?.includes("account") && accounts === null) {
       lossRatioAccountsAction().then((res) => {
@@ -237,6 +250,11 @@ export function ReportCatalog() {
       (wants("account") && !params.account ? "Pilih akun." : null)
     if (problem) {
       setError(problem)
+      return
+    }
+    const href = pdf ? reportPdfHref(active, period.start, period.end) : null
+    if (href) {
+      startOpening(() => router.push(href))
       return
     }
     const range = `${dateShort(period.start)} s/d ${dateShort(period.end)}`
@@ -288,7 +306,7 @@ export function ReportCatalog() {
                     <span className="text-muted-foreground">{report.description}</span>
                     <span className="mt-1 inline-flex items-center gap-1.5 font-medium text-primary">
                       <Download className="size-3.5" aria-hidden />
-                      Unduh Excel
+                      {report.pdfPath ? "Unduh Excel atau PDF" : "Unduh Excel"}
                     </span>
                   </span>
                 </button>
@@ -301,7 +319,7 @@ export function ReportCatalog() {
       <Dialog
         open={active !== null}
         onOpenChange={(open) => {
-          if (!open && !busy) setActive(null)
+          if (!open && !working) setActive(null)
         }}
       >
         <DialogContent className="sm:max-w-md">
@@ -310,9 +328,29 @@ export function ReportCatalog() {
             <DialogHeader>
               <DialogTitle>{active?.title}</DialogTitle>
               <DialogDescription>
-                Periode berdasarkan {active?.dateBasis}. File Excel langsung terunduh.
+                Periode berdasarkan {active?.dateBasis}.{" "}
+                {pdf
+                  ? "PDF dibuka di halaman cetak, lalu simpan lewat Print / Save PDF."
+                  : "File Excel langsung terunduh."}
               </DialogDescription>
             </DialogHeader>
+            {active?.pdfPath ? (
+              <div className="flex flex-col gap-2">
+                <p className="text-sm font-medium">Format</p>
+                <ToggleGroup
+                  value={[format]}
+                  disabled={working}
+                  aria-label="Format file"
+                  onValueChange={(v) => {
+                    const next = (v as string[])[0] as ReportFormat | undefined
+                    if (next) setFormat(next)
+                  }}
+                >
+                  <ToggleGroupItem value="excel">Excel</ToggleGroupItem>
+                  <ToggleGroupItem value="pdf">PDF</ToggleGroupItem>
+                </ToggleGroup>
+              </div>
+            ) : null}
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <Field data-invalid={error ? true : undefined}>
                 <FieldLabel htmlFor="report-start">Tanggal mulai</FieldLabel>
@@ -363,18 +401,20 @@ export function ReportCatalog() {
               <Button
                 type="button"
                 variant="outline"
-                disabled={busy}
+                disabled={working}
                 onClick={() => setActive(null)}
               >
                 Batal
               </Button>
-              <Button type="submit" disabled={busy}>
-                {busy ? (
+              <Button type="submit" disabled={working}>
+                {working ? (
                   <Loader2 data-icon="inline-start" className="animate-spin" />
+                ) : pdf ? (
+                  <FileText data-icon="inline-start" />
                 ) : (
                   <Download data-icon="inline-start" />
                 )}
-                {busy ? "Menyiapkan…" : "Unduh Excel"}
+                {working ? (pdf ? "Membuka…" : "Menyiapkan…") : pdf ? "Buka PDF" : "Unduh Excel"}
               </Button>
             </DialogFooter>
           </form>

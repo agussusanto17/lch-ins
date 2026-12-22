@@ -32,6 +32,7 @@ export function DocumentShell({
   slip = false,
   signatories,
   actions,
+  plain = false,
 }: {
   backHref: string
   children: React.ReactNode
@@ -52,6 +53,11 @@ export function DocumentShell({
   signatories?: DocumentSignatory[]
   /** Tombol aksi tambahan di toolbar dokumen (misal Simpan Word). */
   actions?: React.ReactNode
+  /**
+   * Report yang mengatur halamannya sendiri lewat @page (margin, nomor halaman), misalnya Rekap
+   * Produksi Versi 2: tanpa kop, footer surat, dan spacer header/footer dokumen. Huruf Arial.
+   */
+  plain?: boolean
 }) {
   // Server dan render pertama menganggap browser mendukung, jadi tidak ada
   // hydration mismatch; peringatan baru muncul setelah user agent terbaca.
@@ -94,8 +100,9 @@ export function DocumentShell({
           {repeatsHeaderFooter ? null : (
             <p className="flex max-w-xs items-start gap-1.5 text-xs text-amber-700 dark:text-amber-400">
               <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />
-              Safari hanya mencetak kop dan footer sekali. Cetak lewat Chrome
-              atau Edge supaya muncul di setiap halaman.
+              {plain
+                ? "Safari tidak mencetak judul kolom dan nomor halaman di setiap halaman. Cetak lewat Chrome atau Edge."
+                : "Safari hanya mencetak kop dan footer sekali. Cetak lewat Chrome atau Edge supaya muncul di setiap halaman."}
             </p>
           )}
           {signatories?.length ? (
@@ -123,49 +130,55 @@ export function DocumentShell({
         </div>
       ) : null}
 
-      <article
-        className={cn(
-          "print-sheet rounded-2xl border bg-card text-card-foreground shadow-sm overflow-x-auto print:overflow-visible",
-          slip ? "doc-slip p-6 md:p-8" : "p-8 md:p-12"
-        )}
-      >
-        {/* Header berulang di setiap halaman cetak */}
-        {letterhead ? (
-          <div className="print-header-fixed hidden print:block">
-            <CompanyLogo variant={variant} />
+      {plain ? (
+        <article className="print-sheet doc-slip overflow-x-auto rounded-2xl border bg-card p-6 text-card-foreground shadow-sm md:p-8 print:overflow-visible">
+          {children}
+        </article>
+      ) : (
+        <article
+          className={cn(
+            "print-sheet rounded-2xl border bg-card text-card-foreground shadow-sm overflow-x-auto print:overflow-visible",
+            slip ? "doc-slip p-6 md:p-8" : "p-8 md:p-12"
+          )}
+        >
+          {/* Header berulang di setiap halaman cetak */}
+          {letterhead ? (
+            <div className="print-header-fixed hidden print:block">
+              <CompanyLogo variant={variant} />
+            </div>
+          ) : null}
+
+          {/* Footer navy berulang di setiap halaman cetak */}
+          <div className="print-footer-fixed hidden print:block">
+            <PrintedAt isPrintFixed variant={variant} />
           </div>
-        ) : null}
 
-        {/* Footer navy berulang di setiap halaman cetak */}
-        <div className="print-footer-fixed hidden print:block">
-          <PrintedAt isPrintFixed variant={variant} />
-        </div>
+          {/* Tabel layout cetak: thead/tfoot spacer otomatis memberi ruang kosong di setiap halaman */}
+          {/* table-fixed keeps wide content from stretching the cell past the card on narrow screens. */}
+          <table className="print-page-table w-full table-fixed border-collapse">
+            <thead className="hidden print:table-header-group">
+              <tr>
+                <td className="print-header-spacer border-0 p-0"></td>
+              </tr>
+            </thead>
+            <tfoot className="hidden print:table-footer-group">
+              <tr>
+                <td className="print-footer-spacer border-0 p-0"></td>
+              </tr>
+            </tfoot>
+            <tbody className="print:table-row-group">
+              <tr>
+                <td className="border-0 p-0 align-top print:px-[var(--print-x,18mm)]">
+                  <SignatoryProvider value={signature.selected}>{children}</SignatoryProvider>
+                </td>
+              </tr>
+            </tbody>
+          </table>
 
-        {/* Tabel layout cetak: thead/tfoot spacer otomatis memberi ruang kosong di setiap halaman */}
-        {/* table-fixed keeps wide content from stretching the cell past the card on narrow screens. */}
-        <table className="print-page-table w-full table-fixed border-collapse">
-          <thead className="hidden print:table-header-group">
-            <tr>
-              <td className="print-header-spacer border-0 p-0"></td>
-            </tr>
-          </thead>
-          <tfoot className="hidden print:table-footer-group">
-            <tr>
-              <td className="print-footer-spacer border-0 p-0"></td>
-            </tr>
-          </tfoot>
-          <tbody className="print:table-row-group">
-            <tr>
-              <td className="border-0 p-0 align-top print:px-[var(--print-x,18mm)]">
-                <SignatoryProvider value={signature.selected}>{children}</SignatoryProvider>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-
-        {/* Screen footer sits outside the table so it always spans the full card width. */}
-        <PrintedAt variant={variant} compact={slip} />
-      </article>
+          {/* Screen footer sits outside the table so it always spans the full card width. */}
+          <PrintedAt variant={variant} compact={slip} />
+        </article>
+      )}
 
       <p className="no-print pb-6 text-center text-xs text-muted-foreground">
         Halaman ini dioptimalkan untuk cetak A4 — margin, page break, dan elemen

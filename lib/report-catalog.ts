@@ -1,7 +1,7 @@
 /**
  * Daftar report di menu Report (MoM review Phase 1, 17 November 2026, poin 16). Report dipilih,
- * parameternya diisi di dialog, lalu file Excel langsung terunduh. Report lain ditambahkan di
- * sini setelah template dari Team LCH diterima.
+ * parameternya diisi di dialog, lalu file Excel langsung terunduh. Report dengan `pdfPath` juga
+ * bisa dibuka sebagai PDF. Report lain ditambahkan di sini setelah template dari Team LCH diterima.
  */
 
 import { canSeeReportClaims, canSeeReportFinance } from "./access"
@@ -53,6 +53,11 @@ export interface ReportDefinition {
   defaultPeriod?: ReportPeriodKind
   /** Periode wajib dalam satu tahun kalender, karena dibandingkan dengan tahun sebelumnya. */
   sameYear?: boolean
+  /**
+   * Halaman cetak PDF report ini. Dialog menawarkan pilihan format Excel atau PDF; Excel tetap
+   * tersedia. Periode dikirim sebagai query `start` dan `end` (lihat `reportPdfHref`).
+   */
+  pdfPath?: string
 }
 
 export const REPORTS: readonly ReportDefinition[] = [
@@ -74,6 +79,8 @@ export const REPORTS: readonly ReportDefinition[] = [
     division: "Produksi",
     access: "/reports",
     dateBasis: "bulan produksi (cut off tanggal 5 bulan berikutnya)",
+    // PDF per polis untuk dibaca dan dikirim (Harry dan Agus, 22 Desember 2026).
+    pdfPath: "/reports/print/rekap-produksi-v2",
   },
   {
     id: "statistik-klaim",
@@ -184,6 +191,16 @@ export function defaultReportPeriod(
   const lastDay = new Date(Date.UTC(year, last, 0)).getUTCDate()
   const mm = (m: number) => String(m).padStart(2, "0")
   return { start: `${year}-${mm(first)}-01`, end: `${year}-${mm(last)}-${String(lastDay).padStart(2, "0")}` }
+}
+
+/** Alamat halaman cetak PDF report untuk periode yang dipilih; null bila report tanpa PDF. */
+export function reportPdfHref(
+  report: Pick<ReportDefinition, "pdfPath">,
+  start: string,
+  end: string
+): string | null {
+  if (!report.pdfPath) return null
+  return `${report.pdfPath}?${new URLSearchParams({ start, end })}`
 }
 
 /** Pesan kesalahan periode; null bila periodenya bisa dipakai. */
