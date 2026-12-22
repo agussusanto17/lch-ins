@@ -2,7 +2,7 @@
 
 - **Tanggal:** 2026-12-22
 - **Branch:** `fix/form-accrual-additional-discount`
-- **PR:** #(isi setelah PR dibuka)
+- **PR:** #374
 - **Dikerjakan oleh:** Agus Susanto dengan Claude Code
 
 ## Latar belakang
