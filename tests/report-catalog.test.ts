@@ -1,10 +1,13 @@
 import assert from "node:assert/strict"
+import { existsSync } from "node:fs"
+import { join } from "node:path"
 import test from "node:test"
 
 import { canAccess } from "../lib/access"
 import {
   defaultReportPeriod,
   REPORTS,
+  reportPdfHref,
   reportPeriodError,
   visibleReports,
 } from "../lib/report-catalog"
@@ -88,4 +91,23 @@ test("periode wajib lengkap dan berurutan", () => {
     reportPeriodError("2026-12-01", "2026-11-30"),
     "Tanggal mulai tidak boleh setelah tanggal akhir."
   )
+})
+
+test("Rekap Produksi Versi 2 bisa dibuka sebagai PDF; report lain hanya Excel", () => {
+  assert.deepEqual(
+    REPORTS.filter((r) => r.pdfPath).map((r) => r.id),
+    ["rekap-produksi-v2"]
+  )
+  const v2 = REPORTS.find((r) => r.id === "rekap-produksi-v2")!
+  assert.equal(
+    reportPdfHref(v2, "2026-01-01", "2026-12-31"),
+    "/reports/print/rekap-produksi-v2?start=2026-01-01&end=2026-12-31"
+  )
+  assert.equal(reportPdfHref(REPORTS[0], "2026-01-01", "2026-12-31"), null)
+  for (const report of REPORTS.filter((r) => r.pdfPath)) {
+    // Halaman cetaknya ada, dan hak aksesnya sama dengan unduhan Excel.
+    const page = join(import.meta.dirname, "..", "app/(print)", report.pdfPath!, "page.tsx")
+    assert.ok(existsSync(page), page)
+    assert.ok(report.pdfPath!.startsWith(`${report.access}/`), report.id)
+  }
 })
