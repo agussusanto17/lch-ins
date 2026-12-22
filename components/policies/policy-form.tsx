@@ -1269,7 +1269,7 @@ export function PolicyForm({
                   readOnly
                   value={declarationMargin(draft)}
                   onValueChange={() => {}}
-                  description="Premi tagihan ke klien − premi ke asuransi. Masuk Rekap Produksi sebagai O/I-MARGIN."
+                  description="Premi tagihan ke klien − premi ke asuransi. Masuk Excel Rekap Produksi sebagai O/I-MARGIN."
                 />
               </>
             ) : null}
@@ -1651,7 +1651,7 @@ export function PolicyForm({
               value={draft.paymentModelId ?? null}
               onValueChange={(v) => set({ paymentModelId: v || null })}
               placeholder="Pilih model"
-              description="Premi dibayar klien lewat rekening LCH atau langsung ke asuransi. Tampil di Rekap Produksi."
+              description="Premi dibayar klien lewat rekening LCH atau langsung ke asuransi. Tampil di Excel Rekap Produksi."
             />
           ) : null}
           <TextField
@@ -1674,8 +1674,8 @@ export function PolicyForm({
               error={errors.referralFeeRecipient}
               description={
                 draft.placingSlipId
-                  ? "Dari slip, bisa dikoreksi di sini. Ditulis di kolom sub akun comm exp baris MARKETING-REFERRAL FEE Rekap Produksi."
-                  : "Isian bebas. Ditulis di kolom sub akun comm exp baris MARKETING-REFERRAL FEE Rekap Produksi."
+                  ? "Dari slip, bisa dikoreksi di sini. Ditulis di kolom sub akun comm exp baris MARKETING-REFERRAL FEE Excel Rekap Produksi."
+                  : "Isian bebas. Ditulis di kolom sub akun comm exp baris MARKETING-REFERRAL FEE Excel Rekap Produksi."
               }
             />
           ) : null}
@@ -1690,8 +1690,8 @@ export function PolicyForm({
               emptyMessage="Polis tidak ada. Pilihan: polis Baru atau Renewal lain dengan asuransi MAG."
               description={
                 draft.type === "Baru" || draft.type === "Renewal"
-                  ? "EF MAG polis ini dibayar sebagai komisi lewat nota manual atas nama polis lain. Rekap Produksi versi 2 menulisnya sebagai COMM atas nama polis yang dipilih. Boleh diisi belakangan."
-                  : "Kosong berarti ikut polis nota EF MAG polis induk. Dipakai Rekap Produksi versi 2."
+                  ? "EF MAG polis ini dibayar sebagai komisi lewat nota manual atas nama polis lain. PDF Rekap Produksi menulisnya sebagai COMM atas nama polis yang dipilih. Boleh diisi belakangan."
+                  : "Kosong berarti ikut polis nota EF MAG polis induk. Dipakai PDF Rekap Produksi."
               }
             />
           ) : null}

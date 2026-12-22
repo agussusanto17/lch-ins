@@ -2,11 +2,11 @@
 
 import { unstable_rethrow } from "next/navigation"
 
-import { canSeeReportClaims, canSeeReportFinance } from "@/lib/access"
+import { canSeeReportClaims } from "@/lib/access"
 import type { ClaimStatisticsData } from "@/lib/claim-statistics"
 import { lossRatioAccounts, type LossRatioReportData } from "@/lib/loss-ratio-report"
 import type { RecapPolicy } from "@/lib/production-recap"
-import { REPORTS, type ReportId } from "@/lib/report-catalog"
+import { recapDataDenied, REPORTS, type ReportId } from "@/lib/report-catalog"
 import { listClaimStatistics } from "@/lib/server/claim-statistics"
 import { listLossRatioReport } from "@/lib/server/loss-ratio-report"
 import { listProductionRecap } from "@/lib/server/production-recap"
@@ -21,23 +21,20 @@ export interface ActionResponse<T = unknown> {
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
 
 /**
- * Data rekap produksi format LCH, sumber Rekap Produksi dan report Finance & Accounting.
- * `reportId` menentukan role yang boleh mengambilnya.
+ * Data rekap produksi format LCH, sumber Excel Rekap Produksi dan report Finance & Accounting.
+ * `reportId` menentukan role yang boleh mengambilnya (`recapDataDenied`). PDF Rekap Produksi
+ * disusun di server, jadi tidak lewat sini.
  */
 export async function productionRecapAction(
   start: string,
   end: string,
-  reportId?: ReportId
+  reportId: ReportId
 ): Promise<ActionResponse<RecapPolicy[]>> {
   try {
-    const report = reportId ? REPORTS.find((r) => r.id === reportId) : undefined
-    if (reportId && !report) {
-      return { ok: false, error: "Jenis report tidak dikenal." }
-    }
+    const report = REPORTS.find((r) => r.id === reportId)
     const user = await requireAccess(report?.access ?? "/reports")
-    if (report?.finance && !canSeeReportFinance(user.roles)) {
-      return { ok: false, error: "Role Anda tidak bisa melihat report Finance & Accounting." }
-    }
+    const denied = recapDataDenied(report, user.roles)
+    if (denied) return { ok: false, error: denied }
     if (!ISO_DATE.test(start) || !ISO_DATE.test(end) || start > end) {
       return { ok: false, error: "Periode rekap tidak valid." }
     }

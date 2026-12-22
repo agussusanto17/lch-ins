@@ -109,6 +109,7 @@ const LOOKUPS: {
       ["finance", "Finance"],
       ["direksi", "Direksi"],
       ["policy_admin", "Policy Admin"],
+      ["report_full", "Report Lengkap"],
     ],
   },
   {

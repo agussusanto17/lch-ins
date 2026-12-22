@@ -10,8 +10,6 @@ import {
 } from "@/lib/production-recap-pdf"
 import { cn } from "@/lib/utils"
 
-const TITLE = "Rekap Produksi Versi 2"
-
 /** Lebar kolom rincian, dari contoh A4 landscape yang disetujui Agus (22 Desember 2026). */
 const DETAIL_WIDTHS = ["2.5%", "21.7%", "20.2%", "18.8%", "4.3%", "9%", "8.3%", "7.6%", "7.6%"]
 const DETAIL_COLUMNS = DETAIL_WIDTHS.length
@@ -181,15 +179,17 @@ function MeasureHeads() {
 
 /**
  * Rekap Produksi Versi 2 untuk dicetak atau disimpan sebagai PDF, A4 landscape: ringkasan per bulan
- * produksi, lalu rincian per polis (lihat `recapPdfReport`). Nomor halaman lewat margin @page,
- * yang hanya dicetak Chrome dan Edge.
+ * produksi, lalu rincian per polis (lihat `recapPdfReport`). `title` mengikuti nama report di menu
+ * user yang membuka. Nomor halaman lewat margin @page, yang hanya dicetak Chrome dan Edge.
  */
 export function ProductionRecapPdf({
+  title,
   report,
   period,
   dateBasis,
   printedOn,
 }: {
+  title: string
   report: RecapPdfReport
   period: { start: string; end: string }
   dateBasis: string
@@ -199,7 +199,7 @@ export function ProductionRecapPdf({
   const pageStyle = `@page {
   size: A4 landscape;
   margin: 10mm 10mm 12mm;
-  @bottom-left { content: "${TITLE} · ${range}"; font: 7pt Arial, Helvetica, sans-serif; color: #666; }
+  @bottom-left { content: "${title} · ${range}"; font: 7pt Arial, Helvetica, sans-serif; color: #666; }
   @bottom-right { content: "Halaman " counter(page) " dari " counter(pages); font: 7pt Arial, Helvetica, sans-serif; color: #666; }
 }`
   return (
@@ -208,7 +208,7 @@ export function ProductionRecapPdf({
       <p className="text-[9.3px] tracking-[0.08em] text-muted-foreground uppercase">
         {LETTERHEAD_COMPANY.lch}
       </p>
-      <h1 className="mt-0.5 text-[17px] font-bold">{TITLE}</h1>
+      <h1 className="mt-0.5 text-[17px] font-bold">{title}</h1>
       <p className="text-muted-foreground">
         Periode {range} menurut {dateBasis} · dicetak {dateShort(printedOn)}
       </p>

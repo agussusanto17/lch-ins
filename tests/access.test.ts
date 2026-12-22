@@ -5,10 +5,13 @@ import { NAV_GROUPS } from "../components/layout/nav-items"
 import { userRoleBadgeVariants } from "../components/users/user-role-badge"
 import {
   ACCESS_MATRIX,
+  accessLevel,
   canAccess,
+  canDownloadFullRecap,
   canManage,
   canSeeReportClaims,
   canSeeReportFinance,
+  CANONICAL_ROLES,
   isValidRoleCode,
   validateRoleCodes,
 } from "../lib/access"
@@ -28,6 +31,7 @@ const nonAdminRoles = [
   "accounting",
   "direksi",
   "policy_admin",
+  "report_full",
 ]
 
 test("only admin can access Master Data and Master Clauses", () => {
@@ -53,6 +57,7 @@ test("ACCESS_MATRIX restricts master menus to admin and opens reports read-only 
     "tidak",
     "tidak",
     "tidak",
+    "tidak",
   ]
   for (const path of ["/master-data", "/placement/master-clauses"]) {
     assert.deepEqual(ACCESS_MATRIX[path], adminOnly)
@@ -68,6 +73,7 @@ test("ACCESS_MATRIX restricts master menus to admin and opens reports read-only 
       "lihat", // accounting
       "lihat", // direksi
       "tidak", // policy_admin
+      "lihat", // report_full
     ])
   }
 })
@@ -112,6 +118,51 @@ test("kelompok Finance & Accounting di menu Report hanya untuk admin, finance, a
   assert.equal(canSeeReportFinance(["marketing", "placement", "admin"]), true)
   assert.equal(canSeeReportFinance(undefined), false)
   assert.equal(canSeeReportFinance([]), false)
+})
+
+test("Report Lengkap hanya membuka Dashboard dan kedua menu report, tanpa Kelola", () => {
+  assert.deepEqual(validateRoleCodes(["report_full"]), { valid: true, roles: ["report_full"] })
+  const open = Object.keys(ACCESS_MATRIX).filter((path) => canAccess(["report_full"], path))
+  assert.deepEqual(open, ["/", "/reports", "/report-excel"])
+  for (const path of open) assert.equal(accessLevel(["report_full"], path), "lihat", path)
+  assert.deepEqual(
+    NAV_GROUPS.flatMap((g) => g.items)
+      .filter((item) => canAccess(["report_full"], item.href))
+      .map((item) => item.title),
+    ["Dashboard", "Report", "Report Operational"]
+  )
+  // Seperti Admin di menu Report: bagian Klaim dan Finance & Accounting ikut terlihat.
+  assert.equal(canSeeReportClaims(["report_full"]), true)
+  assert.equal(canSeeReportFinance(["report_full"]), true)
+})
+
+test("Report Lengkap bisa digabung dengan role lain tanpa mengurangi akses role itu", () => {
+  for (const { code } of CANONICAL_ROLES) {
+    for (const path of Object.keys(ACCESS_MATRIX)) {
+      const alone = accessLevel([code], path)
+      const combined = accessLevel([code, "report_full"], path)
+      if (alone !== "tidak") assert.equal(combined, alone, `${code} ${path}`)
+      // Menu yang baru terbuka hanya kedua menu report.
+      else if (combined !== "tidak") assert.match(path, /^\/report(s|-excel)$/, `${code} ${path}`)
+    }
+  }
+})
+
+test("Excel lengkap Rekap Produksi hanya untuk Report Lengkap, Admin pun tidak", () => {
+  for (const { code } of CANONICAL_ROLES) {
+    assert.equal(canDownloadFullRecap([code]), code === "report_full", code)
+  }
+  const others = CANONICAL_ROLES.map((r) => r.code).filter((code) => code !== "report_full")
+  assert.equal(canDownloadFullRecap(others), false)
+  assert.equal(canDownloadFullRecap(["admin", "report_full"]), true)
+  assert.equal(canDownloadFullRecap(undefined), false)
+  assert.equal(canDownloadFullRecap([]), false)
+})
+
+test("setiap role punya warna badge sendiri", () => {
+  const fallback = userRoleBadgeVariants({ roleVariant: "fallback" })
+  const classes = CANONICAL_ROLES.map((r) => userRoleBadgeVariants({ roleVariant: r.code }))
+  assert.equal(new Set([...classes, fallback]).size, CANONICAL_ROLES.length + 1)
 })
 
 test("policy_admin is a valid canonical role", () => {

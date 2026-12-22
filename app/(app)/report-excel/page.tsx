@@ -13,7 +13,7 @@ export default async function ReportExcelPage() {
     <PageShell>
       <PageHeader
         title="Report"
-        description="Pilih report, isi periodenya, lalu file Excel langsung terunduh."
+        description="Pilih report, isi periodenya, lalu unduh Excel atau buka PDF-nya."
       />
       {/* Daftar asuransi untuk pilihan di dialog Loss Ratio per Asuransi. */}
       <FormOptionsBoundary>

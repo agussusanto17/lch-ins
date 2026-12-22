@@ -4,7 +4,7 @@
  * bisa dibuka sebagai PDF. Report lain ditambahkan di sini setelah template dari Team LCH diterima.
  */
 
-import { canSeeReportClaims, canSeeReportFinance } from "./access"
+import { canDownloadFullRecap, canSeeReportClaims, canSeeReportFinance } from "./access"
 
 export type ReportId =
   | "rekap-produksi"
@@ -47,6 +47,13 @@ export interface ReportDefinition {
    * (`canSeeReportFinance`), walaupun role lain punya akses menu.
    */
   finance?: boolean
+  /**
+   * Excel rekap format lengkap: hanya role yang boleh mengunduhnya (`canDownloadFullRecap`). Role
+   * lain mendapat `pdfView`, atau tidak melihat report ini bila `pdfView` kosong.
+   */
+  fullRecap?: boolean
+  /** Nama dan keterangan report `fullRecap` untuk role yang hanya mendapat PDF-nya. */
+  pdfView?: Pick<ReportDefinition, "title" | "description">
   /** Dasar tanggal parameter periode, ditulis di dialog. */
   dateBasis: string
   params?: readonly ReportParam[]
@@ -55,18 +62,19 @@ export interface ReportDefinition {
   /** Periode wajib dalam satu tahun kalender, karena dibandingkan dengan tahun sebelumnya. */
   sameYear?: boolean
   /**
-   * Halaman cetak PDF report ini. Dialog menawarkan pilihan format Excel atau PDF; Excel tetap
-   * tersedia. Periode dikirim sebagai query `start` dan `end` (lihat `reportPdfHref`).
+   * Halaman cetak PDF report ini. Dialog menawarkan pilihan format Excel atau PDF, kecuali untuk
+   * report `printOnly`. Periode dikirim sebagai query `start` dan `end` (lihat `reportPdfHref`).
    */
   pdfPath?: string
-  /**
-   * Tanpa Excel: dialog langsung membuka halaman cetak `pdfPath`, yang juga bisa disimpan ke Word
-   * (Form Accrual Marketing Expense).
-   */
+  /** Tanpa Excel: dialog langsung membuka halaman cetak `pdfPath`. */
   printOnly?: boolean
+  /** Halaman cetaknya juga punya tombol Save Word (Form Accrual Marketing Expense). */
+  word?: boolean
 }
 
 export const REPORTS: readonly ReportDefinition[] = [
+  // Excel format lengkap hanya untuk role Report Lengkap. Role lain, termasuk Admin, melihat PDF
+  // versi 2 dengan nama Rekap Produksi (Agus, 22 Desember 2026).
   {
     id: "rekap-produksi",
     title: "Rekap Produksi",
@@ -74,6 +82,7 @@ export const REPORTS: readonly ReportDefinition[] = [
       "Format kolom LCH per polis, per asuransi, dan per unsur pendapatan (COMM, EF, margin), plus sheet Per Polis. Nilai dalam mata uang polis dan IDR.",
     division: "Produksi",
     access: "/reports",
+    fullRecap: true,
     dateBasis: "bulan produksi (cut off tanggal 5 bulan berikutnya)",
   },
   // Versi 2 (Harry, 4 Desember 2026): EF MAG lewat nota manual atas nama polis lain.
@@ -84,9 +93,15 @@ export const REPORTS: readonly ReportDefinition[] = [
       "Seperti Rekap Produksi, tetapi EF MAG ditulis sebagai komisi (COMM) atas nama Polis Nota EF MAG yang dipilih di Policy Database, dan EF asuransi lain sebagai O/I-SPONSORSHIP. Tanpa sheet Per Polis.",
     division: "Produksi",
     access: "/reports",
+    fullRecap: true,
     dateBasis: "bulan produksi (cut off tanggal 5 bulan berikutnya)",
     // PDF per polis untuk dibaca dan dikirim (Harry dan Agus, 22 Desember 2026).
     pdfPath: "/reports/print/rekap-produksi-v2",
+    pdfView: {
+      title: "Rekap Produksi",
+      description:
+        "Per bulan produksi dan per polis: sum insured, premi gross, diskon, dan komisi dalam mata uang polis dan IDR. EF MAG ditulis sebagai komisi atas nama Polis Nota EF MAG yang dipilih di Policy Database.",
+    },
   },
   {
     id: "statistik-klaim",
@@ -169,6 +184,7 @@ export const REPORTS: readonly ReportDefinition[] = [
     dateBasis: "bulan produksi (cut off tanggal 5 bulan berikutnya)",
     pdfPath: "/reports/print/form-accrual-marketing",
     printOnly: true,
+    word: true,
   },
 ]
 
@@ -177,16 +193,52 @@ export interface ReportGroup {
   reports: ReportDefinition[]
 }
 
+/**
+ * Report seperti yang dilihat role ini; null bila tidak boleh dilihat. Akses menunya (`access`)
+ * diperiksa terpisah.
+ */
+export function reportForRoles(
+  report: ReportDefinition,
+  roles: readonly string[]
+): ReportDefinition | null {
+  if (report.claims && !canSeeReportClaims([...roles])) return null
+  if (report.finance && !canSeeReportFinance([...roles])) return null
+  if (report.fullRecap && !canDownloadFullRecap([...roles])) {
+    return report.pdfView ? { ...report, ...report.pdfView, printOnly: true } : null
+  }
+  return report
+}
+
+/**
+ * Alasan data rekap produksi ditolak untuk report dan role ini; null bila boleh diambil. Data itu
+ * memuat semua kolom Excel lengkap, jadi hanya untuk report yang menyusun Excel darinya.
+ */
+export function recapDataDenied(
+  report: ReportDefinition | undefined,
+  roles: readonly string[]
+): string | null {
+  if (report?.fullRecap) {
+    return canDownloadFullRecap([...roles])
+      ? null
+      : "Role Anda tidak bisa mengunduh Excel Rekap Produksi."
+  }
+  if (report?.finance) {
+    return canSeeReportFinance([...roles])
+      ? null
+      : "Role Anda tidak bisa melihat report Finance & Accounting."
+  }
+  return "Jenis report tidak dikenal."
+}
+
 /** Report yang boleh dilihat role, dikelompokkan per divisi dengan urutan daftar. */
 export function visibleReports(
   canAccess: (path: string) => boolean,
   roles: readonly string[]
 ): ReportGroup[] {
   const groups = new Map<string, ReportDefinition[]>()
-  for (const report of REPORTS) {
-    if (!canAccess(report.access)) continue
-    if (report.claims && !canSeeReportClaims([...roles])) continue
-    if (report.finance && !canSeeReportFinance([...roles])) continue
+  for (const definition of REPORTS) {
+    const report = canAccess(definition.access) ? reportForRoles(definition, roles) : null
+    if (!report) continue
     groups.set(report.division, [...(groups.get(report.division) ?? []), report])
   }
   return [...groups].map(([division, reports]) => ({ division, reports }))

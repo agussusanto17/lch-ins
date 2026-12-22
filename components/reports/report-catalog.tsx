@@ -54,7 +54,7 @@ import {
 /** Format file report: Excel untuk semua report, PDF untuk report yang punya `pdfPath`. */
 type ReportFormat = "excel" | "pdf"
 
-/** Report yang hanya dibuka di halaman cetak, tanpa unduhan Excel. */
+/** Report dengan unduhan Excel; Form Accrual hanya dibuka di halaman cetak. */
 type ExcelReportId = Exclude<ReportId, "form-accrual-marketing">
 
 /** Jumlah data yang masuk file, beserta satuannya untuk toast. */
@@ -318,7 +318,9 @@ export function ReportCatalog() {
                     <span className="mt-1 inline-flex items-center gap-1.5 font-medium text-primary">
                       <Download className="size-3.5" aria-hidden />
                       {report.printOnly
-                        ? "Buka PDF atau Word"
+                        ? report.word
+                          ? "Buka PDF atau Word"
+                          : "Buka PDF"
                         : report.pdfPath
                           ? "Unduh Excel atau PDF"
                           : "Unduh Excel"}
@@ -344,7 +346,7 @@ export function ReportCatalog() {
               <DialogTitle>{active?.title}</DialogTitle>
               <DialogDescription>
                 Periode berdasarkan {active?.dateBasis}.{" "}
-                {printOnly
+                {active?.word
                   ? "Form dibuka di halaman cetak: simpan lewat Print / Save PDF, atau Save Word untuk melengkapi isian manual."
                   : pdf
                     ? "PDF dibuka di halaman cetak, lalu simpan lewat Print / Save PDF."
@@ -435,7 +437,7 @@ export function ReportCatalog() {
                   ? pdf
                     ? "Membuka…"
                     : "Menyiapkan…"
-                  : printOnly
+                  : active?.word
                     ? "Buka form"
                     : pdf
                       ? "Buka PDF"
