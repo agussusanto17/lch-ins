@@ -32,6 +32,7 @@ export async function listLossRatioReport(
       parentPolicyId: true,
       inceptionDate: true,
       currencyCode: true,
+      exchangeRate: true,
       premium: true,
       discountAmount: true,
       brokeragePct: true,
@@ -89,6 +90,7 @@ export async function listLossRatioReport(
         root.client?.name?.trim() ||
         root.insuredName.trim(),
       currency: r.currencyCode,
+      exchangeRate: r.exchangeRate == null ? null : Number(r.exchangeRate),
       premium: Number(r.premium),
       discount: Number(r.discountAmount),
       brokeragePct: Number(r.brokeragePct),

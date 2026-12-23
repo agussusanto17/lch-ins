@@ -163,6 +163,7 @@ function emptyDraft(): Draft {
     riskLocation: "",
     cobOjkClassId: null,
     placementLocationId: null,
+    sourceId: null,
     paymentModelId: null,
     efNotePolicyId: null,
     groupingInsured: "",
@@ -696,6 +697,7 @@ export function PolicyForm({
       additionalFeeIncludeVat: parent.additionalFeeIncludeVat ?? false,
       cobOjkClassId: parent.cobOjkClassId,
       placementLocationId: parent.placementLocationId,
+      sourceId: parent.sourceId ?? null,
       paymentModelId: parent.paymentModelId ?? null,
       groupingInsured: parent.groupingInsured,
       sumInsured: renewal ? parent.sumInsured : draft.sumInsured,
@@ -1143,6 +1145,11 @@ export function PolicyForm({
               items={currencyItems}
               value={draft.currency}
               onValueChange={(v) => set({ currency: v })}
+              description={
+                policy?.exchangeRate && draft.currency === policy.currency
+                  ? `Kurs di report ${num(policy.exchangeRate, 0, 6)}, dari upload.`
+                  : undefined
+              }
             />
           </fieldset>
           <fieldset disabled={(slipLocked && !openCoverSlip) || productionLocked} className="contents">
@@ -1644,6 +1651,18 @@ export function PolicyForm({
             value={draft.placementLocationId}
             onValueChange={(v) => set({ placementLocationId: v || null })}
           />
+          {/* Polis dari slip memakai Source slipnya (tim finance LCH, 23 Desember 2026). */}
+          {draft.placingSlipId ? null : (
+            <SelectInput
+              className="sm:col-span-2"
+              label="Source"
+              items={masterOptions.sources.map((s) => ({ label: s.name, value: s.id }))}
+              value={draft.sourceId ?? null}
+              onValueChange={(v) => set({ sourceId: v || null })}
+              placeholder="Ikut cabang klien"
+              description="Entitas LCH di Rekap Produksi dan Laporan MOM."
+            />
+          )}
           {/* Daftar grup dari Master Data; isian awal dari grup klien (Team LCH, 4 Desember 2026). */}
           <SearchSelect
             className="sm:col-span-2"

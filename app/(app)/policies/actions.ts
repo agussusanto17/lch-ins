@@ -124,6 +124,7 @@ const policyInputSchema = z
     riskLocation: z.string(),
     cobOjkClassId: z.uuid("Klasifikasi OJK tidak valid").nullable().optional(),
     placementLocationId: z.uuid("Lokasi penempatan tidak valid").nullable().optional(),
+    sourceId: z.uuid("Source tidak valid").nullable().optional(),
     paymentModelId: z.uuid("Pembayaran premi tidak valid").nullable().optional(),
     efNotePolicyId: z.uuid("Polis nota EF MAG tidak valid").nullable().optional(),
     groupingInsured: z.string().trim().max(200, "Grouping insured maksimal 200 karakter").optional(),
@@ -289,6 +290,7 @@ const importDraftSchema = z
     paymentModel: z.string().trim().max(50).nullable().default(null),
     cobOjkClassId: z.uuid("Klasifikasi OJK tidak valid").nullable().default(null),
     placementLocationId: z.uuid("Lokasi penempatan tidak valid").nullable().default(null),
+    sourceId: z.uuid("Source tidak valid").nullable().default(null),
     // Jadwal cicilan dari Instl dan Jatuh Tempo Cicilan (4 Desember 2026); server memeriksa ulang.
     premiumInstallments: z
       .array(
@@ -311,6 +313,8 @@ const importDraftSchema = z
     inceptionDate: isoDate,
     expiryDate: isoDate,
     currency: z.string().trim().length(3, "Kode mata uang harus 3 huruf"),
+    // Kurs dari kolom rate (tim finance LCH, 23 Desember 2026); null = kurs tetap report.
+    exchangeRate: z.number().positive("Kurs harus lebih dari 0").nullable().default(null),
     sumInsured: money,
     riskLocation: z.string().max(2000),
     premium: money,

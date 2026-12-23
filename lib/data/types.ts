@@ -667,6 +667,11 @@ export interface Policy {
    */
   productionMonth?: string
   currency: string
+  /**
+   * Kurs ke Rupiah dari kolom rate upload Per Polis (tim finance LCH, 23 Desember 2026); kosong =
+   * kurs tetap report, lihat `policyRate`.
+   */
+  exchangeRate?: number | null
   sumInsured: number
   /** Tambahan premi positif, pengembalian premi negatif (endorsement dan pembatalan). */
   premium: number
@@ -748,6 +753,11 @@ export interface Policy {
   endorsementSeq?: number | null
   cobOjkClassId?: string | null
   placementLocationId?: string | null
+  /**
+   * Source (entitas LCH) polis tanpa placing slip, dari upload Per Polis atau form polis (tim finance
+   * LCH, 23 Desember 2026); kosong = ikut polis induk, lalu cabang klien.
+   */
+  sourceId?: string | null
   /**
    * Pembayaran premi: lookup payment_model (via rekening LCH atau langsung ke asuransi). Diisi di
    * polis Baru dan Renewal; perubahan dan deklarasi mengikuti polis induk (Harry, 4 Desember 2026).

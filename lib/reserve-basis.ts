@@ -10,7 +10,7 @@
  */
 import type { Workbook, Worksheet } from "exceljs"
 
-import { FX, roundCents } from "./calc"
+import { FX, RATE_NOTE, roundCents } from "./calc"
 import { dateShort, monthLabel } from "./format"
 import { recapIncome, type RecapPolicy } from "./production-recap"
 
@@ -183,7 +183,7 @@ const LEGEND = [
 const COL = (i: number) => String.fromCharCode("B".charCodeAt(0) + i)
 
 export const RESERVE_NOTES = [
-  "Pendapatan dari Excel Rekap Produksi bulan ini (tanggal mulai polis), dikelompokkan per Grouping Insured, dalam IDR dengan kurs tetap report. Pendapatan ditulis negatif dan beban positif.",
+  `Pendapatan dari Excel Rekap Produksi bulan produksi ini, dikelompokkan per Grouping Insured, dalam IDR (${RATE_NOTE}). Pendapatan ditulis negatif dan beban positif.`,
   "COMM VIA INTERCO: komisi polis dengan Source LCH-SG (LCH Insurance Brokers Pte Ltd). O/I-MARGIN: margin rate deklarasi MOP, nilai gross sebelum cashback.",
   "MARKETING EXP-DISCOUNT: additional discount Quotation polis (persen dari gross premium), ditanggung LCH; polis yang dibayar penuh LCH juga memasukkan admin cost dan stamp duty.",
   "O/I-SPONSORSHIP, MARKETING EXP-COMM, MARKETING EXP-CASHBACK, MARKETING EXP-REFERRAL FEE, dan MARKETING EXP-PREMI BEBAN LCH: dari upload polis Per Polis di Policy Database; polis yang diinput lewat form berisi 0. REFERRAL FEE juga diisi dari referral fee placing slip dan form polis. Sel yang kosong bisa diisi langsung di file ini; TOTAL, %, RESERVE, ROUNDING, dan TOTAL BEBAN + RESERVE ikut terhitung ulang.",

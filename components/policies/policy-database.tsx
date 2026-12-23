@@ -192,6 +192,7 @@ export function PolicyDatabase({
       paymentModels: formOptions.paymentModels,
       cobOjkClasses: formOptions.cobOjkClasses.filter((c) => c.isActive),
       placementLocations: formOptions.placementLocations.filter((l) => l.isActive),
+      sources: masterOptions.sources,
       clients: clientOptions,
       policies,
       // NEW bersertifikat di bawah polis MOP adalah deklarasi; di polis lain, bagian polis.
@@ -202,7 +203,7 @@ export function PolicyDatabase({
       today,
       admin: permission.roles.includes("admin"),
     }),
-    [masterOptions.cobs, formOptions, clientOptions, policies, slips, today, permission.roles]
+    [masterOptions.cobs, masterOptions.sources, formOptions, clientOptions, policies, slips, today, permission.roles]
   )
 
   const uploadMaster = uploadFor ? (policies.find((p) => p.id === uploadFor) ?? null) : null
@@ -357,6 +358,7 @@ export function PolicyDatabase({
               brokeragePct: p.brokeragePct,
               cobOjkClassId: p.cobOjkClassId,
               placementLocationId: p.placementLocationId,
+              sourceId: p.sourceId ?? null,
               paymentModelId: p.paymentModelId ?? null,
               groupingInsured: p.groupingInsured,
               sumInsured: p.sumInsured,
@@ -382,6 +384,7 @@ export function PolicyDatabase({
               brokeragePct: p.brokeragePct,
               cobOjkClassId: p.cobOjkClassId,
               placementLocationId: p.placementLocationId,
+              sourceId: p.sourceId ?? null,
               groupingInsured: p.groupingInsured,
               expiryDate: p.expiryDate,
             }),

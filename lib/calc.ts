@@ -20,7 +20,7 @@ import {
   withItemRates,
 } from "./slip-items"
 
-/** Demo exchange rates for report aggregation. */
+/** Kurs tetap report, untuk nilai yang tidak punya kurs sendiri (lihat `policyRate`). */
 export const FX: Record<string, number> = {
   IDR: 1,
   USD: 16_200,
@@ -31,6 +31,30 @@ export const FX: Record<string, number> = {
 export function toIdr(amount: number, currency: string) {
   return amount * (FX[currency] ?? 1)
 }
+
+/** Mata uang satu polis dan kursnya sendiri dari upload, bila ada. */
+export interface PolicyCurrency {
+  currency: string
+  exchangeRate?: number | null
+}
+
+/**
+ * Kurs ke Rupiah satu polis: kurs dari kolom rate upload (tim finance LCH, 23 Desember 2026), selain
+ * itu kurs tetap report. Kurs rekap finance berbeda per polis di bulan yang sama, jadi disimpan per
+ * polis, bukan per bulan.
+ */
+export function policyRate(p: PolicyCurrency, fx: Record<string, number> = FX) {
+  if (p.currency === "IDR") return 1
+  return p.exchangeRate || (fx[p.currency] ?? 1)
+}
+
+/** Nilai polis dalam Rupiah, lihat `policyRate`. */
+export function policyIdr(amount: number, p: PolicyCurrency) {
+  return amount * policyRate(p)
+}
+
+/** Kalimat kurs di keterangan report. */
+export const RATE_NOTE = "kurs dari upload polis bila ada, selain itu kurs tetap report"
 
 /**
  * Round to cents so floating-point errors do not compound into totals and documents.

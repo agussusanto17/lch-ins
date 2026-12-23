@@ -11,7 +11,7 @@
  * Gross Premium = total premi sebelum diskon, brokerage, dan additional fee;
  * Nett Premium = Gross Premium − Diskon − Brokerage − Additional Fee (Team LCH, 19 November 2026).
  */
-import { grossPremium, policyBrokerage, roundCents, toIdr } from "./calc"
+import { grossPremium, policyBrokerage, policyIdr, roundCents, toIdr } from "./calc"
 import type { ClaimStatus } from "./data/types"
 
 export interface LossRatioPolicy {
@@ -20,6 +20,8 @@ export interface LossRatioPolicy {
   brokeragePct: number
   additionalFee: number
   currency: string
+  /** Kurs ke Rupiah dari upload; kosong = kurs tetap report, lihat `policyRate`. */
+  exchangeRate?: number | null
 }
 
 export interface LossRatioClaim {
@@ -54,7 +56,7 @@ export interface LossRatioData {
 export interface LossRatioResult {
   /** Mata uang polis; IDR bila polis dan klaim memakai mata uang berbeda. */
   currency: string
-  /** Ada nilai yang dikonversi ke IDR (kurs tetap report). */
+  /** Ada nilai yang dikonversi ke IDR: polis dengan `policyRate`, klaim dengan kurs tetap report. */
   converted: boolean
   premium: number
   discount: number
@@ -109,14 +111,16 @@ export function lossRatio(
     !inIdr && currencies.size <= 1 ? ([...currencies][0] ?? "IDR") : "IDR"
   const conv = (amount: number, from: string) =>
     from === currency ? amount : toIdr(amount, from)
+  const convPolicy = (amount: number, p: LossRatioPolicy) =>
+    p.currency === currency ? amount : policyIdr(amount, p)
   const sum = <T>(rows: readonly T[], value: (row: T) => number) =>
     roundCents(rows.reduce((total, row) => total + value(row), 0))
 
-  const premium = sum(policies, (p) => conv(p.premium, p.currency))
-  const discount = sum(policies, (p) => conv(p.discountAmount, p.currency))
-  const gross = sum(policies, (p) => conv(grossPremium(p), p.currency))
-  const brokerage = sum(policies, (p) => conv(policyBrokerage(p), p.currency))
-  const additionalFee = sum(policies, (p) => conv(p.additionalFee, p.currency))
+  const premium = sum(policies, (p) => convPolicy(p.premium, p))
+  const discount = sum(policies, (p) => convPolicy(p.discountAmount, p))
+  const gross = sum(policies, (p) => convPolicy(grossPremium(p), p))
+  const brokerage = sum(policies, (p) => convPolicy(policyBrokerage(p), p))
+  const additionalFee = sum(policies, (p) => convPolicy(p.additionalFee, p))
   const nett = roundCents(gross - discount - brokerage - additionalFee)
 
   const counted = claims.filter((c) => c.status !== "Rejected")

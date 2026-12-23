@@ -12,7 +12,7 @@
  */
 import type { Workbook, Worksheet } from "exceljs"
 
-import { FX, MAG_FEE_SUB_ACCOUNT, roundCents } from "./calc"
+import { FX, MAG_FEE_SUB_ACCOUNT, RATE_NOTE, roundCents } from "./calc"
 import { BRANCH_SOURCE_CODES } from "./form-options"
 import { dateShort } from "./format"
 import { recapIncome, type RecapPolicy } from "./production-recap"
@@ -344,7 +344,7 @@ export const MOM_TEMPLATE_NOTES = {
 /** Penjelasan sumber angka di sheet Keterangan. */
 export const MOM_NOTES = [
   "Bisnis dipisah per Source polis, sama dengan kolom source Rekap Produksi: Source LCH-SG (LCH Insurance Brokers Pte Ltd) masuk LCH SINGAPORE BUSINESS, Source lain (LCH-ID, PT. LCH Insurance Brokers) masuk LCH INDONESIA BUSINESS. Slip tanpa Source memakai Source cabang kliennya.",
-  "Angka sama dengan Excel Rekap Produksi periode yang sama (tanggal mulai polis): IDR dengan kurs tetap report, brokerage dan EF sebelum PPN. Excel itu menulis pendapatan negatif; laporan ini menulis pendapatan dan beban positif, NET = TOTAL INCOME − TOTAL EXPENSES.",
+  `Angka sama dengan Excel Rekap Produksi bulan produksi yang sama: IDR (${RATE_NOTE}), brokerage dan EF sebelum PPN. Excel itu menulis pendapatan negatif; laporan ini menulis pendapatan dan beban positif, NET = TOTAL INCOME − TOTAL EXPENSES.`,
   "LCH Indonesia, a (COMM+EF(MAG) + COMM VIA INTERCO): komisi dan EF semua asuransi (sub akun EF dan EF (MAG)). Komisi dari LCH Singapore lewat interco yang tidak dicatat sebagai polis di sistem perlu ditambahkan di sel ini.",
   "b (O/I MARGIN): margin deklarasi MOP, yaitu premi tagihan ke klien − premi ke asuransi.",
   "e (COMM EXPENSES): sharing komisi ke LCH Singapore (isian Sharing Komisi LCH Singapore di placing slip atau polis), ditambah EXPENSE-COMMISIONS dari upload polis Per Polis.",
@@ -372,7 +372,7 @@ export function fillMomReport(
   const periodText =
     `Periode ${dateShort(period.start)} s/d ${dateShort(period.end)} dibanding ` +
     `${dateShort(previousYearDate(period.start))} s/d ${dateShort(previousYearDate(period.end))}, ` +
-    "berdasarkan tanggal mulai polis."
+    "berdasarkan bulan produksi (cut off tanggal 5)."
 
   ws.getColumn("A").width = 14
   for (let c = 2; c <= 24; c++) ws.getColumn(c).width = 16

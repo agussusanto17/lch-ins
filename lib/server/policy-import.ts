@@ -136,6 +136,7 @@ export async function importPolicyDrafts(
       inceptionDate: d.inceptionDate,
       expiryDate: d.expiryDate,
       currency: d.currency,
+      exchangeRate: d.exchangeRate,
       sumInsured: d.sumInsured,
       premium: d.premium,
       discountAmount: d.discountAmount,
@@ -156,6 +157,7 @@ export async function importPolicyDrafts(
       riskLocation: d.riskLocation,
       cobOjkClassId: d.cobOjkClassId,
       placementLocationId: d.placementLocationId,
+      sourceId: d.sourceId,
       paymentModelId: d.paymentModel ? (paymentModelId.get(d.paymentModel) ?? null) : null,
       // Jadwal dari Instl dan Jatuh Tempo Cicilan; diperiksa ulang `policyInstallmentsData`.
       premiumInstallments: d.premiumInstallments,

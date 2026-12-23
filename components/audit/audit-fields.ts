@@ -109,6 +109,7 @@ const FIELD_LABELS: Record<string, string> = {
   occupationId: "Okupasi",
   constructionClassId: "Kelas konstruksi",
   currencyCode: "Mata uang",
+  exchangeRate: "Kurs ke Rupiah",
   sumInsured: "Nilai pertanggungan",
   premium: "Premi",
   discountAmount: "Diskon",

@@ -4,11 +4,11 @@
  *   keperantaraan, dan persentase pendapatan terhadap premi.
  * - LR 02: per penanggung, lini usaha, dan lokasi penempatan.
  * Datanya sama dengan Rekap Produksi (polis dengan bulan produksi di periode, cut off tanggal 5
- * bulan berikutnya), nilai dalam IDR dengan kurs tetap report.
+ * bulan berikutnya), nilai dalam IDR (`policyRate`).
  */
 import type { Workbook, Worksheet } from "exceljs"
 
-import { beforeVat, feeBeforeVat, FX, magCommissionVat, roundCents } from "./calc"
+import { beforeVat, feeBeforeVat, FX, magCommissionVat, policyRate, RATE_NOTE, roundCents } from "./calc"
 import { dateShort } from "./format"
 import { recapMonth, type RecapPolicy } from "./production-recap"
 
@@ -47,7 +47,6 @@ export function ojkProduction(
   const lr01 = new Map<string, OjkRow & { policies: Set<string> }>()
   const lr02 = new Map<string, OjkRow & { policies: Set<string> }>()
   const missing = new Set<string>()
-  const idr = (amount: number, currency: string) => amount * (fx[currency] ?? 1)
 
   for (const p of policies) {
     const line = p.cobOjkClass?.trim() || OJK_MISSING
@@ -56,7 +55,7 @@ export function ojkProduction(
     const insurers = p.insurers.length
       ? p.insurers
       : [{ insurer: OJK_MISSING, share: 100, additionalFeePct: 0 }]
-    const premium = idr(p.premium, p.currency)
+    const premium = p.premium * policyRate(p, fx)
     // Brokerage dan EF sebelum PPN, sama dengan placing (22 November 2026).
     const brokerage = beforeVat((premium * p.brokeragePct) / 100, p.includeVat)
 
@@ -192,7 +191,7 @@ function writeIntro(ws: Worksheet, form: string, title: string, period: { start:
   ws.getCell("A1").font = { bold: true, size: 13 }
   ws.getCell("A3").value = form
   ws.getCell("A3").font = { bold: true, size: 14 }
-  ws.getCell("A4").value = `${title}. Periode tanggal mulai polis ${dateShort(period.start)} s/d ${dateShort(period.end)}; nilai dalam IDR dengan kurs tetap report.`
+  ws.getCell("A4").value = `${title}. Periode bulan produksi ${dateShort(period.start)} s/d ${dateShort(period.end)}; nilai dalam IDR, ${RATE_NOTE}.`
 }
 
 /** Isi workbook laporan produksi OJK: sheet LR 01, LR 02, dan Rincian. */
@@ -256,7 +255,7 @@ export function fillOjkProduction(
   ]
   const rows: Cell[][] = []
   for (const p of policies) {
-    const rate = fx[p.currency] ?? 1
+    const rate = policyRate(p, fx)
     const insurers = p.insurers.length ? p.insurers : [{ insurer: OJK_MISSING, share: 100, additionalFeePct: 0 }]
     for (const ins of insurers) {
       const part = (p.premium * ins.share) / 100

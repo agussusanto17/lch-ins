@@ -517,6 +517,7 @@ async function lossRatioData(policyId: string): Promise<LossRatioData> {
         brokeragePct: true,
         additionalFee: true,
         currencyCode: true,
+        exchangeRate: true,
       },
     }),
     prisma.claim.findMany({
@@ -556,6 +557,7 @@ async function lossRatioData(policyId: string): Promise<LossRatioData> {
           brokeragePct: Number(p.brokeragePct),
           additionalFee: Number(p.additionalFee),
           currency: p.currencyCode,
+          exchangeRate: p.exchangeRate == null ? null : Number(p.exchangeRate),
         })),
       claims: claims
         .filter((c) => c.policyId && yearOf.get(c.policyId) === root.id)
