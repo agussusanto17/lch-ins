@@ -6,7 +6,9 @@ import test from "node:test"
 import { ALLOWED_ROLE_CODES, canAccess } from "../lib/access"
 import {
   defaultReportPeriod,
+  fileSlug,
   recapDataDenied,
+  recapFileName,
   reportForRoles,
   REPORTS,
   reportPdfHref,
@@ -191,4 +193,42 @@ test("Rekap Produksi Versi 2 dan Form Accrual bisa dibuka sebagai PDF; report la
     assert.ok(existsSync(page), page)
     assert.ok(report.pdfPath!.startsWith(`${report.access}/`), report.id)
   }
+})
+
+test("Rekap Produksi bisa per akun di Excel dan PDF; semua akun bila akunnya kosong", () => {
+  const withAccount = (...roles: string[]) =>
+    visibleReports((path) => canAccess(roles, path), roles)
+      .flatMap((g) => g.reports)
+      .filter((r) => r.params?.includes("recapAccount"))
+      .map((r) => [r.id, Boolean(r.printOnly)])
+  assert.deepEqual(withAccount("report_full"), [
+    ["rekap-produksi", false],
+    ["rekap-produksi-v2", false],
+  ])
+  // Role lain memilih akun untuk PDF-nya, tanpa Excel.
+  for (const role of ["admin", "marketing", "placement", "claim", "finance", "accounting", "direksi"]) {
+    assert.deepEqual(withAccount(role), [["rekap-produksi-v2", true]], role)
+  }
+  // Akun Loss Ratio tetap wajib dan memakai daftar akunnya sendiri.
+  assert.deepEqual(REPORTS.find((r) => r.id === "loss-ratio-akun")?.params, ["account"])
+
+  const v2 = REPORTS.find((r) => r.id === "rekap-produksi-v2")!
+  const href = reportPdfHref(v2, "2026-01-01", "2026-12-31", "GRUP D'ALFA & CO")!
+  assert.equal(new URL(href, "http://localhost").searchParams.get("account"), "GRUP D'ALFA & CO")
+  for (const account of [null, undefined, ""]) {
+    assert.equal(
+      reportPdfHref(v2, "2026-01-01", "2026-12-31", account),
+      "/reports/print/rekap-produksi-v2?start=2026-01-01&end=2026-12-31"
+    )
+  }
+})
+
+test("nama file Rekap Produksi menyebut akunnya bila hanya satu akun", () => {
+  const period = { start: "2026-11-01", end: "2026-11-30" }
+  assert.equal(recapFileName("rekap-produksi", period), "rekap-produksi-2026-11-01-sd-2026-11-30")
+  assert.equal(
+    recapFileName("rekap-produksi-v2", { ...period, account: "GRUP D'ALFA" }),
+    "rekap-produksi-v2-grup-d-alfa-2026-11-01-sd-2026-11-30"
+  )
+  assert.equal(fileSlug("···"), "akun")
 })

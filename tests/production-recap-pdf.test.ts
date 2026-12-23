@@ -1,8 +1,9 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 
-import { recapRows, type RecapPolicy, type RecapRow } from "../lib/production-recap"
+import { recapAccountRows, recapRows, type RecapPolicy, type RecapRow } from "../lib/production-recap"
 import {
+  cssContent,
   hasRecapPdfValue,
   isoFromRecapDate,
   RECAP_PDF_MEASURES,
@@ -232,4 +233,37 @@ test("periode tanpa produksi dan tanggal rekap", () => {
   assert.equal(isoFromRecapDate("11/01/2026"), "2026-11-01")
   assert.equal(isoFromRecapDate(""), "")
   assert.equal(isoFromRecapDate(0), "")
+})
+
+test("PDF satu akun: total dan jumlah polis hanya akun itu, semua akun = PDF lengkap", () => {
+  const rows = v2([
+    policy({ policyNo: "A/1", groupingInsured: "GRUP ALFA" }),
+    policy({ policyNo: "A/2", groupingInsured: "GRUP ALFA", productionDate: "2026-12-02" }),
+    policy({ policyNo: "B/1", groupingInsured: "GRUP BETA", premium: 3_000_000 }),
+  ])
+  const alfa = recapPdfReport(recapAccountRows(rows, "GRUP ALFA"))
+  assert.deepEqual(
+    alfa.months.map((m) => [m.month, m.policies.map((p) => [p.no, p.policyNo])]),
+    [
+      ["2026-11", [[1, "A/1"]]],
+      ["2026-12", [[2, "A/2"]]],
+    ]
+  )
+  assert.equal(alfa.policyCount, 2)
+  assert.deepEqual(alfa.total.idr, [0, 2_000_000, 0, -300_000])
+  const beta = recapPdfReport(recapAccountRows(rows, "GRUP BETA"))
+  const all = recapPdfReport(recapAccountRows(rows, null))
+  assert.deepEqual(
+    all.total.idr,
+    alfa.total.idr.map((v, i) => v + beta.total.idr[i])
+  )
+  assert.deepEqual(recapPdfReport(recapAccountRows(rows, "AKUN LAIN")).months, [])
+})
+
+test("nama akun di footer halaman tidak bisa memutus string CSS", () => {
+  // Nama akun datang dari data dan alamat halaman, lalu ditulis di `content` dalam tag style.
+  assert.equal(cssContent("GRUP D'ALFA & CO · 01 Nov 2026"), "GRUP D'ALFA & CO · 01 Nov 2026")
+  const text = cssContent('A"; } body { display: none } </style>\\\n')
+  assert.doesNotMatch(text, /["<\n]/)
+  assert.equal(text, "A\\22 ; } body { display: none } \\3c /style>\\5c \\a ")
 })

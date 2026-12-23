@@ -12,7 +12,7 @@ import {
 import { prisma } from "@/lib/prisma"
 import { cleanInstallments } from "@/lib/premium-installments"
 import { monthOf, monthStartIso } from "@/lib/production-cutoff"
-import { recapObject, type RecapPolicy } from "@/lib/production-recap"
+import { recapAccount, recapObject, type RecapPolicy } from "@/lib/production-recap"
 
 const isoDate = (d: Date) => d.toISOString().slice(0, 10)
 
@@ -126,6 +126,53 @@ export async function recapPoliciesById(ids: readonly string[]): Promise<Record<
   return Object.fromEntries(rows.map((row) => [row.id, toRecapPolicy(row, branchSource)]))
 }
 
+/**
+ * Semua akun (kolom Grouping Insured rekap) yang punya polis, untuk pilihan Akun di dialog Rekap
+ * Produksi (Agus, 23 Desember 2026).
+ */
+export async function listRecapAccounts(): Promise<string[]> {
+  const rows = await prisma.policy.findMany({
+    select: {
+      insuredName: true,
+      groupingInsured: true,
+      client: { select: { name: true, groupingInsured: { select: { name: true } } } },
+      parentPolicy: {
+        select: { groupingInsured: true, parentPolicy: { select: { groupingInsured: true } } },
+      },
+    },
+  })
+  const accounts = rows.map((row) =>
+    recapAccount({
+      groupingInsured: groupingInsuredOf(row),
+      clientName: row.client?.name ?? null,
+      insuredName: row.insuredName,
+    })
+  )
+  return [...new Set(accounts)].sort((a, b) => a.localeCompare(b, "id"))
+}
+
+/**
+ * Grouping Insured polis. Endorsement, pembatalan, dan deklarasi yang kosong memakai grouping polis
+ * induknya; polis yang tetap kosong memakai Grouping Insured klien di Database Klien (4 Desember
+ * 2026).
+ */
+function groupingInsuredOf(row: {
+  groupingInsured: string | null
+  parentPolicy: {
+    groupingInsured: string | null
+    parentPolicy: { groupingInsured: string | null } | null
+  } | null
+  client: { groupingInsured: { name: string } | null } | null
+}): string | null {
+  return (
+    row.groupingInsured?.trim() ||
+    row.parentPolicy?.groupingInsured?.trim() ||
+    row.parentPolicy?.parentPolicy?.groupingInsured?.trim() ||
+    row.client?.groupingInsured?.name.trim() ||
+    null
+  )
+}
+
 /** Source per cabang klien, untuk slip yang Source-nya kosong (MoM review Phase 1, 17 November 2026). */
 async function branchSourceLookup() {
   const sources = await prisma.source.findMany({ select: { code: true, name: true } })
@@ -193,14 +240,7 @@ function toRecapPolicy(
           : (parent?.parentPolicy?.paymentModel?.name ?? null),
     brokeragePct: Number(row.brokeragePct),
     remarks: row.remarks,
-    // Endorsement, pembatalan, dan deklarasi yang kosong memakai grouping polis induknya; polis
-    // yang tetap kosong memakai Grouping Insured klien di Database Klien (4 Desember 2026).
-    groupingInsured:
-      row.groupingInsured?.trim() ||
-      parent?.groupingInsured?.trim() ||
-      parent?.parentPolicy?.groupingInsured?.trim() ||
-      row.client?.groupingInsured?.name.trim() ||
-      null,
+    groupingInsured: groupingInsuredOf(row),
     object: recapObject(
       (row.placingSlip?.items ?? []).map((i) => i.description),
       row.riskLocation

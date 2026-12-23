@@ -5,6 +5,7 @@
  */
 
 import { canDownloadFullRecap, canSeeReportClaims, canSeeReportFinance } from "./access"
+import type { RecapScope } from "./production-recap"
 
 export type ReportId =
   | "rekap-produksi"
@@ -17,8 +18,11 @@ export type ReportId =
   | "laporan-mom"
   | "form-accrual-marketing"
 
-/** Pilihan di dialog selain periode: asuransi (boleh semua) atau akun (wajib). */
-export type ReportParam = "insurer" | "account"
+/**
+ * Pilihan di dialog selain periode: asuransi (boleh semua), akun loss ratio (wajib), atau akun
+ * rekap produksi (boleh semua).
+ */
+export type ReportParam = "insurer" | "account" | "recapAccount"
 
 /**
  * Periode awal dialog: bulan berjalan, triwulan berjalan, lima tahun terakhir, atau awal tahun
@@ -57,13 +61,15 @@ export interface ReportDefinition {
   /** Dasar tanggal parameter periode, ditulis di dialog. */
   dateBasis: string
   params?: readonly ReportParam[]
+  /** Keterangan tambahan di bawah pilihan akun. */
+  accountNote?: string
   /** Kosong berarti bulan berjalan. */
   defaultPeriod?: ReportPeriodKind
   /** Periode wajib dalam satu tahun kalender, karena dibandingkan dengan tahun sebelumnya. */
   sameYear?: boolean
   /**
    * Halaman cetak PDF report ini. Dialog menawarkan pilihan format Excel atau PDF, kecuali untuk
-   * report `printOnly`. Periode dikirim sebagai query `start` dan `end` (lihat `reportPdfHref`).
+   * report `printOnly`. Periode dan akun dikirim sebagai query (lihat `reportPdfHref`).
    */
   pdfPath?: string
   /** Tanpa Excel: dialog langsung membuka halaman cetak `pdfPath`. */
@@ -79,28 +85,32 @@ export const REPORTS: readonly ReportDefinition[] = [
     id: "rekap-produksi",
     title: "Rekap Produksi",
     description:
-      "Format kolom LCH per polis, per asuransi, dan per unsur pendapatan (COMM, EF, margin), plus sheet Per Polis. Nilai dalam mata uang polis dan IDR.",
+      "Format kolom LCH per polis, per asuransi, dan per unsur pendapatan (COMM, EF, margin), plus sheet Per Polis. Nilai dalam mata uang polis dan IDR. Bisa untuk satu akun.",
     division: "Produksi",
     access: "/reports",
     fullRecap: true,
     dateBasis: "bulan produksi (cut off tanggal 5 bulan berikutnya)",
+    // Per akun seperti Loss Ratio Akun, untuk Excel dan PDF (Agus, 23 Desember 2026).
+    params: ["recapAccount"],
   },
   // Versi 2 (Harry, 4 Desember 2026): EF MAG lewat nota manual atas nama polis lain.
   {
     id: "rekap-produksi-v2",
     title: "Rekap Produksi Versi 2",
     description:
-      "Seperti Rekap Produksi, tetapi EF MAG ditulis sebagai komisi (COMM) atas nama Polis Nota EF MAG yang dipilih di Policy Database, dan EF asuransi lain sebagai O/I-SPONSORSHIP. Tanpa sheet Per Polis.",
+      "Seperti Rekap Produksi, tetapi EF MAG ditulis sebagai komisi (COMM) atas nama Polis Nota EF MAG yang dipilih di Policy Database, dan EF asuransi lain sebagai O/I-SPONSORSHIP. Tanpa sheet Per Polis. Bisa untuk satu akun.",
     division: "Produksi",
     access: "/reports",
     fullRecap: true,
     dateBasis: "bulan produksi (cut off tanggal 5 bulan berikutnya)",
+    params: ["recapAccount"],
+    accountNote: "EF MAG ikut akun polis notanya.",
     // PDF per polis untuk dibaca dan dikirim (Harry dan Agus, 22 Desember 2026).
     pdfPath: "/reports/print/rekap-produksi-v2",
     pdfView: {
       title: "Rekap Produksi",
       description:
-        "Per bulan produksi dan per polis: sum insured, premi gross, diskon, dan komisi dalam mata uang polis dan IDR. EF MAG ditulis sebagai komisi atas nama Polis Nota EF MAG yang dipilih di Policy Database.",
+        "Per bulan produksi dan per polis: sum insured, premi gross, diskon, dan komisi dalam mata uang polis dan IDR. EF MAG ditulis sebagai komisi atas nama Polis Nota EF MAG yang dipilih di Policy Database. Bisa untuk satu akun.",
     },
   },
   {
@@ -264,15 +274,27 @@ export function defaultReportPeriod(
   return { start: `${year}-${mm(first)}-01`, end: `${year}-${mm(last)}-${String(lastDay).padStart(2, "0")}` }
 }
 
-/** Alamat halaman cetak PDF report untuk periode yang dipilih; null bila report tanpa PDF. */
+/**
+ * Alamat halaman cetak PDF report untuk periode dan akun yang dipilih (akun kosong = semua akun);
+ * null bila report tanpa PDF.
+ */
 export function reportPdfHref(
   report: Pick<ReportDefinition, "pdfPath">,
   start: string,
-  end: string
+  end: string,
+  account?: string | null
 ): string | null {
   if (!report.pdfPath) return null
-  return `${report.pdfPath}?${new URLSearchParams({ start, end })}`
+  return `${report.pdfPath}?${new URLSearchParams({ start, end, ...(account ? { account } : {}) })}`
 }
+
+/** Nama file dari teks bebas, misalnya nama akun. */
+export const fileSlug = (text: string) =>
+  text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "akun"
+
+/** Nama file Rekap Produksi tanpa ekstensi, sama untuk Excel dan PDF. */
+export const recapFileName = (name: string, { start, end, account }: RecapScope) =>
+  `${name}${account ? `-${fileSlug(account)}` : ""}-${start}-sd-${end}`
 
 /** Pesan kesalahan periode; null bila periodenya bisa dipakai. */
 export function reportPeriodError(

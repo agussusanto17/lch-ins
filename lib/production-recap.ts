@@ -159,6 +159,14 @@ export type RecapRow = Record<(typeof RECAP_HEADERS)[number], string | number>
  */
 export type RecapVersion = 1 | 2
 
+/** Cakupan Rekap Produksi: periode, dan satu akun bila dipilih (kosong = semua akun). */
+export interface RecapScope {
+  start: string
+  end: string
+  /** Isi kolom Grouping Insured, lihat `recapAccount`. */
+  account?: string | null
+}
+
 /**
  * Kolom identitas polis yang diganti dengan polis nota EF MAG di versi 2. Bulan produksi, asuransi,
  * mata uang, kurs, cicilan, dan nilainya tetap dari polis asal EF.
@@ -320,6 +328,18 @@ export const feeSubAccount = (label?: string | null) => label?.trim() || SUB_ACC
 export const recapAccount = (
   p: Pick<RecapPolicy, "groupingInsured" | "clientName" | "insuredName">
 ) => p.groupingInsured?.trim() || p.clientName?.trim() || p.insuredName
+
+/**
+ * Baris rekap satu akun, atau semua baris bila akun kosong (Agus, 23 Desember 2026). Disaring dari
+ * kolom Grouping Insured sesudah semua baris disusun, jadi jumlah semua akun sama dengan rekap
+ * lengkap, Cek Dobel tetap melihat polis akun lain, dan EF MAG versi 2 ikut akun polis notanya.
+ */
+export function recapAccountRows<T extends Pick<RecapRow, "Grouping Insured">>(
+  rows: readonly T[],
+  account?: string | null
+): T[] {
+  return account ? rows.filter((row) => row["Grouping Insured"] === account) : [...rows]
+}
 
 /** SPIL bila klien polis ditandai SPIL Program di Database Klien; tidak ada daftar resmi SPIL. */
 export const spilClass = (p: Pick<RecapPolicy, "spilProgram">) =>
@@ -1111,29 +1131,38 @@ export const RECAP_NOTES_V2 = [
   "EF asuransi lain ditulis sebagai pendapatan O/I-SPONSORSHIP (akun pnl INCOME), nilainya di kolom (Income)/Beban seperti sponsorship dari upload Per Polis.",
 ] as const
 
+/** Keterangan rekap satu akun, ditulis paling atas. */
+function accountNotes(account: string, version: RecapVersion): string[] {
+  const scope = `Akun ${account}: hanya baris dengan Grouping Insured ini. Jumlah semua akun sama dengan rekap tanpa pilihan akun. Cek Dobel tetap membandingkan dengan polis akun lain.`
+  return version === 1
+    ? [scope]
+    : [
+        scope,
+        "EF MAG ikut akun polis notanya: EF MAG polis akun ini ditulis di rekap akun lain bila polis notanya milik akun lain, dan sebaliknya.",
+      ]
+}
+
 /**
  * Workbook Rekap Produksi: sheet Rekap Produksi (format LCH), Per Polis, dan Keterangan. Versi 2
- * tanpa sheet Per Polis.
+ * tanpa sheet Per Polis. `policies` berisi semua polis periode walaupun hanya satu akun yang
+ * ditulis (lihat `recapAccountRows`). Mengembalikan jumlah polis yang tertulis.
  */
 export function fillProductionRecap(
   wb: Workbook,
   policies: RecapPolicy[],
-  period: { start: string; end: string },
+  { start, end, account }: RecapScope,
   printedOn: string,
   fx: Record<string, number> = FX,
   version: RecapVersion = 1
-) {
-  const recap = addExportSheet(wb, {
-    sheet: "Rekap Produksi",
-    columns: RECAP_COLUMNS,
-    rows: recapRows(policies, fx, version),
-  })
+): number {
+  const rows = recapAccountRows(recapRows(policies, fx, version), account)
+  const recap = addExportSheet(wb, { sheet: "Rekap Produksi", columns: RECAP_COLUMNS, rows })
   const perPolicy =
     version === 1
       ? addExportSheet(wb, {
           sheet: "Per Polis",
           columns: RECAP_POLICY_COLUMNS,
-          rows: recapPolicyRows(policies, fx),
+          rows: recapAccountRows(recapPolicyRows(policies, fx), account),
         })
       : null
   // Baris bertanda dobel diberi warna supaya mudah dicek; nilainya tetap ikut dijumlah.
@@ -1152,14 +1181,17 @@ export function fillProductionRecap(
   notes.getCell("A1").value = version === 1 ? "Keterangan Rekap Produksi" : "Keterangan Rekap Produksi Versi 2"
   notes.getCell("A1").font = { bold: true, size: 13 }
   notes.getCell("A2").value =
-    `Periode tanggal mulai polis ${dateShort(period.start)} s/d ${dateShort(period.end)}. Dibuat ${dateShort(printedOn)}.`
-  const lines: readonly string[] =
-    version === 1
+    `Periode bulan produksi ${dateShort(start)} s/d ${dateShort(end)}. Dibuat ${dateShort(printedOn)}.`
+  const lines: readonly string[] = [
+    ...(account ? accountNotes(account, version) : []),
+    ...(version === 1
       ? RECAP_NOTES
-      : [...RECAP_NOTES_V2, ...RECAP_NOTES.filter((text) => !text.startsWith("Per Polis:"))]
+      : [...RECAP_NOTES_V2, ...RECAP_NOTES.filter((text) => !text.startsWith("Per Polis:"))]),
+  ]
   lines.forEach((text, i) => {
     const cell = notes.getCell(`A${i + 4}`)
     cell.value = text
     cell.alignment = { wrapText: true, vertical: "top" }
   })
+  return new Set(rows.map((row) => `${row.policyno}|${row.CERTIFICATENO}`)).size
 }
