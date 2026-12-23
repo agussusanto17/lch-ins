@@ -35,6 +35,9 @@ export const POLICY_TEMPLATE_EXTRA = [
   "No. Polis Sebelumnya",
   "Instl",
   "Jatuh Tempo Cicilan",
+  // Dasar Produksi OJK per polis (tim finance LCH, 23 Desember 2026).
+  "COB OJK",
+  "Lokasi Penempatan",
 ] as const
 
 type ColumnKey =
@@ -58,6 +61,8 @@ type ColumnKey =
   | "paymentModel"
   | "productionYear"
   | "productionMonth"
+  | "ojkClass"
+  | "placementLocation"
   | MoneyKey
 
 type MoneyKey =
@@ -120,6 +125,9 @@ const COLUMNS: readonly ColumnDef[] = [
   // Jadwal cicilan polis NEW dan RENEWAL (Agus, 4 Desember 2026), lihat `installmentSchedule`.
   { key: "installmentDue", names: ["Jatuh Tempo Cicilan"] },
   { key: "paymentModel", names: ["Model Pembayaran Premi"] },
+  // Nama kolomnya sama dengan sheet Rekap Produksi LCH (tim finance LCH, 23 Desember 2026).
+  { key: "ojkClass", names: ["COB OJK"] },
+  { key: "placementLocation", names: ["Lokasi Penempatan"] },
   { key: "gross", names: ["Premium_Gross_OC"], required: true },
   // Wajib diisi, 0 bila tidak ada (Harry, 4 Desember 2026): kosong tidak lagi dibaca 0 diam-diam.
   { key: "discount", names: ["Premium_Discount_OC"], required: true },
@@ -166,6 +174,7 @@ export type ExistingPolicy = Pick<
   | "premium"
   | "slipPart"
   | "parentPolicyId"
+  | "previousPolicyNo"
   | "placingSlipId"
 >
 
@@ -179,6 +188,15 @@ export interface PolicyImportContext {
   clients: readonly { id: string; name: string; groupingInsured?: string | null }[]
   /** Lookup payment_model Master Data untuk kolom Model Pembayaran Premi. */
   paymentModels?: readonly { code: string; name: string }[]
+  /** Klasifikasi OJK dan lokasi penempatan aktif di Master Data, untuk kolom dengan nama itu. */
+  cobOjkClasses?: readonly { id: string; name: string }[]
+  placementLocations?: readonly { id: string; name: string }[]
+  /**
+   * Endorsement, pembatalan, dan deklarasi yang polis induknya tidak ada di sistem maupun di file tetap
+   * disimpan, dengan no. polis induknya sebagai teks (tim finance LCH, 23 Desember 2026). Dipilih user
+   * di dialog upload; tanpa pilihan itu barisnya ditolak, supaya salah ketik nomor ketahuan.
+   */
+  acceptMissingParents?: boolean
   /**
    * Tanggal WIB hari ini dan apakah pengunggah Admin: bulan produksi (year's, bulan prod LCH) yang
    * sudah ditutup hanya boleh diunggah Admin (cut off tanggal 5). Server memeriksa ulang.
@@ -209,6 +227,8 @@ export interface PolicyImportDraft {
   policyNo: string
   /** No. polis induk untuk endorsement, pembatalan, dan deklarasi. */
   parentPolicyNo: string | null
+  /** Polis induknya belum ada di sistem: nomornya disimpan sebagai teks, lihat `acceptMissingParents`. */
+  parentAsText: boolean
   /** No. polis sebelumnya untuk renewal; boleh kosong. */
   previousPolicyNo: string | null
   insuredName: string
@@ -219,6 +239,9 @@ export interface PolicyImportDraft {
    * RENEWAL, kosong berarti belum diisi (Harry, 4 Desember 2026).
    */
   paymentModel: string | null
+  /** Id Klasifikasi OJK dan lokasi penempatan Master Data; kosong berarti belum diisi. */
+  cobOjkClassId: string | null
+  placementLocationId: string | null
   /**
    * Jadwal cicilan dari kolom Instl dan Jatuh Tempo Cicilan, hanya NEW dan RENEWAL; kosong berarti
    * premi dibayar sekaligus. Lihat `installmentSchedule`.
@@ -279,6 +302,11 @@ export interface PolicyImportResult {
   duplicateRows: { row: number; sameAs: number; policyNo: string; held: boolean }[]
   /** Polis yang sertifikat NEW dan RENEWAL-nya digabung jadi satu polis Renewal. */
   mergedTypes: { policyNo: string; baru: number; renewal: number }[]
+  /**
+   * No. polis induk yang tidak ada di sistem maupun di file, dengan jumlah perubahannya. Perubahannya
+   * ikut `drafts` bila `acceptMissingParents`, selain itu gagal.
+   */
+  missingParents: { policyNo: string; changes: number }[]
   /** Kesalahan per baris ("Baris N: ..."); polisnya tidak ikut disimpan. */
   errors: string[]
   /**
@@ -395,6 +423,10 @@ export function matchPaymentModel(
     indirect || /\blch\b/.test(wanted) ? "via_lch" : /\b(direct|langsung)\b/.test(wanted) ? "direct" : null
   return alias && models.some((m) => m.code === alias) ? alias : null
 }
+
+/** Pilihan Master Data dengan nama yang sama, tanpa membedakan huruf besar, titik, dan koma. */
+const matchName = <T extends { name: string }>(text: string, options: readonly T[] | undefined) =>
+  options?.find((o) => looseName(o.name) === looseName(text)) ?? null
 
 const paymentModelChoices = (models: readonly { name: string }[]) =>
   models.length ? models.map((m) => m.name).join(" atau ") : "isi daftarnya di Master Data"
@@ -527,6 +559,8 @@ interface ParsedRow {
   currency: string
   /** Kode lookup payment_model, lihat `matchPaymentModel`. */
   paymentModel: string | null
+  cobOjkClassId: string | null
+  placementLocationId: string | null
   /** Bulan produksi "YYYY-MM" dari year's dan bulan prod LCH, kosong = otomatis. */
   productionMonth: string | null
   start: string
@@ -581,6 +615,7 @@ export function policiesFromRows(
     skipped: [],
     duplicateRows: [],
     mergedTypes: [],
+    missingParents: [],
     errors: [],
     rowErrors: [],
     fileErrors,
@@ -652,6 +687,9 @@ export function policiesFromRows(
   const currencies = new Set(context.currencies.map((c) => c.toUpperCase()))
   const existingByNo = new Map(context.policies.map((p) => [p.policyNo.toLowerCase(), p]))
   const policyNoById = new Map(context.policies.map((p) => [p.id, p.policyNo]))
+  /** No. polis induk record yang sudah ada: dari tautannya, atau teksnya bila induknya belum ada di sistem. */
+  const parentNoOf = (p: ExistingPolicy) =>
+    (p.parentPolicyId ? policyNoById.get(p.parentPolicyId) : isChange(p.type) ? p.previousPolicyNo : null) ?? null
   const mopNos = new Set((context.mopPolicyNos ?? []).map((no) => no.toLowerCase()))
   // Nomor yang sudah ada dilewati sebelum isian lain diperiksa, supaya file yang sama bisa diupload ulang.
   const skippedByNo = new Map<string, { rows: number[]; policyNo: string }>()
@@ -684,8 +722,7 @@ export function policiesFromRows(
   /** Nomor ini sudah tercatat sebagai perubahan bertipe sama di bawah polis induk ini. */
   const recorded = (no: string, type: PolicyType, parentNo: string) => {
     const p = existingByNo.get(no.toLowerCase())
-    const parent = p?.parentPolicyId ? policyNoById.get(p.parentPolicyId) : undefined
-    return p?.type === type && parent?.toLowerCase() === parentNo.toLowerCase()
+    return p?.type === type && parentNoOf(p)?.toLowerCase() === parentNo.toLowerCase()
   }
   /**
    * No. polis yang disimpan. Perubahan polis memakai nomor yang sudah tercatat di bawah polis induk
@@ -770,6 +807,19 @@ export function policiesFromRows(
         `Model Pembayaran Premi "${paymentText}" tidak ada di Master Data (${paymentModelChoices(context.paymentModels ?? [])})`
       )
     }
+    // 0 di Rekap LCH berarti kosong, sama dengan tanggal dan no. sertifikat.
+    const ojkText = isBlank(raw("ojkClass")) ? "" : text("ojkClass")
+    const ojkClass = ojkText ? matchName(ojkText, context.cobOjkClasses) : null
+    if (ojkText && !ojkClass) {
+      problems.push(`COB OJK "${ojkText}" tidak ada di Master Data > Klasifikasi OJK; tulis namanya persis`)
+    }
+    const locationText = isBlank(raw("placementLocation")) ? "" : text("placementLocation")
+    const location = locationText ? matchName(locationText, context.placementLocations) : null
+    if (locationText && !location) {
+      problems.push(
+        `Lokasi Penempatan "${locationText}" tidak ada di Master Data${context.placementLocations?.length ? ` (${context.placementLocations.map((l) => l.name).join(" atau ")})` : ""}`
+      )
+    }
 
     if ("error" in production) problems.push(production.error)
     if (productionMonth && !context.admin && context.today && isMonthClosed(productionMonth, context.today)) {
@@ -823,6 +873,8 @@ export function policiesFromRows(
       insurer,
       currency,
       paymentModel,
+      cobOjkClassId: ojkClass?.id ?? null,
+      placementLocationId: location?.id ?? null,
       productionMonth,
       start,
       end,
@@ -934,9 +986,30 @@ export function policiesFromRows(
   const draftNos = new Map(
     drafts.filter((d) => !isChange(d.type)).map((d) => [d.policyNo.toLowerCase(), d])
   )
+  // Baris pertama tiap polis Baru/Renewal di file ini, termasuk yang gagal.
+  const masterRows = new Map<string, number>()
+  heads.forEach((h, i) => {
+    const no = h.policyNoText.toLowerCase()
+    if (h.type && !isChange(h.type) && no && !masterRows.has(no)) masterRows.set(no, dataRows[i].row)
+  })
+  const missingParents = new Map<string, { policyNo: string; changes: number }>()
   const valid = drafts.filter((d) => {
     if (!d.parentPolicyNo) return true
-    const existing = existingByNo.get(d.parentPolicyNo.toLowerCase())
+    const parentKey = d.parentPolicyNo.toLowerCase()
+    const existing = existingByNo.get(parentKey)
+    const masterRow = masterRows.get(parentKey)
+    if (!existing && masterRow != null && !draftNos.has(parentKey)) {
+      fail(d.rows, `${d.policyNo}: polis induk ${d.parentPolicyNo} di baris ${masterRow} gagal; perbaiki polis induknya dulu`)
+      return false
+    }
+    if (!existing && masterRow == null) {
+      const entry = missingParents.get(parentKey) ?? { policyNo: d.parentPolicyNo, changes: 0 }
+      missingParents.set(parentKey, { ...entry, changes: entry.changes + 1 })
+      if (context.acceptMissingParents) {
+        d.parentAsText = true
+        return true
+      }
+    }
     if (d.type === "Deklarasi") {
       if (
         !existing ||
@@ -956,7 +1029,7 @@ export function policiesFromRows(
       }
       return true
     }
-    if (!existing && !draftNos.has(d.parentPolicyNo.toLowerCase())) {
+    if (!existing && !draftNos.has(parentKey)) {
       fail(
         d.rows,
         `${d.policyNo}: polis induk ${d.parentPolicyNo} belum ada di Policy Database; masukkan polisnya ke file ini (tipe NEW atau RENEWAL) atau catat dulu`
@@ -986,7 +1059,7 @@ export function policiesFromRows(
       premium: p.premium,
       insurer: p.insurer,
       slipPart: p.slipPart ?? null,
-      parent: p.parentPolicyId ? (policyNoById.get(p.parentPolicyId) ?? null) : null,
+      parent: parentNoOf(p),
     })),
     ...valid.map((d) => ({
       policyNo: d.policyNo,
@@ -1013,6 +1086,7 @@ export function policiesFromRows(
     skipped,
     duplicateRows,
     mergedTypes,
+    missingParents: [...missingParents.values()],
     errors: mergeRowErrors(errors),
     rowErrors: [...rowMessages.entries()]
       .sort((a, b) => a[0] - b[0])
@@ -1125,6 +1199,12 @@ function repeatIssues(group: readonly ParsedRow[]): {
   return { issues: [...issues.values()].sort((a, b) => a.row - b.row), repeats }
 }
 
+/** Isian yang sama di semua baris polis, null bila semua kosong, undefined bila isinya berbeda. */
+function oneValue(values: readonly (string | null)[]): string | null | undefined {
+  const filled = new Set(values.filter((v): v is string => v != null))
+  return filled.size > 1 ? undefined : ([...filled][0] ?? null)
+}
+
 /**
  * Satu polis dari baris-barisnya: panel asuransi dengan share dari premi, persen brokerage dan fee
  * dari nilai komisi dan EF, serta pendapatan dan beban lain. Mengembalikan pesan bila nilainya tidak
@@ -1229,6 +1309,12 @@ function draftFromGroup(group: readonly ParsedRow[]): Omit<PolicyImportDraft, "c
   const premiumInstallments = type === "Baru" || type === "Renewal" ? installmentSchedule(group) : []
   if (typeof premiumInstallments === "string") return premiumInstallments
 
+  const cobOjkClassId = oneValue(group.map((r) => r.cobOjkClassId))
+  const placementLocationId = oneValue(group.map((r) => r.placementLocationId))
+  if (cobOjkClassId === undefined || placementLocationId === undefined) {
+    return "COB OJK atau Lokasi Penempatan berbeda antar baris polis ini; satu polis satu isian"
+  }
+
   const cover = group.find((r) => r.coverText)?.coverText ?? ""
   const sumInsured = group.find((r) => r.sumInsured != null)?.sumInsured ?? 0
   if ((type === "Baru" || type === "Renewal") && sumInsured < 0) return "TSI polis baru dan renewal tidak boleh negatif"
@@ -1238,6 +1324,7 @@ function draftFromGroup(group: readonly ParsedRow[]): Omit<PolicyImportDraft, "c
     type,
     policyNo: first.policyNo,
     parentPolicyNo: first.parentPolicyNo,
+    parentAsText: false,
     previousPolicyNo:
       type === "Renewal" ? (group.find((r) => r.previousPolicyNo)?.previousPolicyNo.slice(0, 100) || null) : null,
     insuredName: first.insuredName,
@@ -1247,6 +1334,9 @@ function draftFromGroup(group: readonly ParsedRow[]): Omit<PolicyImportDraft, "c
       type === "Baru" || type === "Renewal"
         ? (group.find((r) => r.paymentModel)?.paymentModel ?? null)
         : null,
+    // Kosong di perubahan polis: Produksi OJK memakai isian polis induknya.
+    cobOjkClassId,
+    placementLocationId,
     premiumInstallments,
     productionMonth: first.productionMonth,
     cob: first.cob.label,
@@ -1445,6 +1535,7 @@ export function fillPolicyImportTemplate(wb: Workbook) {
     ["TSI", "Sum insured polis (100%, bukan bagian asuransi). Boleh kosong."],
     ["Model Pembayaran Premi", "Premi direct atau non direct, untuk NEW dan RENEWAL. Direct = klien membayar premi langsung ke asuransi; Non Direct = via rekening LCH. Tulis Direct atau Non Direct, atau nama Master Data > Model Pembayaran Premi (Via rekening LCH, Langsung ke asuransi). Boleh kosong. Endorsement, pembatalan, dan deklarasi mengikuti polis induknya."],
     ["No. Polis Sebelumnya", "Untuk RENEWAL: no. polis tahun lalu. Boleh kosong."],
+    ["COB OJK, Lokasi Penempatan", "Dasar laporan Produksi OJK: nama di Master Data > Klasifikasi OJK (misalnya Pengangkutan) dan lokasi penempatan (Dalam Negeri atau Luar Negeri). Boleh kosong: polis NEW dan RENEWAL diisi nanti di form polis, dan endorsement, pembatalan, serta deklarasi memakai isian polis induknya. Semua baris satu polis harus sama."],
     ["Instl", "Nomor cicilan (1, 2, …) bila satu polis di satu asuransi ditulis beberapa baris per cicilan; nilainya dijumlah. Kosong = satu baris untuk seluruh premi."],
     ["Jatuh Tempo Cicilan", `Tanggal jatuh tempo cicilan di kolom Instl, format seperti sdate. Polis NEW dan RENEWAL dengan 2 sampai ${MAX_INSTALLMENTS} cicilan tersimpan sebagai premi installment: persen tiap cicilan dari premi setelah diskon cicilan itu, sehingga Rekap Produksi menulis cicilan dan jatuh temponya seperti file. Isi jatuh tempo semua cicilan dengan tanggal yang sama di setiap asuransi dan sertifikat, urut dari cicilan pertama. Kosong semua = premi dibayar sekaligus, seperti sebelumnya. Diabaikan untuk endorsement, pembatalan, deklarasi, dan polis dengan satu cicilan.`],
     ["Premium_Gross_OC", "Premi bagian asuransi ini dalam mata uang polis. Pengembalian premi negatif."],
@@ -1455,7 +1546,7 @@ export function fillPolicyImportTemplate(wb: Workbook) {
     ["Kolom beban", "EXPENSE-COMMISIONS_OC, MARKETING-CASHBACK_OC, MARKETING-REFERRAL FEE_OC, MARKETING-PREMI BEBAN LCH_OC, dan MARKETING-DISCOUNT BEBAN LCH_OC ditulis positif. Discount beban LCH hanya untuk NEW, RENEWAL, dan deklarasi MOP."],
     ["Baris kedua", "Baris dengan sertifikat atau cicilan yang sama persis dengan baris sebelumnya adalah dobel: tidak dihitung dan ditandai. Tanpa CERTIFICATENO dan Instl, baris kembar ditandai dan polisnya tidak disimpan, karena tidak bisa dibedakan dari cicilan; yang nilainya beda perlu digabung. EF ditulis di EF_OC baris yang sama, bukan baris sendiri di Commission_OC."],
     ["Dobel", "No. polis yang sudah ada di Policy Database dilewati. Polis yang isinya sama dengan polis lain (tipe, tertanggung, COB, asuransi, periode, mata uang, premi) tetap disimpan dan ditandai Dobel? di Report Operational."],
-    ["Polis induk", "Polis induk endorsement dan pembatalan harus sudah ada di Policy Database atau ada di file yang sama. Deklarasi hanya di bawah polis MOP dari slip open cover yang sudah ada."],
+    ["Polis induk", "Polis induk endorsement dan pembatalan harus sudah ada di Policy Database atau ada di file yang sama. Deklarasi hanya di bawah polis MOP dari slip open cover yang sudah ada. Untuk polis induk yang terbit sebelum sistem dipakai, centang \"Simpan juga yang polis induknya belum ada\" di dialog upload: no. polis induknya dicatat sebagai teks. Periksa nomornya dulu."],
     ["Batas", `Maksimal ${POLICY_IMPORT_LIMIT.toLocaleString("id-ID")} baris per file.`],
   ]
   help.addRow(["Kolom", "Isi"]).font = { bold: true }

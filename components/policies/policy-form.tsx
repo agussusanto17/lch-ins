@@ -94,7 +94,7 @@ import {
   openCoverRateText,
   usesOpenCover,
 } from "@/lib/open-cover"
-import { parentPolicyIssue, parentPolicyLabel } from "@/lib/policy-parent"
+import { parentPolicyIssue, parentPolicyLabel, unlinkedParentNo } from "@/lib/policy-parent"
 import { cancellationSuggestion } from "@/lib/policy-cancellation"
 import { isProvisionalPolicyNo, policyFieldsFromSlip } from "@/lib/policy-from-slip"
 import {
@@ -189,6 +189,7 @@ function withProrataPremium(d: Draft): Draft {
 
 const schema = z
   .object({
+    id: z.string().nullable(),
     policyNo: requiredText("No. polis"),
     type: z.enum(POLICY_TYPES as [PolicyType, ...PolicyType[]]),
     parentPolicyId: z.string().nullable(),
@@ -245,8 +246,9 @@ const schema = z
           : "Tanggal berakhir tidak boleh sebelum tanggal mulai",
       })
     }
-    // Renewal boleh tanpa polis di sistem asal nomornya diisi.
-    const parentIssue = parentPolicyIssue(d)
+    // Renewal boleh tanpa polis di sistem asal nomornya diisi; begitu juga perubahan polis dari upload
+    // yang polis induknya belum ada di sistem.
+    const parentIssue = parentPolicyIssue(d, d.id != null)
     if (parentIssue) {
       ctx.addIssue({ code: "custom", path: ["parentPolicyId"], message: parentIssue })
     }
@@ -409,6 +411,8 @@ export function PolicyForm({
       value: s.id,
     }))
   const needsParent = POLICY_TYPES_WITH_PARENT.includes(draft.type)
+  // Dari upload: no. polis induk yang belum ada di sistem (tim finance LCH, 23 Desember 2026).
+  const unlinkedNo = policy ? unlinkedParentNo(draft) : null
   const parentPolicy = draft.parentPolicyId
     ? (policies.find((p) => p.id === draft.parentPolicyId) ?? null)
     : null
@@ -924,7 +928,7 @@ export function PolicyForm({
               className="sm:col-span-2"
               label={parentPolicyLabel(draft.type)}
               // Renewal boleh diganti nomor polis sebelumnya di bawah.
-              required={draft.type !== "Renewal"}
+              required={draft.type !== "Renewal" && !unlinkedNo}
               items={parentItems}
               value={draft.parentPolicyId}
               onValueChange={fromParent}
@@ -933,7 +937,9 @@ export function PolicyForm({
               description={
                 draft.type === "Renewal"
                   ? "Data dan periode baru mengikuti polis sebelumnya. Belum ada di sistem? Isi nomornya di bawah."
-                  : "Tertanggung, asuransi, dan share mengikuti polis ini."
+                  : unlinkedNo
+                    ? `No. polis induk dari upload: ${unlinkedNo}, belum ada di sistem. Pilih polisnya bila sudah tercatat.`
+                    : "Tertanggung, asuransi, dan share mengikuti polis ini."
               }
             />
           ) : null}

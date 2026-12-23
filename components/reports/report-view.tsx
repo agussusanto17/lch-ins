@@ -48,6 +48,7 @@ import {
 } from "@/lib/data"
 import { yearMonth } from "@/lib/date"
 import type { ExportColumn } from "@/lib/export"
+import { unlinkedParentNo } from "@/lib/policy-parent"
 import { duplicateFlags } from "@/lib/production-duplicates"
 import { customRange, rangeDays } from "@/lib/report-range"
 import {
@@ -254,7 +255,7 @@ export function ReportView({
       premium: p.premium,
       insurer: p.insurer,
       slipPart: p.slipPart,
-      parent: p.parentPolicyId,
+      parent: p.parentPolicyId ?? unlinkedParentNo(p),
     }))
   )
   const duplicateOf = new Map(policies.map((p, i) => [p.id, flags[i]]))

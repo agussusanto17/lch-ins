@@ -71,3 +71,39 @@ test("bagian PAR dan EQVET, perubahan polis induk berbeda, dan premi berbeda tid
     ["", ""]
   )
 })
+
+test("sertifikat berbeda di polis induk yang sama bukan dobel walau isinya sama", () => {
+  // Harry, 4 Desember 2026: "premi sama tapi no sertifikat berbeda kok dibilang dobel ya".
+  const cargo = { type: "Deklarasi", parent: "MOP/1", cob: "Marine Cargo" }
+  assert.deepEqual(
+    duplicateFlags([item({ ...cargo, policyNo: "000101" }), item({ ...cargo, policyNo: "000102" })]),
+    ["", ""]
+  )
+  assert.deepEqual(
+    duplicateFlags([item({ ...cargo, policyNo: "000101" }), item({ ...cargo, policyNo: "000101" })]),
+    ["DOBEL? No. polis sama dipakai 2 data", "DOBEL? No. polis sama dipakai 2 data"]
+  )
+  const change = { type: "Endorsement", parent: "P/1" }
+  assert.deepEqual(
+    duplicateFlags([
+      item({ ...change, policyNo: "P/1/000001/END/2026-01" }),
+      item({ ...change, policyNo: "P/1/000002/END/2026-01" }),
+    ]),
+    ["", ""]
+  )
+  // Sertifikat yang sama di dua bulan, dan endorsement bernomor slip, tetap dicek isinya.
+  assert.deepEqual(
+    duplicateFlags([
+      item({ ...change, policyNo: "P/1/000001/END/2026-01" }),
+      item({ ...change, policyNo: "P/1/000001/END/2026-02" }),
+      item({ ...change, policyNo: "001/ES/2026" }),
+      item({ ...change, policyNo: "002/ES/2026" }),
+    ]),
+    [
+      "DOBEL? isi sama dengan P/1/000001/END/2026-02",
+      "DOBEL? isi sama dengan P/1/000001/END/2026-01",
+      "DOBEL? isi sama dengan 002/ES/2026",
+      "DOBEL? isi sama dengan 001/ES/2026",
+    ]
+  )
+})

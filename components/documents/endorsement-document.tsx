@@ -95,7 +95,10 @@ export function EndorsementDocument({ data }: { data: EndorsementSlipData }) {
 
   const rows: Row[] = [
     { label: "Endorsement No.", value: endorsementNo(data.attachmentSeq) },
-    { label: "Attaching to and forming part of Policy No.", value: parent?.policyNo ?? "—" },
+    {
+      label: "Attaching to and forming part of Policy No.",
+      value: parent?.policyNo ?? policy.previousPolicyNo ?? "—",
+    },
     { label: "Name of Insured", value: policy.insuredName },
     ...(data.address
       ? [

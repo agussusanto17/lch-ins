@@ -10,6 +10,7 @@ import {
   systemValueFromRow,
 } from "@/lib/form-options"
 import { prisma } from "@/lib/prisma"
+import { unlinkedParentNo } from "@/lib/policy-parent"
 import { cleanInstallments } from "@/lib/premium-installments"
 import { monthOf, monthStartIso } from "@/lib/production-cutoff"
 import { recapAccount, recapObject, type RecapPolicy } from "@/lib/production-recap"
@@ -194,7 +195,8 @@ function toRecapPolicy(
   const parentType = parent ? systemValueFromRow(POLICY_TYPE_CODES, parent.policyType, "Baru") : null
   return {
     policyNo: row.policyNo,
-    parentPolicyNo: parent?.policyNo ?? null,
+    // Polis induk yang belum ada di sistem tetap ditulis dari nomornya di file upload.
+    parentPolicyNo: parent?.policyNo ?? unlinkedParentNo({ ...row, type }),
     openCoverMaster:
       Boolean(row.placingSlip?.openCover) && (type === "Baru" || type === "Renewal"),
     slipNo: row.placingSlip?.slipNo ?? null,
