@@ -92,6 +92,7 @@ export const AFTER_CUTOFF_FIELDS = [
   "grouping insured",
   "klasifikasi OJK",
   "lokasi penempatan",
+  "source",
   "model pembayaran premi",
   "polis nota EF MAG",
   "penerima referral fee",

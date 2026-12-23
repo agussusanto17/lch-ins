@@ -212,6 +212,7 @@ const CONTEXT: PolicyImportContext = {
   cobs: [{ id: "cob-01", code: "01", label: "Property", covers: [], deductibles: [] }] as unknown as CobOption[],
   insurers: [MAG, "PT Asuransi Astra Buana"],
   currencies: ["IDR", "USD"],
+  sources: [{ id: "src-id", code: "LCH-ID", name: "PT. LCH Insurance Brokers" }],
   clients: [],
   policies: [],
 }

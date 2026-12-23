@@ -372,7 +372,7 @@ export function fillMomReport(
   const periodText =
     `Periode ${dateShort(period.start)} s/d ${dateShort(period.end)} dibanding ` +
     `${dateShort(previousYearDate(period.start))} s/d ${dateShort(previousYearDate(period.end))}, ` +
-    "berdasarkan tanggal mulai polis."
+    "berdasarkan bulan produksi (cut off tanggal 5)."
 
   ws.getColumn("A").width = 14
   for (let c = 2; c <= 24; c++) ws.getColumn(c).width = 16

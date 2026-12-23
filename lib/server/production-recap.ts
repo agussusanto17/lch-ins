@@ -40,6 +40,7 @@ const recapInclude = {
       efNotePolicyId: true,
       cobOjkClass: { select: { name: true } },
       placementLocation: { select: { name: true } },
+      source: { select: { code: true, name: true } },
       paymentModel: { select: { name: true } },
       policyType: { select: { code: true, name: true } },
       parentPolicy: {
@@ -47,6 +48,7 @@ const recapInclude = {
           groupingInsured: true,
           cobOjkClass: { select: { name: true } },
           placementLocation: { select: { name: true } },
+          source: { select: { code: true, name: true } },
           paymentModel: { select: { name: true } },
         },
       },
@@ -67,6 +69,7 @@ const recapInclude = {
   },
   cobOjkClass: { select: { name: true } },
   placementLocation: { select: { name: true } },
+  source: { select: { code: true, name: true } },
   paymentModel: { select: { name: true } },
   insurers: {
     select: {
@@ -193,6 +196,14 @@ function toRecapPolicy(
   const parent = row.parentPolicy
   const type = systemValueFromRow(POLICY_TYPE_CODES, row.policyType, "Baru")
   const parentType = parent ? systemValueFromRow(POLICY_TYPE_CODES, parent.policyType, "Baru") : null
+  // Source slip, lalu isian polis dari upload atau form (tim finance LCH, 23 Desember 2026) atau polis
+  // induknya. Selain itu Source cabang kliennya.
+  const source =
+    row.placingSlip?.source ??
+    row.source ??
+    parent?.source ??
+    parent?.parentPolicy?.source ??
+    branchSource(row.client?.branch?.code)
   return {
     policyNo: row.policyNo,
     // Polis induk yang belum ada di sistem tetap ditulis dari nomornya di file upload.
@@ -209,9 +220,8 @@ function toRecapPolicy(
     clientCodes: Object.fromEntries(
       (row.client?.insurerCodes ?? []).map((c) => [c.insurer.name, c.code])
     ),
-    // Slip tanpa Source (atau polis tanpa slip) memakai Source cabang kliennya.
-    sourceCode: (row.placingSlip?.source ?? branchSource(row.client?.branch?.code))?.code ?? null,
-    sourceName: (row.placingSlip?.source ?? branchSource(row.client?.branch?.code))?.name ?? null,
+    sourceCode: source?.code ?? null,
+    sourceName: source?.name ?? null,
     cobCode: row.cob.code,
     cobName: row.cob.name,
     coverCode: row.coverType?.code ?? null,

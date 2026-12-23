@@ -151,6 +151,7 @@ function toPolicyRecord(
     endorsementSeq: row.endorsementSeq,
     cobOjkClassId: row.cobOjkClassId,
     placementLocationId: row.placementLocationId,
+    sourceId: row.sourceId,
     paymentModelId: row.paymentModelId,
     efNotePolicyId: row.efNotePolicyId,
     groupingInsured: row.groupingInsured ?? "",
@@ -206,6 +207,7 @@ function auditSnapshot(p: PolicyRecord) {
     endorsementSeq: p.endorsementSeq,
     cobOjkClassId: p.cobOjkClassId,
     placementLocationId: p.placementLocationId,
+    sourceId: p.sourceId ?? null,
     paymentModelId: p.paymentModelId ?? null,
     efNotePolicyId: p.efNotePolicyId ?? null,
     groupingInsured: p.groupingInsured,
@@ -411,6 +413,8 @@ async function policyData(tx: Tx, input: PolicyInput) {
     riskLocation: input.riskLocation.trim() || null,
     cobOjkClassId: await findCobOjkClassId(tx, input.cobOjkClassId),
     placementLocationId: await findPlacementLocationId(tx, input.placementLocationId),
+    // Polis dari slip memakai Source slipnya dan tidak mengirim isian ini.
+    sourceId: await findSourceId(tx, input.sourceId),
     // Via LCH atau langsung ke asuransi, di polis Baru dan Renewal; perubahan dan deklarasi
     // mengikuti polis induknya di report (Harry, 4 Desember 2026).
     paymentModelId:
@@ -446,6 +450,14 @@ async function findPlacementLocationId(tx: Tx, id: string | null | undefined) {
     select: { id: true },
   })
   if (!row) throw new Error("Lokasi penempatan tidak ditemukan di master data.")
+  return row.id
+}
+
+/** Undefined membiarkan nilai tersimpan, untuk pemanggil yang tidak mengirimnya. */
+async function findSourceId(tx: Tx, id: string | null | undefined) {
+  if (!id) return id === undefined ? undefined : null
+  const row = await tx.source.findUnique({ where: { id }, select: { id: true } })
+  if (!row) throw new Error("Source tidak ditemukan di master data.")
   return row.id
 }
 
@@ -1048,6 +1060,7 @@ async function afterCutoffData(tx: Tx, input: PolicyInput, before: PolicyRecord)
     policyNo,
     cobOjkClassId: await findCobOjkClassId(tx, input.cobOjkClassId),
     placementLocationId: await findPlacementLocationId(tx, input.placementLocationId),
+    sourceId: await findSourceId(tx, input.sourceId),
     paymentModelId:
       type === "Baru" || type === "Renewal" ? await findPaymentModelId(tx, input.paymentModelId) : null,
     efNotePolicyId,

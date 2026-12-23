@@ -754,6 +754,11 @@ export interface Policy {
   cobOjkClassId?: string | null
   placementLocationId?: string | null
   /**
+   * Source (entitas LCH) polis tanpa placing slip, dari upload Per Polis atau form polis (tim finance
+   * LCH, 23 Desember 2026); kosong = ikut polis induk, lalu cabang klien.
+   */
+  sourceId?: string | null
+  /**
    * Pembayaran premi: lookup payment_model (via rekening LCH atau langsung ke asuransi). Diisi di
    * polis Baru dan Renewal; perubahan dan deklarasi mengikuti polis induk (Harry, 4 Desember 2026).
    */

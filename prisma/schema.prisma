@@ -822,6 +822,7 @@ model Source {
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   placingSlips PlacingSlip[]
+  policies     Policy[]
 
   @@map("sources")
 }
@@ -1599,6 +1600,10 @@ model Policy {
   cobOjkClassId       String?  @map("cob_ojk_class_id") @db.Uuid
   /// lookup placement_location: Dalam Negeri, Luar Negeri.
   placementLocationId String?  @map("placement_location_id") @db.Uuid
+  /// Entitas LCH untuk polis tanpa placing slip, dari kolom Group New Source Rev upload atau form
+  /// polis (tim finance LCH, 23 Desember 2026). Kosong berarti ikut polis induk, lalu cabang klien.
+  /// Polis dari slip memakai Source slipnya.
+  sourceId            String?  @map("source_id") @db.Uuid
   /// lookup payment_model: premi dibayar klien via rekening LCH atau langsung ke asuransi (Harry,
   /// 4 Desember 2026). Diisi di polis Baru dan Renewal; endorsement, pembatalan, dan deklarasi
   /// mengikuti polis induknya. Kosong berarti belum diisi.
@@ -1619,6 +1624,7 @@ model Policy {
 
   cobOjkClass       CobOjkClass?    @relation(fields: [cobOjkClassId], references: [id])
   placementLocation LookupValue?    @relation("placement_location", fields: [placementLocationId], references: [id])
+  source            Source?         @relation(fields: [sourceId], references: [id])
   paymentModel      LookupValue?    @relation("policy_payment_model", fields: [paymentModelId], references: [id])
   placingSlip       PlacingSlip?    @relation(fields: [placingSlipId], references: [id])
   client            Client?         @relation(fields: [clientId], references: [id])
