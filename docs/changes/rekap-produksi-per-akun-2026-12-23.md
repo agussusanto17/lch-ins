@@ -2,7 +2,7 @@
 
 - **Tanggal:** 2026-12-23
 - **Branch:** `feat/rekap-per-akun`
-- **PR:** #<nomor>
+- **PR:** #375
 - **Dikerjakan oleh:** Agus Susanto dengan Claude Code
 
 ## Latar belakang
