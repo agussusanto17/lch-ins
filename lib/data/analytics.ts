@@ -4,6 +4,8 @@ import {
   grossPremium,
   magCommissionVatFor,
   policyAdditionalDiscount,
+  policyIdr,
+  type PolicyCurrency,
   toIdr,
 } from "../calc"
 import { policyStatus } from "./policy-status"
@@ -19,21 +21,22 @@ import type { Claim, Client, PlacingSlip, Policy, SecurityPanelRow } from "./typ
  * Gross Premium polis dalam IDR: total premi sebelum diskon, brokerage, dan additional fee (Team
  * LCH, 19 November 2026). Dipakai Dashboard, report, Policy Database, dan pengingat renewal.
  */
-export function premiumIdr(p: { premium: number; currency: string }) {
-  return toIdr(grossPremium(p), p.currency)
+export function premiumIdr(p: PolicyCurrency & { premium: number }) {
+  return policyIdr(grossPremium(p), p)
 }
 
 /**
  * Brokerage dalam IDR sebelum PPN, dari premi sebelum diskon (sejalan batas OJK brokerage +
  * diskon). Incl. VAT: persen ÷ 1,022, sama dengan placing (22 November 2026).
  */
-export function brokerageIdr(p: {
-  premium: number
-  currency: string
-  brokeragePct: number
-  includeVat?: boolean
-}) {
-  return beforeVat((toIdr(p.premium, p.currency) * p.brokeragePct) / 100, p.includeVat)
+export function brokerageIdr(
+  p: PolicyCurrency & {
+    premium: number
+    brokeragePct: number
+    includeVat?: boolean
+  }
+) {
+  return beforeVat((policyIdr(p.premium, p) * p.brokeragePct) / 100, p.includeVat)
 }
 
 /**
@@ -41,39 +44,41 @@ export function brokerageIdr(p: {
  * November 2026), ditambah admin cost dan stamp duty bila polis dibayar penuh LCH. Tidak
  * mengurangi premi ke asuransi; polis tanpa additional discount 0.
  */
-export function additionalDiscountIdr(p: {
-  premium: number
-  currency: string
-  discountAmount?: number
-  additionalDiscountPct?: number
-  adminCost?: number
-  stampDuty?: number
-}) {
-  return toIdr(policyAdditionalDiscount(p), p.currency)
+export function additionalDiscountIdr(
+  p: PolicyCurrency & {
+    premium: number
+    discountAmount?: number
+    additionalDiscountPct?: number
+    adminCost?: number
+    stampDuty?: number
+  }
+) {
+  return policyIdr(policyAdditionalDiscount(p), p)
 }
 
 /**
  * Additional fee polis dalam IDR sebelum PPN (fee incl. VAT × 97,8%, sheet TARIF EF; EF MAG = fee −
  * PPN komisi, sesuai produksi MAG); polis tanpa fee 0.
  */
-export function feeIdr(p: {
-  additionalFee?: number
-  currency: string
-  premium?: number
-  brokeragePct?: number
-  includeVat?: boolean
-  insurers?: readonly Pick<
-    SecurityPanelRow,
-    "share" | "additionalFeePct" | "additionalFeeIncludeVat" | "feeSubAccountCode"
-  >[]
-}) {
+export function feeIdr(
+  p: PolicyCurrency & {
+    additionalFee?: number
+    premium?: number
+    brokeragePct?: number
+    includeVat?: boolean
+    insurers?: readonly Pick<
+      SecurityPanelRow,
+      "share" | "additionalFeePct" | "additionalFeeIncludeVat" | "feeSubAccountCode"
+    >[]
+  }
+) {
   const brokerage = { pct: p.brokeragePct ?? 0, includeVat: p.includeVat }
   const inside =
     p.premium != null
       ? additionalFeeVatFor(p.premium, p.insurers) +
         magCommissionVatFor(p.premium, p.insurers, brokerage)
       : 0
-  return toIdr((p.additionalFee ?? 0) - inside, p.currency)
+  return policyIdr((p.additionalFee ?? 0) - inside, p)
 }
 
 /** Polis yang masih berjalan pada tanggal tertentu: belum berakhir dan tidak dibatalkan. */
@@ -108,7 +113,7 @@ export function computeTotals(
     totalPremium: active.reduce((a, p) => a + premiumIdr(p), 0),
     totalBrokerage: active.reduce((a, p) => a + brokerageIdr(p), 0),
     totalSumInsured: active.reduce(
-      (a, p) => a + toIdr(p.sumInsured, p.currency),
+      (a, p) => a + policyIdr(p.sumInsured, p),
       0
     ),
     claimValue: data.claims.reduce(
@@ -192,7 +197,7 @@ function groupPolicies(policies: Policy[], keyOf: (p: Policy) => string) {
     cur.brokerage += brokerageIdr(p)
     cur.fee += feeIdr(p)
     cur.additionalDiscount += additionalDiscountIdr(p)
-    cur.sumInsured += toIdr(p.sumInsured, p.currency)
+    cur.sumInsured += policyIdr(p.sumInsured, p)
     cur.policies += 1
     map.set(key, cur)
   }

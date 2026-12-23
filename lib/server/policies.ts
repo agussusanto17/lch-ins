@@ -119,6 +119,7 @@ function toPolicyRecord(
     expiryDate: isoDate(row.expiryDate),
     productionMonth: monthOf(isoDate(row.productionMonth)),
     currency: row.currencyCode,
+    exchangeRate: row.exchangeRate == null ? null : Number(row.exchangeRate),
     sumInsured: Number(row.sumInsured),
     premium: Number(row.premium),
     discountAmount: Number(row.discountAmount),
@@ -179,6 +180,7 @@ function auditSnapshot(p: PolicyRecord) {
     inceptionDate: p.inceptionDate,
     expiryDate: p.expiryDate,
     productionMonth: p.productionMonth ?? null,
+    exchangeRate: p.exchangeRate ?? null,
     sumInsured: p.sumInsured,
     premium: p.premium,
     discountAmount: p.discountAmount ?? 0,
@@ -362,6 +364,9 @@ async function policyData(tx: Tx, input: PolicyInput) {
     inceptionDate: new Date(input.inceptionDate),
     expiryDate: new Date(input.expiryDate),
     currencyCode: input.currency,
+    // Kurs dari kolom rate upload. Form polis tidak mengirimnya, jadi undefined membiarkan nilai
+    // tersimpan; `updatePolicy` menghapusnya bila mata uangnya diganti.
+    exchangeRate: input.exchangeRate,
     sumInsured: input.sumInsured,
     premium,
     discountAmount,
@@ -1139,7 +1144,12 @@ export async function updatePolicy(
           : productionMonthFor(input.inceptionDate, today)
       await tx.policy.update({
         where: { id },
-        data: { ...(await checkedPolicyData(tx, input, id)), productionMonth: monthDate(productionMonth) },
+        data: {
+          ...(await checkedPolicyData(tx, input, id)),
+          productionMonth: monthDate(productionMonth),
+          // Kurs upload hanya berlaku untuk mata uang di file.
+          ...(input.currency !== before.currency ? { exchangeRate: null } : {}),
+        },
       })
       await writeInsurers(tx, id, input)
       await syncParticipantChanges(tx, id, before, input)

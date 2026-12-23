@@ -667,6 +667,11 @@ export interface Policy {
    */
   productionMonth?: string
   currency: string
+  /**
+   * Kurs ke Rupiah dari kolom rate upload Per Polis (tim finance LCH, 23 Desember 2026); kosong =
+   * kurs tetap report, lihat `policyRate`.
+   */
+  exchangeRate?: number | null
   sumInsured: number
   /** Tambahan premi positif, pengembalian premi negatif (endorsement dan pembatalan). */
   premium: number

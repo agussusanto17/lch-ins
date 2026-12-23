@@ -136,6 +136,7 @@ export async function importPolicyDrafts(
       inceptionDate: d.inceptionDate,
       expiryDate: d.expiryDate,
       currency: d.currency,
+      exchangeRate: d.exchangeRate,
       sumInsured: d.sumInsured,
       premium: d.premium,
       discountAmount: d.discountAmount,

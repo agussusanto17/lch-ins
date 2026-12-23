@@ -33,7 +33,7 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { grossPremium, toIdr } from "@/lib/calc"
+import { grossPremium, policyIdr, toIdr } from "@/lib/calc"
 import {
   breakdownByCob,
   breakdownByInsurer,
@@ -287,7 +287,7 @@ export function ReportView({
   const totalFee = policies.reduce((a, p) => a + feeIdr(p), 0)
   const totalAdditionalDiscount = policies.reduce((a, p) => a + additionalDiscountIdr(p), 0)
   const totalSumInsured = policies.reduce(
-    (a, p) => a + toIdr(p.sumInsured, p.currency),
+    (a, p) => a + policyIdr(p.sumInsured, p),
     0
   )
   const claimValue = claims.reduce(

@@ -1143,6 +1143,11 @@ export function PolicyForm({
               items={currencyItems}
               value={draft.currency}
               onValueChange={(v) => set({ currency: v })}
+              description={
+                policy?.exchangeRate && draft.currency === policy.currency
+                  ? `Kurs di report ${num(policy.exchangeRate, 0, 6)}, dari upload.`
+                  : undefined
+              }
             />
           </fieldset>
           <fieldset disabled={(slipLocked && !openCoverSlip) || productionLocked} className="contents">

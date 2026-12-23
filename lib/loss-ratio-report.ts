@@ -9,7 +9,7 @@
  *
  * Nilainya bagian tiap asuransi sesuai share. Klaim memakai nilai disetujui/dibayar + adjuster
  * fee − salvage, tanpa klaim Rejected, sama dengan loss ratio polis di form klaim (MoM poin 13).
- * Semua nilai dalam IDR dengan kurs tetap report.
+ * Semua nilai dalam IDR: polis memakai `policyRate`, klaim kurs tetap report.
  *
  * Workbook Loss Ratio per Asuransi mengikuti Excel "Produksi Lestari Cipta Hokindo all COB" dari
  * MAG (Agus, 18 Desember 2026): Data Produksi, Sum Produksi, Klaim, dan Sum Klaim untuk tahun
@@ -17,7 +17,7 @@
  */
 import type { Borders, Fill, Workbook, Worksheet } from "exceljs"
 
-import { BROKERAGE_VAT_RATE, beforeVat, feeBeforeVat, FX, magCommissionVat, roundCents } from "./calc"
+import { BROKERAGE_VAT_RATE, beforeVat, feeBeforeVat, FX, magCommissionVat, policyRate, roundCents } from "./calc"
 import type { ClaimStatRow } from "./claim-statistics"
 import type { ClaimStatus, PolicyType } from "./data/types"
 import { dateShort, MONTH_NAMES_ID, MONTH_NAMES_SHORT } from "./format"
@@ -50,6 +50,8 @@ export interface LrPolicy {
   /** Grouping insured, atau nama klien/tertanggung bila kosong. */
   account: string
   currency: string
+  /** Kurs ke Rupiah dari upload; kosong = kurs tetap report, lihat `policyRate`. */
+  exchangeRate?: number | null
   premium: number
   discount: number
   brokeragePct: number
@@ -157,7 +159,7 @@ export function claimIncurred(c: LrClaim, fx: Record<string, number> = FX) {
 
 /** Bagian premi, BF, diskon, dan EF satu asuransi dari satu polis, dalam IDR. */
 export function policyShare(p: LrPolicy, ins: LrInsurerShare, fx: Record<string, number> = FX) {
-  const rate = fx[p.currency] ?? 1
+  const rate = policyRate(p, fx)
   const part = (p.premium * ins.share) / 100
   // Brokerage dan EF sebelum PPN, PPN-nya terpisah (Agus dan Harry, 22 November 2026).
   const brokerage = beforeVat((part * p.brokeragePct) / 100, p.includeVat) * rate
@@ -476,10 +478,12 @@ export function magAttachment(
     const detail = att.policies[p.id]
     // Polis induk MOP tanpa premi deposit tidak punya produksi, sama dengan Rekap Produksi.
     if (detail?.openCoverMaster && p.premium === 0) continue
-    const rate = fx[p.currency] ?? 1
+    const rate = policyRate(p, fx)
+    // Kurs 1: nilai dalam mata uang polis untuk kolom _OC.
+    const original = { ...p, exchangeRate: 1 }
     for (const ins of p.insurers) {
       if (!wanted(ins.insurer)) continue
-      const oc = roundedShare(p, ins, {})
+      const oc = roundedShare(original, ins, fx)
       const idr = roundedShare(p, ins, fx)
       production.push({
         insurer: ins.insurer,

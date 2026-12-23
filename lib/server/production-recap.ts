@@ -224,6 +224,7 @@ function toRecapPolicy(
     recordedDate: wibDate(row.createdAt),
     paidDate: row.premiumPaidDate ? isoDate(row.premiumPaidDate) : null,
     currency: row.currencyCode,
+    exchangeRate: row.exchangeRate == null ? null : Number(row.exchangeRate),
     premium: Number(row.premium),
     discount: Number(row.discountAmount),
     additionalDiscountPct: Number(row.additionalDiscountPct),

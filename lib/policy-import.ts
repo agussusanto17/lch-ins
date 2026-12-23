@@ -12,7 +12,7 @@
  */
 import type { Fill, Workbook, Worksheet } from "exceljs"
 
-import { roundCents } from "./calc"
+import { FX, roundCents } from "./calc"
 import type { Policy, PolicyType, PremiumInstallment } from "./data/types"
 import type { CobOption } from "./form-options"
 import { dateLong } from "./format"
@@ -53,6 +53,7 @@ type ColumnKey =
   | "cover"
   | "insurer"
   | "currency"
+  | "exchangeRate"
   | "object"
   | "sumInsured"
   | "previousPolicyNo"
@@ -118,6 +119,8 @@ const COLUMNS: readonly ColumnDef[] = [
   { key: "cover", names: ["toc"] },
   { key: "insurer", names: ["asuransi"], required: true },
   { key: "currency", names: ["currency"], required: true },
+  // Kurs per polis untuk semua report (tim finance LCH, 23 Desember 2026), lihat `parseRate`.
+  { key: "exchangeRate", names: ["rate"] },
   { key: "object", names: ["Object"] },
   { key: "sumInsured", names: ["TSI"] },
   { key: "previousPolicyNo", names: ["No. Polis Sebelumnya"] },
@@ -258,6 +261,8 @@ export interface PolicyImportDraft {
   inceptionDate: string
   expiryDate: string
   currency: string
+  /** Kurs ke Rupiah dari kolom rate; null = kurs tetap report, atau polis IDR. */
+  exchangeRate: number | null
   sumInsured: number
   riskLocation: string
   premium: number
@@ -462,6 +467,43 @@ export function matchPaymentModel(
   return alias && models.some((m) => m.code === alias) ? alias : null
 }
 
+const rateText = (n: number) => n.toLocaleString("id-ID", { maximumFractionDigits: 6 })
+
+/** Kurs tetap report selain IDR, misalnya "USD 16.200". */
+const REPORT_RATES = Object.entries(FX)
+  .filter(([code]) => code !== "IDR")
+  .map(([code, rate]) => `${code} ${rateText(rate)}`)
+  .join(", ")
+
+/**
+ * Kurs ke Rupiah dari kolom rate (tim finance LCH, 23 Desember 2026). Kosong atau 0 = kurs tetap
+ * report. Ditolak bila lebih dari dua kali atau kurang dari separuh kurs tetapnya: "16.786" yang
+ * terbaca 16,786 membuat nilai Rupiah polis itu seribu kali lebih kecil di semua report. Mata uang
+ * tanpa kurs tetap wajib diisi, karena tanpa kurs nilainya terhitung 1:1.
+ */
+export function parseRate(
+  value: unknown,
+  currency: string
+): { rate: number | null } | { error: string } {
+  const report = FX[currency]
+  if (isBlank(value)) {
+    return report
+      ? { rate: null }
+      : { error: `rate kosong; ${currency} tidak punya kurs tetap report, isi nilai Rupiah untuk 1 ${currency}` }
+  }
+  const rate = parseParticipantAmount(cellValue(value))
+  if (rate == null) return { error: "rate bukan angka" }
+  if (currency === "IDR") {
+    return rate === 1 ? { rate: null } : { error: `rate ${rateText(rate)} untuk IDR; isi 1 atau kosongkan` }
+  }
+  if (rate <= 0 || rate === 1 || (report && (rate > report * 2 || rate < report / 2))) {
+    return {
+      error: `rate ${rateText(rate)} untuk ${currency} tidak wajar${report ? ` (kurs tetap report ${rateText(report)})` : ""}; isi nilai Rupiah untuk 1 ${currency} tanpa pemisah ribuan`,
+    }
+  }
+  return { rate }
+}
+
 /** Pilihan Master Data dengan nama yang sama, tanpa membedakan huruf besar, titik, dan koma. */
 const matchName = <T extends { name: string }>(text: string, options: readonly T[] | undefined) =>
   options?.find((o) => looseName(o.name) === looseName(text)) ?? null
@@ -595,6 +637,8 @@ interface ParsedRow {
   coverText: string
   insurer: string
   currency: string
+  /** Kurs ke Rupiah, lihat `parseRate`. */
+  exchangeRate: number | null
   /** Kode lookup payment_model, lihat `matchPaymentModel`. */
   paymentModel: string | null
   cobOjkClassId: string | null
@@ -838,6 +882,8 @@ export function policiesFromRows(
     if (!currencies.has(currency)) {
       problems.push(currency ? `mata uang ${currency} tidak ada di Master Data` : "currency kosong")
     }
+    const exchange = currencies.has(currency) ? parseRate(raw("exchangeRate"), currency) : { rate: null }
+    if ("error" in exchange) problems.push(exchange.error)
     const paymentText = text("paymentModel")
     const paymentModel = matchPaymentModel(paymentText, context.paymentModels ?? [])
     if (paymentText && !paymentModel) {
@@ -910,6 +956,7 @@ export function policiesFromRows(
       coverText: text("cover"),
       insurer,
       currency,
+      exchangeRate: "rate" in exchange ? exchange.rate : null,
       paymentModel,
       cobOjkClassId: ojkClass?.id ?? null,
       placementLocationId: location?.id ?? null,
@@ -1233,8 +1280,8 @@ function repeatIssues(group: readonly ParsedRow[]): {
 }
 
 /** Isian yang sama di semua baris polis, null bila semua kosong, undefined bila isinya berbeda. */
-function oneValue(values: readonly (string | null)[]): string | null | undefined {
-  const filled = new Set(values.filter((v): v is string => v != null))
+function oneValue<T extends string | number>(values: readonly (T | null)[]): T | null | undefined {
+  const filled = new Set(values.filter((v): v is T => v != null))
   return filled.size > 1 ? undefined : ([...filled][0] ?? null)
 }
 
@@ -1347,6 +1394,8 @@ function draftFromGroup(group: readonly ParsedRow[]): Omit<PolicyImportDraft, "c
   if (cobOjkClassId === undefined || placementLocationId === undefined) {
     return "COB OJK atau Lokasi Penempatan berbeda antar baris polis ini; satu polis satu isian"
   }
+  const exchangeRate = oneValue(group.map((r) => r.exchangeRate))
+  if (exchangeRate === undefined) return "rate berbeda antar baris polis ini; satu polis satu kurs"
 
   const cover = group.find((r) => r.coverText)?.coverText ?? ""
   const sumInsured = group.find((r) => r.sumInsured != null)?.sumInsured ?? 0
@@ -1377,6 +1426,7 @@ function draftFromGroup(group: readonly ParsedRow[]): Omit<PolicyImportDraft, "c
     inceptionDate,
     expiryDate: first.end,
     currency: first.currency,
+    exchangeRate,
     sumInsured: roundCents(sumInsured),
     riskLocation: group.find((r) => r.object)?.object ?? "",
     premium,
@@ -1553,7 +1603,7 @@ export function fillPolicyImportTemplate(wb: Workbook) {
   const lines: [string, string][] = [
     ["Upload polis", "Satu baris = satu polis per asuransi, sama dengan sheet Per Polis di Rekap Produksi. Polis co-insurance: satu baris per asuransi dengan no. polis yang sama; share dihitung dari Premium_Gross_OC."],
     ["Kolom kuning", "Wajib diisi. Kolom nilai yang kuning (Premium_Gross_OC, Premium_Discount_OC, Commission_OC, EF_OC) diisi 0 bila tidak ada; sel kosong ditolak."],
-    ["Kolom abu-abu", "Diisi sistem di Rekap Produksi (pdate, rate, spil/non spil, source file, Group New Source Rev, kolom _IDR, (Income)/Beban, Cek Dobel) dan diabaikan saat upload."],
+    ["Kolom abu-abu", "Diisi sistem di Rekap Produksi (pdate, spil/non spil, source file, Group New Source Rev, kolom _IDR, (Income)/Beban, Cek Dobel) dan diabaikan saat upload."],
     ["policyno", "No. polis. Endorsement, pembatalan, dan deklarasi MOP: no. polis induknya."],
     ["CERTIFICATENO", "No. sertifikat; kosong atau 0 bila tidak ada. NEW dan RENEWAL: sertifikat bagian polis (kapal, lokasi, objek); sertifikat berbeda dijumlah jadi satu polis. Deklarasi MOP: no. sertifikat pengiriman; bila nomornya juga dipakai polis MOP lain, disimpan dengan no. polis MOP di depannya (45031125000896/005560). ENDORSE dan CANCEL: sertifikat yang diubah, atau kosong bila perubahannya untuk polis. No. endorsement dan pembatalan dibuat sistem dari no. polis induk, sertifikat, dan bulan produksi (bulan Tanggal Berlaku bila year's dan bulan prod LCH kosong), misalnya 45013025028257/000001/END/2026-01 atau 45013025028257/CANCEL/2026-01. Jadi satu polis dan sertifikat satu endorsement per bulan: dua endorsement di bulan yang sama digabung jadi satu baris per asuransi. No. dari Rekap Produksi sistem (diawali no. polis induk) dipakai apa adanya."],
     ["tipe", "NEW, RENEWAL, ENDORSE, atau CANCEL. NEW dengan CERTIFICATENO (selain 0) adalah deklarasi bila no. polisnya polis MOP di sistem atau COB-nya Marine Cargo. Sertifikat NEW dan RENEWAL di no. polis yang sama digabung jadi satu polis Renewal."],
@@ -1564,6 +1614,7 @@ export function fillPolicyImportTemplate(wb: Workbook) {
     ["cob, toc", "COB dan type of cover: kode atau nama Master Data, misalnya \"03 - MARINE CARGO\" dan \"0301 - …\". toc boleh kosong."],
     ["asuransi", "Nama asuransi di Master Data > Asuransi, atau singkatannya bila hanya satu yang cocok (MAG = PT Asuransi Multi Artha Guna Tbk)."],
     ["currency", "Kode mata uang, misalnya IDR atau USD."],
+    ["rate", `Kurs ke Rupiah: nilai Rupiah untuk 1 unit mata uang polis, misalnya 16786 untuk USD, ditulis tanpa pemisah ribuan. Dipakai semua report untuk polis ini. Kosong = kurs tetap report (${REPORT_RATES}); mata uang lain wajib diisi. IDR: 1 atau kosong. Semua baris satu polis harus sama.`],
     ["Grouping Insured, Object", "Grouping insured dan objek/lokasi risiko polis. Boleh kosong: Grouping Insured kosong di NEW dan RENEWAL memakai grup klien di Database Klien. Nama grup yang belum ada di Master Data > Nilai Pilihan Dropdown ditambahkan otomatis."],
     ["TSI", "Sum insured polis (100%, bukan bagian asuransi). Boleh kosong."],
     ["Model Pembayaran Premi", "Premi direct atau non direct, untuk NEW dan RENEWAL. Direct = klien membayar premi langsung ke asuransi; Non Direct = via rekening LCH. Tulis Direct atau Non Direct, atau nama Master Data > Model Pembayaran Premi (Via rekening LCH, Langsung ke asuransi). Boleh kosong. Endorsement, pembatalan, dan deklarasi mengikuti polis induknya."],

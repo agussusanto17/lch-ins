@@ -16,6 +16,7 @@ import {
   MAG_FEE_SUB_ACCOUNT,
   magCommissionVat,
   policyAdditionalDiscount,
+  policyRate,
   PPH23_RATE,
   roundCents,
 } from "@/lib/calc"
@@ -65,6 +66,8 @@ export interface RecapPolicy {
   recordedDate: string
   paidDate: string | null
   currency: string
+  /** Kurs ke Rupiah dari upload; kosong = kurs tetap report, lihat `policyRate`. */
+  exchangeRate?: number | null
   premium: number
   /** Diskon polis, bertanda sama dengan premi (MoM review Phase 1, poin 19). */
   discount?: number
@@ -417,7 +420,7 @@ interface InsurerLine {
 function insurerLines(policies: readonly RecapPolicy[], fx: Record<string, number>): InsurerLine[] {
   return policies.flatMap((policy) => {
     if (policy.openCoverMaster && policy.premium === 0) return []
-    const rate = fx[policy.currency] ?? 1
+    const rate = policyRate(policy, fx)
     const insurers = policy.insurers.length
       ? policy.insurers
       : [{ insurer: "", share: 100, additionalFeePct: 0 }]
