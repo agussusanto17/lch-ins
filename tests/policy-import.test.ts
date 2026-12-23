@@ -7,6 +7,7 @@ import type { CobOption } from "../lib/form-options"
 import { momReport } from "../lib/mom-report"
 import {
   changePolicyNo,
+  clientFinder,
   draftForSave,
   fillPolicyImportTemplate,
   hiddenSheetRows,
@@ -125,6 +126,64 @@ test("tanggal Rekap MM/DD/YYYY, nama asuransi singkatan, kode di depan nama", ()
   assert.equal(matchCob("PAR", COBS), null)
   assert.equal(stripCode("D45BL00001 - BUANA LINTAS LAUTAN TBK"), "BUANA LINTAS LAUTAN TBK")
   assert.equal(stripCode("PT. ABC - XYZ"), "PT. ABC - XYZ")
+})
+
+test("klien ditautkan walau PT, CV, atau Tbk tidak ditulis di rekap finance (23 Desember 2026)", () => {
+  const find = clientFinder([
+    { name: "PT Maju Jaya" },
+    { name: "PT. Laut Biru Tbk" },
+    { name: "CV Sinar Abadi" },
+    { name: "PT Karya Utama" },
+    { name: "CV Karya Utama" },
+    { name: "Budi Santoso" },
+    { name: "PT Kembar" },
+    { name: "PT. KEMBAR" },
+  ])
+  const name = (text: string) => find(text)?.name ?? null
+  assert.equal(name("MAJU JAYA"), "PT Maju Jaya")
+  assert.equal(name("Maju Jaya, PT"), "PT Maju Jaya")
+  assert.equal(name("pt. maju  jaya"), "PT Maju Jaya")
+  assert.equal(name("LAUT BIRU"), "PT. Laut Biru Tbk")
+  assert.equal(name("PT Laut Biru (Persero)"), "PT. Laut Biru Tbk")
+  assert.equal(name("SINAR ABADI"), "CV Sinar Abadi")
+  assert.equal(name("BUDI SANTOSO"), "Budi Santoso")
+  // PT dan CV bernama sama adalah dua badan usaha: tanpa PT atau CV tidak jelas yang mana.
+  assert.equal(name("PT Karya Utama"), "PT Karya Utama")
+  assert.equal(name("CV Karya Utama"), "CV Karya Utama")
+  assert.equal(name("KARYA UTAMA"), null)
+  assert.equal(name("PT Sinar Abadi"), null)
+  // Klien kembar dan nama yang hanya mirip tidak ditautkan.
+  assert.equal(name("KEMBAR"), null)
+  assert.equal(name("PT Kembar"), null)
+  assert.equal(name("MAJU JAYA SENTOSA"), null)
+  assert.equal(name("PT"), null)
+})
+
+test("polis dan deklarasi upload mendapat klien dari nama tanpa PT", () => {
+  const result = policiesFromRows(
+    [
+      HEADERS,
+      row({ ...base, insured: "D45BP00001 - BALI PERMAI CRAFINDO", Premium_Gross_OC: 1_000_000 }),
+      row({
+        ...base,
+        policyno: "MOP/2026/0001",
+        CERTIFICATENO: "000001",
+        cob: "03 - MARINE CARGO",
+        toc: null,
+        insured: "BALI PERMAI CRAFINDO",
+        "Tanggal Berlaku": "02/01/2026",
+        Premium_Gross_OC: 500_000,
+      }),
+      row({ ...base, policyno: "PAR/2026/0002", insured: "BALI PERMAI", Premium_Gross_OC: 1_000_000 }),
+    ],
+    { ...context(), acceptMissingParents: true }
+  )
+  assert.deepEqual(result.errors, [])
+  assert.deepEqual(Object.fromEntries(result.drafts.map((d) => [`${d.type} ${d.policyNo}`, d.clientId])), {
+    "Baru PAR/2026/0001": "4f1c1c1e-1b8a-4f8f-9e7a-2f4f6d6b2a10",
+    "Deklarasi 000001": "4f1c1c1e-1b8a-4f8f-9e7a-2f4f6d6b2a10",
+    "Baru PAR/2026/0002": null,
+  })
 })
 
 test("baris per asuransi digabung jadi satu polis co-insurance, cicilan dijumlah", () => {
@@ -1196,4 +1255,143 @@ test("tanggal 0 dari Rekap LCH dibaca kosong, bukan 30 Desember 1899", () => {
     result.drafts.map((d) => [d.policyNo, d.inceptionDate, d.expiryDate]),
     [["LIAB/3", "2026-01-15", "2027-01-15"]]
   )
+})
+
+test("polis induk yang belum ada di sistem: ditolak, atau dicatat nomornya bila user memilihnya", () => {
+  // Rekap finance (23 Desember 2026): sebagian besar baris adalah endorsement dan sertifikat atas
+  // polis yang terbit sebelum sistem dipakai.
+  const change = { ...base, Premium_Gross_OC: 1_000_000, Commission_OC: -150_000 }
+  const cargo = { ...change, cob: "03 - MARINE CARGO", toc: "", "Tanggal Berlaku": "02/10/2026" }
+  const lines = [
+    row({ ...change, tipe: "ENDORSE", policyno: "LAMA/1", "Tanggal Berlaku": "02/01/2026", "year's": 2026, "bulan prod LCH": 2 }),
+    row({ ...cargo, policyno: "MOP/LAMA", CERTIFICATENO: "000101" }),
+    row({ ...cargo, policyno: "MOP/LAMA", CERTIFICATENO: "000102" }),
+    // Polis induknya di file ini tapi gagal (asuransi tidak dikenal): ditahan, bukan dicatat sebagai teks.
+    row({ ...change, policyno: "BARU/1", asuransi: "TIDAK ADA" }),
+    row({ ...change, tipe: "ENDORSE", policyno: "BARU/1", CERTIFICATENO: "BARU/1-E1", "Tanggal Berlaku": "02/01/2026" }),
+  ]
+  const missing = [
+    { policyNo: "LAMA/1", changes: 1 },
+    { policyNo: "MOP/LAMA", changes: 2 },
+  ]
+  const ctx = context()
+
+  const strict = policiesFromRows([HEADERS, ...lines], ctx)
+  assert.equal(strict.drafts.length, 0)
+  assert.deepEqual(strict.missingParents, missing)
+  const strictMessage = Object.fromEntries(strict.rowErrors.map((e) => [e.row, e.message]))
+  assert.match(strictMessage[2], /^LAMA\/1\/END\/2026-02: polis induk LAMA\/1 belum ada di Policy Database/)
+  assert.match(strictMessage[3], /^000101: polis MOP MOP\/LAMA belum ada di Policy Database/)
+  assert.equal(strictMessage[6], "BARU/1-E1: polis induk BARU/1 di baris 5 gagal; perbaiki polis induknya dulu")
+
+  const accepted = policiesFromRows([HEADERS, ...lines], { ...ctx, acceptMissingParents: true })
+  assert.deepEqual(accepted.missingParents, missing)
+  assert.deepEqual(
+    accepted.drafts.map((d) => [d.type, d.policyNo, d.parentPolicyNo, d.parentAsText]),
+    [
+      ["Endorsement", "LAMA/1/END/2026-02", "LAMA/1", true],
+      ["Deklarasi", "000101", "MOP/LAMA", true],
+      ["Deklarasi", "000102", "MOP/LAMA", true],
+    ]
+  )
+  assert.deepEqual(accepted.rowErrors.map((e) => e.row), [5, 6])
+
+  // Upload ulang: record dengan no. polis induk sebagai teks dikenali, jadi tidak tersimpan dua kali.
+  const saved = accepted.drafts.map((d, i) =>
+    existing({
+      id: `s-${i}`,
+      policyNo: d.policyNo,
+      type: d.type,
+      cob: d.cob,
+      insuredName: d.insuredName,
+      previousPolicyNo: d.parentPolicyNo,
+    })
+  )
+  const again = policiesFromRows([HEADERS, ...lines.slice(0, 3)], {
+    ...context(saved),
+    acceptMissingParents: true,
+  })
+  assert.equal(again.drafts.length, 0)
+  assert.deepEqual(again.skipped.map((s) => s.policyNo), ["LAMA/1/END/2026-02", "000101", "000102"])
+
+  // Sertifikat yang sama di bawah polis MOP lain bukan data yang sama.
+  const other = policiesFromRows([HEADERS, row({ ...cargo, policyno: "MOP/LAIN", CERTIFICATENO: "000101" })], {
+    ...context(saved),
+    acceptMissingParents: true,
+  })
+  assert.deepEqual(other.drafts.map((d) => [d.policyNo, d.parentPolicyNo]), [["MOP/LAIN/000101", "MOP/LAIN"]])
+})
+
+test("deklarasi di bawah polis biasa tetap ditolak walau polis induk lama boleh dicatat", () => {
+  const cargo = {
+    ...base,
+    cob: "03 - MARINE CARGO",
+    toc: "",
+    "Tanggal Berlaku": "02/10/2026",
+    Premium_Gross_OC: 1_000_000,
+  }
+  const lines = [
+    // Ada di sistem, tapi bukan polis MOP dari slip open cover.
+    row({ ...cargo, policyno: "OLD/001", CERTIFICATENO: "000201" }),
+    // Polis kargo NEW di file yang sama: akan tercatat sebagai polis biasa.
+    row({ ...cargo, policyno: "KARGO/1", "Tanggal Berlaku": null }),
+    row({ ...cargo, policyno: "KARGO/1", CERTIFICATENO: "000202" }),
+  ]
+  const result = policiesFromRows([HEADERS, ...lines], {
+    ...context([existing({})]),
+    acceptMissingParents: true,
+  })
+  assert.deepEqual(result.missingParents, [])
+  assert.deepEqual(result.drafts.map((d) => d.policyNo), ["KARGO/1"])
+  assert.deepEqual(result.rowErrors.map((e) => e.row), [2, 4])
+  for (const e of result.rowErrors) assert.match(e.message, /polis MOP dari slip open cover/)
+})
+
+test("COB OJK dan Lokasi Penempatan dari file memakai pilihan Master Data", () => {
+  const ctx: PolicyImportContext = {
+    ...context(),
+    cobOjkClasses: [
+      { id: "ojk-1", name: "Harta Benda" },
+      { id: "ojk-2", name: "Pengangkutan" },
+    ],
+    placementLocations: [
+      { id: "lok-1", name: "Dalam Negeri" },
+      { id: "lok-2", name: "Luar Negeri" },
+    ],
+  }
+  const line = { ...base, Premium_Gross_OC: 1_000_000, Commission_OC: -150_000 }
+  // Judul kolom rekap LCH ditulis "cob OJK".
+  const headers = HEADERS.map((h) => (h === "COB OJK" ? "cob OJK" : h))
+  const result = policiesFromRows(
+    [
+      headers,
+      row({ ...line, policyno: "P/1", "COB OJK": "harta benda", "Lokasi Penempatan": "Dalam Negeri" }),
+      // Asuransi kedua tanpa isian: ikut baris pertama polisnya.
+      row({ ...line, policyno: "P/1", asuransi: ASTRA }),
+      row({ ...line, policyno: "P/2", "COB OJK": 0 }),
+      row({ ...line, policyno: "P/3", "COB OJK": "Ternak", "Lokasi Penempatan": "Bulan" }),
+      row({ ...line, policyno: "P/4", "COB OJK": "Harta Benda" }),
+      row({ ...line, policyno: "P/4", asuransi: ASTRA, "COB OJK": "Pengangkutan" }),
+    ],
+    ctx
+  )
+  assert.deepEqual(
+    result.drafts.map((d) => [d.policyNo, d.cobOjkClassId, d.placementLocationId]),
+    [
+      ["P/1", "ojk-1", "lok-1"],
+      ["P/2", null, null],
+    ]
+  )
+  assert.deepEqual(
+    result.rowErrors.map((e) => [e.row, e.message]),
+    [
+      [
+        5,
+        'COB OJK "Ternak" tidak ada di Master Data > Klasifikasi OJK; tulis namanya persis; Lokasi Penempatan "Bulan" tidak ada di Master Data (Dalam Negeri atau Luar Negeri)',
+      ],
+      [6, "P/4: COB OJK atau Lokasi Penempatan berbeda antar baris polis ini; satu polis satu isian"],
+      [7, "P/4: COB OJK atau Lokasi Penempatan berbeda antar baris polis ini; satu polis satu isian"],
+    ]
+  )
+  assert.equal(draftForSave(result.drafts[0]).cobOjkClassId, "ojk-1")
 })

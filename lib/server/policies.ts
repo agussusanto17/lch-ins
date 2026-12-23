@@ -352,7 +352,8 @@ async function policyData(tx: Tx, input: PolicyInput) {
     clientId: await findClientId(tx, input.clientId),
     placingSlipId: await findSlipId(tx, input.placingSlipId),
     parentPolicyId: await findPolicyId(tx, input.parentPolicyId),
-    // Renewal yang polis sebelumnya belum ada di sistem cukup dicatat nomornya.
+    // Renewal yang polis sebelumnya belum ada di sistem cukup dicatat nomornya; begitu juga perubahan
+    // polis dari upload yang polis induknya belum ada di sistem.
     previousPolicyNo: storedPreviousPolicyNo(input),
     cobId,
     coverTypeId: await findCoverTypeId(tx, cobId, input.typeOfCover),
@@ -537,7 +538,10 @@ async function checkedPolicyData(tx: Tx, input: PolicyInput, selfId?: string) {
   if (duplicate && duplicate.id !== selfId) {
     throw new Error(`No. polis ${data.policyNo} sudah terdaftar.`)
   }
-  if (input.type === "Deklarasi") await assertOpenCoverParent(tx, data.parentPolicyId)
+  // Deklarasi upload dengan polis MOP yang belum ada di sistem hanya punya no. polisnya.
+  if (input.type === "Deklarasi" && !data.previousPolicyNo) {
+    await assertOpenCoverParent(tx, data.parentPolicyId)
+  }
   return {
     ...data,
     slipPart: await checkedSlipPart(tx, data.placingSlipId, input.slipPart, input.type, selfId),

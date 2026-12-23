@@ -150,12 +150,6 @@ const policyInputSchema = z
     path: ["sumInsured"],
     message: "Sum insured polis baru dan renewal tidak boleh negatif",
   })
-  // Renewal boleh tanpa polis di sistem asal nomornya diisi; endorsement dan
-  // pembatalan tetap harus memilih polisnya.
-  .superRefine((d, ctx) => {
-    const issue = parentPolicyIssue(d)
-    if (issue) ctx.addIssue({ code: "custom", path: ["parentPolicyId"], message: issue })
-  })
 
 function fail(err: unknown, fallback: string): ActionResponse<never> {
   // Let redirects from requireManage through; view-only access still returns a message.
@@ -169,11 +163,14 @@ function fail(err: unknown, fallback: string): ActionResponse<never> {
 
 const policyIdSchema = z.uuid("ID polis tidak valid")
 
-function parseInput(input: PolicyInput) {
+/** `editing`: polis yang sudah tercatat, lihat `parentPolicyIssue`. */
+function parseInput(input: PolicyInput, editing = false) {
   const parsed = policyInputSchema.safeParse(input)
-  return parsed.success
-    ? { data: parsed.data }
-    : { error: parsed.error.issues[0]?.message ?? "Data polis tidak valid" }
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Data polis tidak valid" }
+  // Renewal boleh tanpa polis di sistem asal nomornya diisi; endorsement dan pembatalan baru tetap
+  // harus memilih polisnya.
+  const issue = parentPolicyIssue(parsed.data, editing)
+  return issue ? { error: issue } : { data: parsed.data }
 }
 
 export async function createPolicyAction(
@@ -282,12 +279,16 @@ const importDraftSchema = z
     type: z.enum(POLICY_TYPES),
     policyNo: z.string().trim().min(1, "No. polis wajib diisi").max(100, "No. polis maksimal 100 karakter"),
     parentPolicyNo: z.string().trim().max(100).nullable(),
+    // Polis induk belum ada di sistem, disimpan sebagai teks atas pilihan user (23 Desember 2026).
+    parentAsText: z.boolean().default(false),
     previousPolicyNo: z.string().trim().max(100).nullable(),
     insuredName: z.string().trim().min(1, "Tertanggung wajib diisi").max(500, "Tertanggung maksimal 500 karakter"),
     clientId: z.uuid("Klien tidak valid").nullable(),
     groupingInsured: z.string().trim().max(200, "Grouping insured maksimal 200 karakter"),
     // Kode lookup payment_model (Harry, 4 Desember 2026).
     paymentModel: z.string().trim().max(50).nullable().default(null),
+    cobOjkClassId: z.uuid("Klasifikasi OJK tidak valid").nullable().default(null),
+    placementLocationId: z.uuid("Lokasi penempatan tidak valid").nullable().default(null),
     // Jadwal cicilan dari Instl dan Jatuh Tempo Cicilan (4 Desember 2026); server memeriksa ulang.
     premiumInstallments: z
       .array(
@@ -382,7 +383,7 @@ export async function updatePolicyAction(
     const user = await requireManage("/policies")
     const policyId = policyIdSchema.safeParse(id)
     if (!policyId.success) return { ok: false, error: "ID polis tidak valid" }
-    const parsed = parseInput(input)
+    const parsed = parseInput(input, true)
     if (!parsed.data) return { ok: false, error: parsed.error }
     const data = await updatePolicy(policyId.data, parsed.data, user.id)
     revalidatePath("/policies")

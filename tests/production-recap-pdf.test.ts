@@ -208,6 +208,25 @@ test("endorsement dan deklarasi di bawah nomor polis induk; polis dihitung per n
   assert.equal(report.policyCount, 2)
 })
 
+test("polis, endorsement, dan deklarasi dari upload tidak punya nomor slip", () => {
+  const upload = { slipNo: null, premium: 100_000 }
+  const [month] = recapPdfReport(
+    v2([
+      policy({ ...upload, policyNo: "P/009" }),
+      policy({ ...upload, type: "Endorsement", policyNo: "P/008/END/2026-11", parentPolicyNo: "P/008" }),
+      policy({ ...upload, type: "Deklarasi", policyNo: "000123", parentPolicyNo: "MOP/007" }),
+    ])
+  ).months
+  assert.deepEqual(
+    month.policies.map((p) => [p.policyNo, p.slipNo, p.lines[0].certificate]),
+    [
+      ["P/009", null, ""],
+      ["P/008", null, "P/008/END/2026-11"],
+      ["MOP/007", null, "000123"],
+    ]
+  )
+})
+
 test("nama tertanggung tanpa kode klien bila kodenya berbeda per asuransi", () => {
   const [p] = recapPdfReport(
     v2([

@@ -25,7 +25,8 @@ async function policiesByNo(numbers: readonly string[]) {
  * dilewati; polis lain tersimpan dalam satu transaksi lewat `createPolicies`, jadi validasi form
  * polis ikut berlaku. Asuransi dan mata uang harus sudah ada di Master Data: simpan polis biasa
  * membuat asuransi baru dari nama yang belum dikenal, dan itu tidak boleh terjadi dari file.
- * Polis induk dicari per nomor; induk di file yang sama sudah tersimpan di kelompok sebelumnya.
+ * Polis induk dicari per nomor; induk di file yang sama sudah tersimpan di kelompok sebelumnya. Induk
+ * yang memang belum ada di sistem (`parentAsText`, dipilih user) dicatat nomornya saja.
  * Grouping Insured ditulis dengan ejaan Master Data; nama grup yang belum ada ditambahkan ke
  * Master Data setelah polisnya tersimpan (Team LCH, 4 Desember 2026).
  */
@@ -105,14 +106,18 @@ export async function importPolicyDrafts(
       previousPolicyNo = previous ? null : d.previousPolicyNo
     } else if (d.parentPolicyNo) {
       const parent = parents.get(d.parentPolicyNo.toLowerCase())
-      if (!parent) throw new Error(`${d.policyNo}: polis induk ${d.parentPolicyNo} belum ada di Policy Database.`)
+      if (!parent && !d.parentAsText) {
+        throw new Error(`${d.policyNo}: polis induk ${d.parentPolicyNo} belum ada di Policy Database.`)
+      }
       if (
+        parent &&
         d.type === "Deklarasi" &&
         (d.inceptionDate < isoDate(parent.inceptionDate) || d.inceptionDate > isoDate(parent.expiryDate))
       ) {
         throw new Error(`${d.policyNo}: tanggal deklarasi di luar periode polis MOP ${parent.policyNo}.`)
       }
-      parentPolicyId = parent.id
+      parentPolicyId = parent?.id ?? null
+      previousPolicyNo = parent ? null : d.parentPolicyNo
     } else if (d.type !== "Baru") {
       throw new Error(`${d.policyNo}: polis induk wajib untuk ${d.type}.`)
     }
@@ -149,8 +154,8 @@ export async function importPolicyDrafts(
       slipPart: null,
       type: d.type,
       riskLocation: d.riskLocation,
-      cobOjkClassId: null,
-      placementLocationId: null,
+      cobOjkClassId: d.cobOjkClassId,
+      placementLocationId: d.placementLocationId,
       paymentModelId: d.paymentModel ? (paymentModelId.get(d.paymentModel) ?? null) : null,
       // Jadwal dari Instl dan Jatuh Tempo Cicilan; diperiksa ulang `policyInstallmentsData`.
       premiumInstallments: d.premiumInstallments,

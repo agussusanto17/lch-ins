@@ -6,6 +6,7 @@ import {
   parentPolicyLabel,
   parentPolicyNote,
   storedPreviousPolicyNo,
+  unlinkedParentNo,
 } from "../lib/policy-parent"
 
 test("label polis rujukan sesuai tipe polis", () => {
@@ -27,10 +28,23 @@ test("renewal cukup dengan nomor polis sebelumnya bila polisnya belum ada di sis
   assert.equal(parentPolicyIssue({ type: "Cancellation", parentPolicyId: null }), "Polis yang Dibatalkan wajib dipilih")
 })
 
-test("nomor polis sebelumnya hanya disimpan untuk renewal tanpa polis di sistem", () => {
+test("perubahan dari upload dengan no. polis induk sebagai teks tetap bisa diedit", () => {
+  const change = { type: "Endorsement", parentPolicyId: null, previousPolicyNo: "PAR/2025/1" } as const
+  assert.equal(parentPolicyIssue(change, true), null)
+  assert.equal(parentPolicyIssue({ ...change, type: "Deklarasi" }, true), null)
+  assert.equal(parentPolicyIssue({ ...change, previousPolicyNo: null }, true), "Polis yang Di-endorse wajib dipilih")
+  assert.equal(unlinkedParentNo(change), "PAR/2025/1")
+  assert.equal(unlinkedParentNo({ ...change, parentPolicyId: "p1" }), null)
+  // Nomor di renewal adalah polis tahun lalu, bukan induk.
+  assert.equal(unlinkedParentNo({ ...change, type: "Renewal" }), null)
+})
+
+test("nomor polis rujukan disimpan sebagai teks hanya bila polisnya tidak ditautkan", () => {
   assert.equal(storedPreviousPolicyNo({ type: "Renewal", parentPolicyId: null, previousPolicyNo: " PAR/2025/1 " }), "PAR/2025/1")
   assert.equal(storedPreviousPolicyNo({ type: "Renewal", parentPolicyId: "p1", previousPolicyNo: "PAR/2025/1" }), null)
-  assert.equal(storedPreviousPolicyNo({ type: "Endorsement", parentPolicyId: null, previousPolicyNo: "PAR/2025/1" }), null)
+  assert.equal(storedPreviousPolicyNo({ type: "Endorsement", parentPolicyId: null, previousPolicyNo: "PAR/2025/1" }), "PAR/2025/1")
+  assert.equal(storedPreviousPolicyNo({ type: "Endorsement", parentPolicyId: "p1", previousPolicyNo: "PAR/2025/1" }), null)
+  assert.equal(storedPreviousPolicyNo({ type: "Baru", parentPolicyId: null, previousPolicyNo: "PAR/2025/1" }), null)
   assert.equal(storedPreviousPolicyNo({ type: "Renewal", parentPolicyId: null, previousPolicyNo: "" }), null)
 })
 

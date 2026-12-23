@@ -190,6 +190,8 @@ export function PolicyDatabase({
       insurers: formOptions.insurers,
       currencies: formOptions.currencies.map((c) => c.code),
       paymentModels: formOptions.paymentModels,
+      cobOjkClasses: formOptions.cobOjkClasses.filter((c) => c.isActive),
+      placementLocations: formOptions.placementLocations.filter((l) => l.isActive),
       clients: clientOptions,
       policies,
       // NEW bersertifikat di bawah polis MOP adalah deklarasi; di polis lain, bagian polis.
@@ -234,8 +236,9 @@ export function PolicyDatabase({
         return false
       if (!inCreatedPeriod(p.createdDate, createdPeriod)) return false
       if (!q) return true
-      return [p.policyNo, p.insuredName, p.insurer, p.riskLocation].some((v) =>
-        v.toLowerCase().includes(q)
+      // No. polis sebelumnya atau no. polis induk yang belum ada di sistem ikut dicari.
+      return [p.policyNo, p.insuredName, p.insurer, p.riskLocation, p.previousPolicyNo ?? ""].some(
+        (v) => v.toLowerCase().includes(q)
       )
     })
   }, [policies, query, cob, status, fileFilter, createdPeriod, today])

@@ -8,6 +8,7 @@ import { importPoliciesAction } from "@/app/(app)/policies/actions"
 import { FormDrawer } from "@/components/shared/form-drawer"
 import { UploadSummary } from "@/components/shared/upload-summary"
 import { Button } from "@/components/ui/button"
+import { Checkbox } from "@/components/ui/checkbox"
 import {
   Table,
   TableBody,
@@ -111,12 +112,17 @@ export function PolicyUpload({
   const fileRef = React.useRef<HTMLInputElement>(null)
   /** Isi file yang dipilih, untuk file error yang diunduh user. */
   const fileBuffer = React.useRef<ArrayBuffer | null>(null)
+  /** Baris sheet yang sudah dibaca, untuk dibaca ulang saat pilihan polis induk berubah. */
+  const sheetRef = React.useRef<Awaited<ReturnType<typeof readSheetRows>> | null>(null)
   const [fileName, setFileName] = React.useState<string | null>(null)
   const [drafts, setDrafts] = React.useState<PolicyImportDraft[]>([])
   const [skipped, setSkipped] = React.useState<{ rows: number[]; policyNo: string }[]>([])
   /** Baris yang sama persis dengan baris lain; `held` = polisnya ditahan, selain itu tidak dihitung. */
   const [duplicateRows, setDuplicateRows] = React.useState<PolicyImportResult["duplicateRows"]>([])
   const [mergedTypes, setMergedTypes] = React.useState<PolicyImportResult["mergedTypes"]>([])
+  const [missingParents, setMissingParents] = React.useState<PolicyImportResult["missingParents"]>([])
+  /** Perubahan yang polis induknya belum ada di sistem ikut disimpan (tim finance LCH, 23 Desember 2026). */
+  const [acceptMissing, setAcceptMissing] = React.useState(false)
   const [errors, setErrors] = React.useState<string[]>([])
   const [rowErrors, setRowErrors] = React.useState<PolicyImportRowError[]>([])
   const [fileErrors, setFileErrors] = React.useState<string[]>([])
@@ -147,6 +153,26 @@ export function PolicyUpload({
       .map((d) => `baris ${d.row} = baris ${d.sameAs} (${d.policyNo})`)
       .join("; ")}${list.length > 5 ? `; dan ${count(list.length - 5)} lainnya` : ""}`
 
+  /** Baca baris sheet dengan pilihan polis induk saat ini, lalu tampilkan hasilnya. */
+  function applySheet(sheet: Awaited<ReturnType<typeof readSheetRows>>, acceptMissingParents: boolean) {
+    const parsed = policiesFromRows(sheet.rows, { ...context, acceptMissingParents }, sheet.hidden)
+    if (parsed.fileErrors.length) {
+      setFileErrors(parsed.fileErrors)
+      return
+    }
+    // Polis yang benar tetap disimpan; baris yang gagal dilaporkan per nomor baris.
+    setDrafts(parsed.drafts)
+    setSkipped(parsed.skipped)
+    setDuplicateRows(parsed.duplicateRows)
+    setMergedTypes(parsed.mergedTypes)
+    setMissingParents(parsed.missingParents)
+    setErrors(parsed.errors)
+    setRowErrors(parsed.rowErrors)
+    setRead(parsed.read)
+    setHidden(parsed.hidden)
+    setFailed(parsed.failed)
+  }
+
   async function readFile(file: File) {
     setReading(true)
     setFileName(file.name)
@@ -154,6 +180,9 @@ export function PolicyUpload({
     setSkipped([])
     setDuplicateRows([])
     setMergedTypes([])
+    setMissingParents([])
+    // Pilihan berlaku per file: no. polis induk file berikutnya perlu diperiksa lagi.
+    setAcceptMissing(false)
     setErrors([])
     setRowErrors([])
     setFileErrors([])
@@ -162,25 +191,13 @@ export function PolicyUpload({
     setFailed(0)
     setResult(null)
     fileBuffer.current = null
+    sheetRef.current = null
     try {
       const buffer = await file.arrayBuffer()
       fileBuffer.current = buffer
       const sheet = await readSheetRows(buffer)
-      const parsed = policiesFromRows(sheet.rows, context, sheet.hidden)
-      if (parsed.fileErrors.length) {
-        setFileErrors(parsed.fileErrors)
-        return
-      }
-      // Polis yang benar tetap disimpan; baris yang gagal dilaporkan per nomor baris.
-      setDrafts(parsed.drafts)
-      setSkipped(parsed.skipped)
-      setDuplicateRows(parsed.duplicateRows)
-      setMergedTypes(parsed.mergedTypes)
-      setErrors(parsed.errors)
-      setRowErrors(parsed.rowErrors)
-      setRead(parsed.read)
-      setHidden(parsed.hidden)
-      setFailed(parsed.failed)
+      sheetRef.current = sheet
+      applySheet(sheet, false)
     } catch {
       setFileErrors(["File tidak bisa dibaca. Pakai file Excel (.xlsx) dari template Per Polis."])
     } finally {
@@ -385,6 +402,47 @@ export function PolicyUpload({
           </div>
         ) : null}
 
+        {/* Produksi atas polis yang terbit sebelum sistem dipakai (tim finance LCH, 23 Desember 2026):
+            polis induknya tidak ada di sistem. Dipilih user, supaya salah ketik nomor tetap ketahuan.
+            Di atas hasil baca, karena pilihan ini mengubah jumlah baris siap dan gagal di bawahnya. */}
+        {missingParents.length && !result ? (
+          <div className="rounded-lg bg-warning/10 px-4 py-3 text-sm text-warning">
+            <p className="font-medium">
+              {count(missingParents.reduce((sum, m) => sum + m.changes, 0))} endorsement, pembatalan,
+              atau deklarasi menunggu {count(missingParents.length)} polis induk yang belum ada di
+              sistem
+            </p>
+            <p>
+              Misalnya{" "}
+              {missingParents
+                .slice(0, 5)
+                .map((m) => m.policyNo)
+                .join(", ")}
+              {missingParents.length > 5 ? `, dan ${count(missingParents.length - 5)} lainnya` : ""}.
+              Periksa nomornya dulu: nomor yang salah ketik juga masuk hitungan ini.
+            </p>
+            <label className="mt-2 flex items-start gap-2 text-foreground">
+              <Checkbox
+                className="mt-0.5"
+                checked={acceptMissing}
+                disabled={Boolean(progress)}
+                onCheckedChange={(checked) => {
+                  const accept = checked === true
+                  setAcceptMissing(accept)
+                  if (sheetRef.current) applySheet(sheetRef.current, accept)
+                }}
+              />
+              <span>
+                Simpan juga yang polis induknya belum ada
+                <span className="block text-xs text-muted-foreground">
+                  Untuk polis yang terbit sebelum sistem dipakai. No. polis induknya dicatat, tapi
+                  tidak ditautkan ke data polis.
+                </span>
+              </span>
+            </label>
+          </div>
+        ) : null}
+
         {result ? (
           <UploadSummary
             title="Hasil upload"
@@ -528,7 +586,9 @@ export function PolicyUpload({
                       <TableCell>
                         <div className="font-medium">{d.policyNo}</div>
                         <div className="text-xs text-muted-foreground">
-                          {d.parentPolicyNo ? `induk ${d.parentPolicyNo} · ` : ""}
+                          {d.parentPolicyNo
+                            ? `induk ${d.parentPolicyNo}${d.parentAsText ? " (belum ada di sistem)" : ""} · `
+                            : ""}
                           baris {rowRanges(d.rows)}
                         </div>
                         {d.duplicate ? (

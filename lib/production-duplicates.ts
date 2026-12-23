@@ -8,6 +8,8 @@
  *   berakhir, mata uang, dan premi sama, misalnya polis sementara dari CI yang juga diinput manual.
  *   Bagian PAR dan EQVET satu slip, dan perubahan di bawah polis induk berbeda, tidak dianggap
  *   sama. Data berpremi 0 (polis induk MOP tanpa premi deposit) tidak dicek isinya.
+ *   Sertifikat berbeda bukan dobel walau premi dan periodenya sama (Harry, 4 Desember 2026): satu
+ *   pengiriman kargo sering terbit beberapa sertifikat dengan isi yang sama.
  */
 
 export interface DuplicateCandidate {
@@ -30,6 +32,16 @@ export interface DuplicateCandidate {
 const norm = (s: string | null | undefined) =>
   (s ?? "").toUpperCase().replace(/[.,]/g, " ").replace(/\s+/g, " ").trim()
 
+/**
+ * Identitas sertifikat sebuah perubahan. No. deklarasi adalah no. sertifikatnya. No. endorsement dan
+ * pembatalan dari upload berbentuk induk/sertifikat/END/bulan (`changePolicyNo` di policy-import),
+ * jadi bagian sebelum END; bulan berbeda untuk sertifikat yang sama tetap dicek isinya.
+ */
+function certificateKey(p: DuplicateCandidate) {
+  if (p.type === "Deklarasi") return norm(p.policyNo)
+  return norm(/^(.+)\/(?:END|CANCEL)\/\d{4}-\d{2}$/.exec(p.policyNo.trim())?.[1])
+}
+
 function contentKey(p: DuplicateCandidate) {
   if (!p.premium) return ""
   return [
@@ -43,6 +55,7 @@ function contentKey(p: DuplicateCandidate) {
     p.premium.toFixed(2),
     p.slipPart ?? "",
     norm(p.parent),
+    certificateKey(p),
   ].join("|")
 }
 
