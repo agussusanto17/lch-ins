@@ -136,7 +136,9 @@ function insuredName(rows: readonly RecapRow[]): string {
 function policy(no: number, rows: readonly RecapRow[]): RecapPdfPolicy {
   const first = rows[0]
   const policyNo = text(first.policyno)
+  // Tanpa slip, refno berisi no. polis sendiri; endorsement dan deklarasi menulisnya di CERTIFICATENO.
   const slipNo = text(first.refno)
+  const hasSlip = slipNo && slipNo !== policyNo && slipNo !== text(first.CERTIFICATENO)
   const installments = new Set(rows.map((r) => Number(r.Instl) || 0).filter((n) => n > 0))
   const dues = rows
     .map((r) => isoFromRecapDate(r["Jatuh Tempo Cicilan"]))
@@ -145,7 +147,7 @@ function policy(no: number, rows: readonly RecapRow[]): RecapPdfPolicy {
   return {
     no,
     policyNo,
-    slipNo: slipNo && slipNo !== policyNo ? slipNo : null,
+    slipNo: hasSlip ? slipNo : null,
     insured: insuredName(rows),
     cob: text(first.cob),
     cover: text(first.toc),

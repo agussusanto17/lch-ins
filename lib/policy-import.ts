@@ -380,6 +380,44 @@ const insurerCore = (name: string) =>
     .split(" ")
     .filter((w) => w && !["pt", "asuransi", "tbk", "persero"].includes(w))
 
+/** Bentuk usaha di nama klien; di rekap finance sering tidak ditulis. */
+const LEGAL_FORMS = new Set(["pt", "cv", "tbk", "persero"])
+
+/** Nama klien tanpa bentuk usaha, plus PT atau CV-nya bila ditulis. */
+function clientKey(name: string) {
+  const words = looseName(name.replace(/[()]/g, " ")).split(" ")
+  return {
+    core: words.filter((w) => !LEGAL_FORMS.has(w)).join(" "),
+    form: words.find((w) => w === "pt" || w === "cv") ?? null,
+  }
+}
+
+/**
+ * Pencari klien untuk nama tertanggung di file: nama persis, lalu nama yang sama tanpa PT, CV, dan Tbk
+ * karena rekap finance menulis "MAJU JAYA" untuk klien "PT Maju Jaya" (tim finance LCH, 23 Desember
+ * 2026). PT dan CV bernama sama adalah badan usaha berbeda. Nama yang cocok dengan lebih dari satu
+ * klien tidak ditautkan.
+ */
+export function clientFinder<T extends { name: string }>(
+  clients: readonly T[]
+): (insuredName: string) => T | null {
+  const byName = new Map<string, T[]>()
+  const byCore = new Map<string, { client: T; form: string | null }[]>()
+  for (const client of clients) {
+    const name = looseName(client.name)
+    byName.set(name, [...(byName.get(name) ?? []), client])
+    const { core, form } = clientKey(client.name)
+    if (core) byCore.set(core, [...(byCore.get(core) ?? []), { client, form }])
+  }
+  return (insuredName) => {
+    const same = byName.get(looseName(insuredName))
+    if (same) return same.length === 1 ? same[0] : null
+    const { core, form } = clientKey(insuredName)
+    const close = (byCore.get(core) ?? []).filter((c) => !form || !c.form || c.form === form)
+    return close.length === 1 ? close[0].client : null
+  }
+}
+
 /**
  * Nama asuransi Master Data untuk isian file: nama persis, nama inti ("Multi Artha Guna"), atau
  * singkatannya ("MAG") bila hanya satu asuransi yang cocok.
@@ -899,12 +937,7 @@ export function policiesFromRows(
     kindsByNo.set(no, new Set([...(kindsByNo.get(no) ?? []), groupKind(r.type)]))
   }
 
-  const clientsByName = new Map<string, PolicyImportContext["clients"][number] | null>()
-  for (const c of context.clients) {
-    const key = looseName(c.name)
-    // Nama klien kembar tidak ditautkan.
-    clientsByName.set(key, clientsByName.has(key) ? null : c)
-  }
+  const findClient = clientFinder(context.clients)
 
   const skipped: PolicyImportResult["skipped"] = [...skippedByNo.values()]
   const duplicateRows: PolicyImportResult["duplicateRows"] = []
@@ -971,7 +1004,7 @@ export function policiesFromRows(
       fail(rowNos, `${first.policyNo}: ${draft}`)
       continue
     }
-    const client = clientsByName.get(looseName(draft.insuredName)) ?? null
+    const client = findClient(draft.insuredName)
     drafts.push({
       ...draft,
       clientId: client?.id ?? null,
@@ -1527,7 +1560,7 @@ export function fillPolicyImportTemplate(wb: Workbook) {
     ["sdate, edate", "Periode polis, wajib. Teks MM/DD/YYYY seperti Rekap Produksi (05/01/2026 = 1 Mei 2026), atau sel tanggal Excel. 0 dibaca kosong."],
     ["year's, bulan prod LCH", "Bulan produksi LCH: tahun (2026) dan bulan (1–12), seperti rekap LCH. Boleh kosong keduanya: bulan produksi otomatis dari tanggal mulai, atau bulan produksi terbuka paling awal kalau bulan itu sudah lewat cut off (tanggal 5 bulan berikutnya). Bulan yang sudah ditutup hanya bisa diunggah Admin, misalnya untuk data produksi lama. Semua baris satu polis harus sama."],
     ["Tanggal Berlaku", "Tanggal mulai endorsement, pembatalan, atau deklarasi; wajib untuk tipe itu. Polis NEW dan RENEWAL boleh kosong (memakai sdate). Bulan produksi otomatis mengikuti tanggal ini bila year's dan bulan prod LCH kosong."],
-    ["insured", "Tertanggung. Kode di depan nama (\"D45BL00001 - \") dibuang. Bila namanya sama dengan klien di Database Klien, polis ditautkan ke klien itu."],
+    ["insured", "Tertanggung. Kode di depan nama (\"D45BL00001 - \") dibuang. Bila namanya sama dengan klien di Database Klien (PT, CV, dan Tbk boleh tidak ditulis), polis ditautkan ke klien itu."],
     ["cob, toc", "COB dan type of cover: kode atau nama Master Data, misalnya \"03 - MARINE CARGO\" dan \"0301 - …\". toc boleh kosong."],
     ["asuransi", "Nama asuransi di Master Data > Asuransi, atau singkatannya bila hanya satu yang cocok (MAG = PT Asuransi Multi Artha Guna Tbk)."],
     ["currency", "Kode mata uang, misalnya IDR atau USD."],

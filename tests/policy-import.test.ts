@@ -7,6 +7,7 @@ import type { CobOption } from "../lib/form-options"
 import { momReport } from "../lib/mom-report"
 import {
   changePolicyNo,
+  clientFinder,
   draftForSave,
   fillPolicyImportTemplate,
   hiddenSheetRows,
@@ -125,6 +126,64 @@ test("tanggal Rekap MM/DD/YYYY, nama asuransi singkatan, kode di depan nama", ()
   assert.equal(matchCob("PAR", COBS), null)
   assert.equal(stripCode("D45BL00001 - BUANA LINTAS LAUTAN TBK"), "BUANA LINTAS LAUTAN TBK")
   assert.equal(stripCode("PT. ABC - XYZ"), "PT. ABC - XYZ")
+})
+
+test("klien ditautkan walau PT, CV, atau Tbk tidak ditulis di rekap finance (23 Desember 2026)", () => {
+  const find = clientFinder([
+    { name: "PT Maju Jaya" },
+    { name: "PT. Laut Biru Tbk" },
+    { name: "CV Sinar Abadi" },
+    { name: "PT Karya Utama" },
+    { name: "CV Karya Utama" },
+    { name: "Budi Santoso" },
+    { name: "PT Kembar" },
+    { name: "PT. KEMBAR" },
+  ])
+  const name = (text: string) => find(text)?.name ?? null
+  assert.equal(name("MAJU JAYA"), "PT Maju Jaya")
+  assert.equal(name("Maju Jaya, PT"), "PT Maju Jaya")
+  assert.equal(name("pt. maju  jaya"), "PT Maju Jaya")
+  assert.equal(name("LAUT BIRU"), "PT. Laut Biru Tbk")
+  assert.equal(name("PT Laut Biru (Persero)"), "PT. Laut Biru Tbk")
+  assert.equal(name("SINAR ABADI"), "CV Sinar Abadi")
+  assert.equal(name("BUDI SANTOSO"), "Budi Santoso")
+  // PT dan CV bernama sama adalah dua badan usaha: tanpa PT atau CV tidak jelas yang mana.
+  assert.equal(name("PT Karya Utama"), "PT Karya Utama")
+  assert.equal(name("CV Karya Utama"), "CV Karya Utama")
+  assert.equal(name("KARYA UTAMA"), null)
+  assert.equal(name("PT Sinar Abadi"), null)
+  // Klien kembar dan nama yang hanya mirip tidak ditautkan.
+  assert.equal(name("KEMBAR"), null)
+  assert.equal(name("PT Kembar"), null)
+  assert.equal(name("MAJU JAYA SENTOSA"), null)
+  assert.equal(name("PT"), null)
+})
+
+test("polis dan deklarasi upload mendapat klien dari nama tanpa PT", () => {
+  const result = policiesFromRows(
+    [
+      HEADERS,
+      row({ ...base, insured: "D45BP00001 - BALI PERMAI CRAFINDO", Premium_Gross_OC: 1_000_000 }),
+      row({
+        ...base,
+        policyno: "MOP/2026/0001",
+        CERTIFICATENO: "000001",
+        cob: "03 - MARINE CARGO",
+        toc: null,
+        insured: "BALI PERMAI CRAFINDO",
+        "Tanggal Berlaku": "02/01/2026",
+        Premium_Gross_OC: 500_000,
+      }),
+      row({ ...base, policyno: "PAR/2026/0002", insured: "BALI PERMAI", Premium_Gross_OC: 1_000_000 }),
+    ],
+    { ...context(), acceptMissingParents: true }
+  )
+  assert.deepEqual(result.errors, [])
+  assert.deepEqual(Object.fromEntries(result.drafts.map((d) => [`${d.type} ${d.policyNo}`, d.clientId])), {
+    "Baru PAR/2026/0001": "4f1c1c1e-1b8a-4f8f-9e7a-2f4f6d6b2a10",
+    "Deklarasi 000001": "4f1c1c1e-1b8a-4f8f-9e7a-2f4f6d6b2a10",
+    "Baru PAR/2026/0002": null,
+  })
 })
 
 test("baris per asuransi digabung jadi satu polis co-insurance, cicilan dijumlah", () => {
