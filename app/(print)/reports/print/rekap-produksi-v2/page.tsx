@@ -6,9 +6,9 @@ import { ProductionRecapPdf } from "@/components/reports/production-recap-pdf"
 import { canDownloadFullRecap } from "@/lib/access"
 import { FX } from "@/lib/calc"
 import { todayIso } from "@/lib/date"
-import { recapRows } from "@/lib/production-recap"
+import { recapAccountRows, recapRows } from "@/lib/production-recap"
 import { recapPdfReport } from "@/lib/production-recap-pdf"
-import { reportForRoles, REPORTS, reportPeriodError } from "@/lib/report-catalog"
+import { recapFileName, reportForRoles, REPORTS, reportPeriodError } from "@/lib/report-catalog"
 import { listProductionRecap } from "@/lib/server/production-recap"
 import { currentUser, requireAccess } from "@/lib/server/session"
 
@@ -16,11 +16,12 @@ type SearchParams = Promise<{ [key: string]: string | string[] | undefined }>
 
 const REPORT = REPORTS.find((r) => r.id === "rekap-produksi-v2")
 
-async function readPeriod(searchParams: SearchParams) {
+/** Periode dan akun dari alamat halaman; akun kosong berarti semua akun. */
+async function readScope(searchParams: SearchParams) {
   const sp = await searchParams
-  const start = typeof sp.start === "string" ? sp.start : ""
-  const end = typeof sp.end === "string" ? sp.end : ""
-  return { start, end, problem: reportPeriodError(start, end) }
+  const text = (value: string | string[] | undefined) => (typeof value === "string" ? value : "")
+  const scope = { start: text(sp.start), end: text(sp.end), account: text(sp.account).trim() || null }
+  return { scope, problem: reportPeriodError(scope.start, scope.end) }
 }
 
 /**
@@ -32,11 +33,11 @@ export async function generateMetadata({
 }: {
   searchParams: SearchParams
 }): Promise<Metadata> {
-  const { start, end, problem } = await readPeriod(searchParams)
+  const { scope, problem } = await readScope(searchParams)
   if (problem) return { title: "Rekap Produksi — LCH Insurance Brokers" }
   const user = await currentUser()
   const name = canDownloadFullRecap(user?.roles) ? "rekap-produksi-v2" : "rekap-produksi"
-  return { title: `${name}-${start}-sd-${end}` }
+  return { title: recapFileName(name, scope) }
 }
 
 /**
@@ -49,7 +50,8 @@ export default async function Page({ searchParams }: { searchParams: SearchParam
   const user = await requireAccess(REPORT.access)
   const report = reportForRoles(REPORT, user.roles)
   if (!report) notFound()
-  const { start, end, problem } = await readPeriod(searchParams)
+  const { scope, problem } = await readScope(searchParams)
+  const rows = problem ? [] : recapRows(await listProductionRecap(scope.start, scope.end), FX, 2)
   return (
     <DocumentShell plain wide backHref="/report-excel">
       {problem ? (
@@ -59,8 +61,8 @@ export default async function Page({ searchParams }: { searchParams: SearchParam
       ) : (
         <ProductionRecapPdf
           title={report.title}
-          report={recapPdfReport(recapRows(await listProductionRecap(start, end), FX, 2))}
-          period={{ start, end }}
+          report={recapPdfReport(recapAccountRows(rows, scope.account))}
+          scope={scope}
           dateBasis={report.dateBasis}
           printedOn={todayIso()}
         />

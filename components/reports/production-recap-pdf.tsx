@@ -2,7 +2,9 @@ import * as React from "react"
 
 import { LETTERHEAD_COMPANY } from "@/lib/document-dates"
 import { dateShort, monthLabel, num } from "@/lib/format"
+import type { RecapScope } from "@/lib/production-recap"
 import {
+  cssContent,
   RECAP_PDF_MEASURES,
   type RecapPdfAmount,
   type RecapPdfPolicy,
@@ -180,26 +182,29 @@ function MeasureHeads() {
 /**
  * Rekap Produksi Versi 2 untuk dicetak atau disimpan sebagai PDF, A4 landscape: ringkasan per bulan
  * produksi, lalu rincian per polis (lihat `recapPdfReport`). `title` mengikuti nama report di menu
- * user yang membuka. Nomor halaman lewat margin @page, yang hanya dicetak Chrome dan Edge.
+ * user yang membuka. Rekap satu akun menulis nama akunnya di bawah judul dan di footer. Nomor
+ * halaman lewat margin @page, yang hanya dicetak Chrome dan Edge.
  */
 export function ProductionRecapPdf({
   title,
   report,
-  period,
+  scope,
   dateBasis,
   printedOn,
 }: {
   title: string
   report: RecapPdfReport
-  period: { start: string; end: string }
+  scope: RecapScope
   dateBasis: string
   printedOn: string
 }) {
-  const range = `${dateShort(period.start)} s/d ${dateShort(period.end)}`
+  const { account } = scope
+  const range = `${dateShort(scope.start)} s/d ${dateShort(scope.end)}`
+  const footer = cssContent([title, account, range].filter(Boolean).join(" · "))
   const pageStyle = `@page {
   size: A4 landscape;
   margin: 10mm 10mm 12mm;
-  @bottom-left { content: "${title} · ${range}"; font: 7pt Arial, Helvetica, sans-serif; color: #666; }
+  @bottom-left { content: "${footer}"; font: 7pt Arial, Helvetica, sans-serif; color: #666; }
   @bottom-right { content: "Halaman " counter(page) " dari " counter(pages); font: 7pt Arial, Helvetica, sans-serif; color: #666; }
 }`
   return (
@@ -209,6 +214,7 @@ export function ProductionRecapPdf({
         {LETTERHEAD_COMPANY.lch}
       </p>
       <h1 className="mt-0.5 text-[17px] font-bold">{title}</h1>
+      {account ? <p className="mb-0.5 text-[12px] font-semibold">Akun {account}</p> : null}
       <p className="text-muted-foreground">
         Periode {range} menurut {dateBasis} · dicetak {dateShort(printedOn)}
       </p>
@@ -219,7 +225,7 @@ export function ProductionRecapPdf({
 
       {report.months.length === 0 ? (
         <p className="py-8 text-center text-[12px] text-muted-foreground">
-          Tidak ada polis di periode ini.
+          Tidak ada polis{account ? ` akun ${account}` : ""} di periode ini.
         </p>
       ) : (
         <>

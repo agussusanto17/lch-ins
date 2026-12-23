@@ -7,6 +7,8 @@ import { brokerageIdr, feeIdr } from "../lib/data/analytics"
 
 import {
   fillProductionRecap,
+  recapAccount,
+  recapAccountRows,
   RECAP_COLUMNS,
   RECAP_HEADERS,
   RECAP_POLICY_HEADERS,
@@ -794,4 +796,121 @@ test("workbook versi 2: sheet Rekap Produksi dan Keterangan, tanpa Per Polis", (
   const notes = wb.getWorksheet("Keterangan")!
   assert.equal(notes.getCell("A1").value, "Keterangan Rekap Produksi Versi 2")
   assert.match(String(notes.getCell("A4").value), /^Versi 2/)
+})
+
+/**
+ * Rekap per akun (Agus, 23 Desember 2026): dua akun, EF MAG akun Alfa ditulis atas nama polis nota
+ * milik akun Beta, dan satu polis tercatat di dua akun.
+ */
+function accountFixture() {
+  const MAG = "PT Asuransi Multi Artha Guna Tbk"
+  const nota = policy({
+    policyNo: "BETA/001",
+    slipNo: null,
+    insuredName: "PT BETA SATU",
+    clientName: "PT Beta Satu",
+    groupingInsured: "GRUP BETA",
+    premium: 2_000_000,
+  })
+  const alfa = policy({
+    policyNo: "ALFA/001",
+    slipNo: null,
+    insuredName: "PT ALFA SATU",
+    clientName: "PT Alfa Satu",
+    groupingInsured: "GRUP ALFA",
+    efNote: nota,
+    insurers: [
+      { insurer: MAG, share: 60, additionalFeePct: 10, feeSubAccount: "EF (MAG)", feeSubAccountCode: "ef_mag" },
+      { insurer: "PT Asuransi Sinar Mas", share: 40, additionalFeePct: 5 },
+    ],
+  })
+  // Polis yang sama tercatat lagi di akun lain: harus tetap bertanda dobel di rekap per akun.
+  const twin = policy({
+    policyNo: "ALFA/001-B",
+    slipNo: null,
+    insuredName: "PT ALFA SATU",
+    clientName: "PT Alfa Satu",
+    groupingInsured: null,
+  })
+  return { MAG, policies: [alfa, nota, twin] }
+}
+
+test("rekap per akun: baris disaring dari kolom Grouping Insured, jumlah semua akun = rekap lengkap", () => {
+  const { policies } = accountFixture()
+  const accounts = [...new Set(policies.map(recapAccount))]
+  // Polis tanpa grouping memakai nama kliennya sebagai akun.
+  assert.deepEqual(accounts, ["GRUP ALFA", "GRUP BETA", "PT Alfa Satu"])
+  for (const version of [1, 2] as const) {
+    const all = recapRows(policies, undefined, version)
+    const perAccount = accounts.map((account) => recapAccountRows(all, account))
+    perAccount.forEach((rows, i) => {
+      assert.ok(rows.length, accounts[i])
+      assert.ok(rows.every((r) => r["Grouping Insured"] === accounts[i]), accounts[i])
+    })
+    // Tidak ada baris yang hilang atau dobel di antara akun.
+    assert.deepEqual(new Set(perAccount.flat()), new Set(all))
+    assert.equal(perAccount.flat().length, all.length)
+  }
+  const all = recapRows(policies)
+  assert.deepEqual(recapAccountRows(all, null), all)
+  assert.deepEqual(recapAccountRows(all, ""), all)
+  assert.deepEqual(recapAccountRows(all, "AKUN LAIN"), [])
+})
+
+test("rekap per akun versi 2: EF MAG ikut akun polis notanya", () => {
+  const { MAG, policies } = accountFixture()
+  const rows = (version: 1 | 2, account: string) =>
+    recapAccountRows(recapRows(policies, undefined, version), account)
+      .filter((r) => r.asuransi === MAG)
+      .map((r) => [r.policyno, r["sub akun pnl"], r["(Income)/Beban"]])
+  // Versi 1: EF MAG 10% × 600.000 tetap di akun polis asalnya.
+  assert.deepEqual(rows(1, "GRUP ALFA"), [
+    ["ALFA/001", "COMM", -90_000],
+    ["ALFA/001", "EF (MAG)", -60_000],
+  ])
+  assert.deepEqual(rows(1, "GRUP BETA"), [["BETA/001", "COMM", -300_000]])
+  assert.deepEqual(rows(2, "GRUP ALFA"), [["ALFA/001", "COMM", -90_000]])
+  assert.deepEqual(rows(2, "GRUP BETA"), [
+    ["BETA/001", "COMM", -60_000],
+    ["BETA/001", "COMM", -300_000],
+  ])
+})
+
+test("workbook satu akun: kedua sheet hanya akun itu, Cek Dobel melihat akun lain, jumlah polis", () => {
+  const { policies } = accountFixture()
+  const period = { start: "2026-11-01", end: "2026-11-30" }
+  const fill = (account: string | null, version: 1 | 2 = 1) => {
+    const wb = new ExcelJS.Workbook()
+    const count = fillProductionRecap(wb, policies, { ...period, account }, "2026-12-23", undefined, version)
+    const column = (sheet: string, header: string) => {
+      const ws = wb.getWorksheet(sheet)!
+      const index = (ws.getRow(1).values as unknown[]).indexOf(header)
+      return Array.from({ length: ws.rowCount - 1 }, (_, i) => ws.getRow(i + 2).getCell(index).value)
+    }
+    return { wb, count, column, note: (cell: string) => String(wb.getWorksheet("Keterangan")!.getCell(cell).value) }
+  }
+
+  const alfa = fill("GRUP ALFA")
+  assert.equal(alfa.count, 1)
+  assert.deepEqual(new Set(alfa.column("Rekap Produksi", "Grouping Insured")), new Set(["GRUP ALFA"]))
+  assert.deepEqual(alfa.column("Per Polis", "Grouping Insured"), ["GRUP ALFA", "GRUP ALFA"])
+  assert.match(String(alfa.column("Rekap Produksi", "Cek Dobel")[0]), /ALFA\/001-B/)
+  assert.equal(alfa.note("A2"), "Periode bulan produksi 01 Nov 2026 s/d 30 Nov 2026. Dibuat 23 Des 2026.")
+  assert.match(alfa.note("A4"), /^Akun GRUP ALFA: /)
+  assert.match(alfa.note("A5"), /^Rekap Produksi: /)
+
+  // Versi 2: EF MAG akun Alfa ada di workbook akun Beta, dan aturannya ditulis di Keterangan.
+  const beta = fill("GRUP BETA", 2)
+  assert.equal(beta.count, 1)
+  assert.equal(beta.column("Rekap Produksi", "policyno").length, 2)
+  assert.match(beta.note("A5"), /^EF MAG ikut akun polis notanya/)
+  assert.match(beta.note("A6"), /^Versi 2/)
+
+  // Semua akun: workbook seperti sebelumnya, tanpa keterangan akun.
+  const all = fill(null)
+  assert.equal(all.count, 3)
+  assert.equal(all.column("Per Polis", "policyno").length, 4)
+  assert.match(all.note("A4"), /^Rekap Produksi: /)
+  // Akun tanpa polis di periode ini: tidak ada yang tertulis, dialog tidak mengunduh file.
+  assert.equal(fill("AKUN LAIN").count, 0)
 })

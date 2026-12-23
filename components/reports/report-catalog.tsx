@@ -10,6 +10,7 @@ import {
   lossRatioAccountsAction,
   lossRatioReportAction,
   productionRecapAction,
+  recapAccountsAction,
 } from "@/app/(app)/reports/actions"
 import { usePermission } from "@/components/auth/permission-provider"
 import { useFormOptions } from "@/components/shared/form-options-provider"
@@ -39,16 +40,19 @@ import {
 import { fillOjkProduction } from "@/lib/ojk-production"
 import { downloadWorkbook } from "@/lib/export"
 import { dateShort } from "@/lib/format"
-import { fillProductionRecap } from "@/lib/production-recap"
+import { fillProductionRecap, type RecapVersion } from "@/lib/production-recap"
 import { fillMomReport, momReport, previousYearDate } from "@/lib/mom-report"
 import { fillReserveBasis, reserveBasis } from "@/lib/reserve-basis"
 import {
   defaultReportPeriod,
+  fileSlug,
+  recapFileName,
   reportPdfHref,
   reportPeriodError,
   visibleReports,
   type ReportDefinition,
   type ReportId,
+  type ReportParam,
 } from "@/lib/report-catalog"
 
 /** Format file report: Excel untuk semua report, PDF untuk report yang punya `pdfPath`. */
@@ -63,11 +67,26 @@ interface ReportResult {
   unit: string
 }
 
-/** Pilihan dialog selain periode: asuransi kosong berarti semua asuransi. */
+/** Pilihan dialog selain periode: asuransi kosong berarti semua, akun null berarti semua akun. */
 interface ReportParams {
   insurer: string | null
   account: string | null
 }
+
+type ReportGenerator = (
+  start: string,
+  end: string,
+  today: string,
+  params: ReportParams
+) => Promise<ReportResult>
+
+type AccountParam = Exclude<ReportParam, "insurer">
+
+/** Sumber daftar akun per jenis pilihan; loss ratio hanya untuk role yang melihat data klaim. */
+const ACCOUNT_LISTS = { account: lossRatioAccountsAction, recapAccount: recapAccountsAction }
+
+const accountParamOf = (report: ReportDefinition | null) =>
+  report?.params?.find((p): p is AccountParam => p !== "insurer") ?? null
 
 async function newWorkbook() {
   const { default: ExcelJS } = await import("exceljs")
@@ -77,36 +96,24 @@ async function newWorkbook() {
   return wb
 }
 
-/** Nama file dari teks bebas, misalnya nama akun. */
-const fileSlug = (text: string) =>
-  text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "akun"
+/** Excel Rekap Produksi untuk semua akun, atau satu akun bila dipilih. */
+const productionRecap =
+  (id: "rekap-produksi" | "rekap-produksi-v2", version: RecapVersion): ReportGenerator =>
+  async (start, end, today, { account }) => {
+    const res = await productionRecapAction(start, end, id)
+    if (!res.ok || !res.data) throw new Error(res.error ?? "Gagal mengambil rekap produksi.")
+    const scope = { start, end, account }
+    const wb = await newWorkbook()
+    const count = fillProductionRecap(wb, res.data, scope, today, undefined, version)
+    if (count) await downloadWorkbook(wb, recapFileName(id, scope))
+    return { count, unit: "polis" }
+  }
 
 /** Pembuat file Excel per report untuk periode yang dipilih; `today` dicetak sebagai tanggal buat. */
-const GENERATORS: Record<
-  ExcelReportId,
-  (start: string, end: string, today: string, params: ReportParams) => Promise<ReportResult>
-> = {
-  "rekap-produksi": async (start, end, today) => {
-    const res = await productionRecapAction(start, end, "rekap-produksi")
-    if (!res.ok || !res.data) throw new Error(res.error ?? "Gagal mengambil rekap produksi.")
-    if (res.data.length) {
-      const wb = await newWorkbook()
-      fillProductionRecap(wb, res.data, { start, end }, today)
-      await downloadWorkbook(wb, `rekap-produksi-${start}-sd-${end}`)
-    }
-    return { count: res.data.length, unit: "polis" }
-  },
+const GENERATORS: Record<ExcelReportId, ReportGenerator> = {
+  "rekap-produksi": productionRecap("rekap-produksi", 1),
   // EF MAG jadi komisi atas nama polis nota, EF lain O/I-SPONSORSHIP (Harry, 4 Desember 2026).
-  "rekap-produksi-v2": async (start, end, today) => {
-    const res = await productionRecapAction(start, end, "rekap-produksi-v2")
-    if (!res.ok || !res.data) throw new Error(res.error ?? "Gagal mengambil rekap produksi.")
-    if (res.data.length) {
-      const wb = await newWorkbook()
-      fillProductionRecap(wb, res.data, { start, end }, today, undefined, 2)
-      await downloadWorkbook(wb, `rekap-produksi-v2-${start}-sd-${end}`)
-    }
-    return { count: res.data.length, unit: "polis" }
-  },
+  "rekap-produksi-v2": productionRecap("rekap-produksi-v2", 2),
   "statistik-klaim": async (start, end, today) => {
     const res = await claimStatisticsAction(start, end)
     if (!res.ok || !res.data) throw new Error(res.error ?? "Gagal mengambil data klaim.")
@@ -215,9 +222,11 @@ export function ReportCatalog() {
   const [active, setActive] = React.useState<ReportDefinition | null>(null)
   const [period, setPeriod] = React.useState(() => defaultReportPeriod(today))
   const [error, setError] = React.useState<string | null>(null)
+  const [accountError, setAccountError] = React.useState<string | null>(null)
   const [busy, setBusy] = React.useState(false)
   const [params, setParams] = React.useState<ReportParams>({ insurer: null, account: null })
-  const [accounts, setAccounts] = React.useState<string[] | null>(null)
+  const [accounts, setAccounts] = React.useState<Partial<Record<AccountParam, string[]>>>({})
+  const [oneAccount, setOneAccount] = React.useState(false)
   const [format, setFormat] = React.useState<ReportFormat>("excel")
   // Halaman PDF dibuat di server; dialog menunggu sampai halamannya siap.
   const [opening, startOpening] = React.useTransition()
@@ -225,18 +234,25 @@ export function ReportCatalog() {
   // Report tanpa Excel selalu dibuka di halaman cetaknya.
   const printOnly = Boolean(active?.printOnly && active.pdfPath)
   const pdf = printOnly || (format === "pdf" && Boolean(active?.pdfPath))
-  const wants = (param: "insurer" | "account") => Boolean(active?.params?.includes(param))
+  const accountParam = accountParamOf(active)
+  const accountList = accountParam ? accounts[accountParam] : undefined
+  // Semua akun atau satu akun dipilih lewat tombol. Kolom akun yang boleh kosong membuat nama yang
+  // diketik tanpa dipilih dari daftar diam-diam menghasilkan rekap semua akun.
+  const needsAccount = accountParam === "account" || (accountParam === "recapAccount" && oneAccount)
 
   function openReport(report: ReportDefinition) {
     setActive(report)
     setError(null)
+    setAccountError(null)
     setPeriod(defaultReportPeriod(today, report.defaultPeriod))
     setParams({ insurer: null, account: null })
+    setOneAccount(false)
     setFormat("excel")
-    // Daftar akun dimuat saat dialog Loss Ratio Akun dibuka.
-    if (report.params?.includes("account") && accounts === null) {
-      lossRatioAccountsAction().then((res) => {
-        if (res.ok && res.data) setAccounts(res.data)
+    // Daftar akun dimuat saat dialog report yang memakainya dibuka.
+    const param = accountParamOf(report)
+    if (param && !accounts[param]) {
+      ACCOUNT_LISTS[param]().then((res) => {
+        if (res.ok && res.data) setAccounts((lists) => ({ ...lists, [param]: res.data }))
         else toast.error("Gagal memuat daftar akun", { description: res.error })
       })
     }
@@ -250,30 +266,29 @@ export function ReportCatalog() {
   async function download(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault()
     if (!active) return
-    const problem =
-      reportPeriodError(period.start, period.end, { sameYear: active.sameYear }) ??
-      (wants("account") && !params.account ? "Pilih akun." : null)
-    if (problem) {
-      setError(problem)
-      return
-    }
-    const href = pdf ? reportPdfHref(active, period.start, period.end) : null
+    const problem = reportPeriodError(period.start, period.end, { sameYear: active.sameYear })
+    const accountProblem = needsAccount && !params.account ? "Pilih akun." : null
+    setError(problem)
+    setAccountError(accountProblem)
+    if (problem || accountProblem) return
+    const href = pdf ? reportPdfHref(active, period.start, period.end, params.account) : null
     if (href) {
       startOpening(() => router.push(href))
       return
     }
     const range = `${dateShort(period.start)} s/d ${dateShort(period.end)}`
+    const scope = params.account ? `${params.account} · ${range}` : range
     setBusy(true)
     try {
       // Report printOnly sudah dibuka di halaman cetak di atas.
       const generate = GENERATORS[active.id as ExcelReportId]
       const result = await generate(period.start, period.end, today, params)
       if (!result.count) {
-        toast.info(`Tidak ada ${result.unit} di periode ini`, { description: range })
+        toast.info(`Tidak ada ${result.unit} di periode ini`, { description: scope })
         return
       }
       toast.success(`${active.title} terunduh`, {
-        description: `${result.count} ${result.unit} · ${range}`,
+        description: `${result.count} ${result.unit} · ${scope}`,
       })
       setActive(null)
     } catch (err) {
@@ -392,23 +407,49 @@ export function ReportCatalog() {
                 />
               </Field>
             </div>
-            {wants("insurer") ? (
+            {active?.params?.includes("insurer") ? (
               <InsurerField
                 value={params.insurer}
                 onChange={(v) => setParams((p) => ({ ...p, insurer: v }))}
               />
             ) : null}
-            {wants("account") ? (
+            {accountParam === "recapAccount" ? (
+              <div className="flex flex-col gap-2">
+                <p className="text-sm font-medium">Akun</p>
+                <ToggleGroup
+                  value={[oneAccount ? "one" : "all"]}
+                  disabled={working}
+                  aria-label="Akun yang ditarik"
+                  onValueChange={(v) => {
+                    const next = (v as string[])[0]
+                    if (!next) return
+                    setOneAccount(next === "one")
+                    setParams((p) => ({ ...p, account: null }))
+                    setAccountError(null)
+                  }}
+                >
+                  <ToggleGroupItem value="all">Semua akun</ToggleGroupItem>
+                  <ToggleGroupItem value="one">Satu akun</ToggleGroupItem>
+                </ToggleGroup>
+              </div>
+            ) : null}
+            {needsAccount ? (
               <SearchSelect
-                label="Akun"
-                items={(accounts ?? []).map((a) => ({ label: a, value: a }))}
+                label={accountParam === "recapAccount" ? "Nama akun" : "Akun"}
+                items={(accountList ?? []).map((a) => ({ label: a, value: a }))}
                 value={params.account}
                 onValueChange={(v) => {
                   setParams((p) => ({ ...p, account: v }))
-                  setError(null)
+                  setAccountError(null)
                 }}
-                placeholder={accounts === null ? "Memuat daftar akun…" : "Ketik nama akun…"}
-                description="Grouping Insured polis, lalu Grouping Insured klien, lalu nama klien."
+                error={accountError ?? undefined}
+                placeholder={accountList ? "Ketik nama akun…" : "Memuat daftar akun…"}
+                description={[
+                  "Grouping Insured polis, lalu Grouping Insured klien, lalu nama klien.",
+                  active?.accountNote,
+                ]
+                  .filter(Boolean)
+                  .join(" ")}
               />
             ) : null}
             {error ? (

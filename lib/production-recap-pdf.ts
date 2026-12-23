@@ -96,6 +96,10 @@ export function hasRecapPdfValue(row: RecapRow): boolean {
   return RECAP_PDF_MEASURES.some(({ key }) => Number(row[key]) || Number(row[ocKey(key)]))
 }
 
+/** Isi string CSS `content` dari teks bebas (nama akun), misalnya untuk footer halaman cetak. */
+export const cssContent = (value: string) =>
+  value.replace(/["\\<\n\r\f]/g, (char) => `\\${char.charCodeAt(0).toString(16)} `)
+
 const text = (value: string | number) => String(value).trim()
 
 function groupBy<T>(items: readonly T[], key: (item: T) => string): Map<string, T[]> {

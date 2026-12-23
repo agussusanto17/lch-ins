@@ -9,7 +9,7 @@ import type { RecapPolicy } from "@/lib/production-recap"
 import { recapDataDenied, REPORTS, type ReportId } from "@/lib/report-catalog"
 import { listClaimStatistics } from "@/lib/server/claim-statistics"
 import { listLossRatioReport } from "@/lib/server/loss-ratio-report"
-import { listProductionRecap } from "@/lib/server/production-recap"
+import { listProductionRecap, listRecapAccounts } from "@/lib/server/production-recap"
 import { requireAccess } from "@/lib/server/session"
 
 export interface ActionResponse<T = unknown> {
@@ -42,6 +42,21 @@ export async function productionRecapAction(
   } catch (err: unknown) {
     unstable_rethrow(err)
     const message = err instanceof Error ? err.message : "Gagal mengambil rekap produksi."
+    return { ok: false, error: message }
+  }
+}
+
+/**
+ * Daftar akun untuk pilihan Akun di dialog Rekap Produksi (Agus, 23 Desember 2026). Terbuka untuk
+ * semua role yang melihat menu Report, karena PDF Rekap Produksi memuat semua akun.
+ */
+export async function recapAccountsAction(): Promise<ActionResponse<string[]>> {
+  try {
+    await requireAccess("/reports")
+    return { ok: true, data: await listRecapAccounts() }
+  } catch (err: unknown) {
+    unstable_rethrow(err)
+    const message = err instanceof Error ? err.message : "Gagal mengambil daftar akun."
     return { ok: false, error: message }
   }
 }
