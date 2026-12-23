@@ -413,6 +413,8 @@ export function PolicyForm({
   const needsParent = POLICY_TYPES_WITH_PARENT.includes(draft.type)
   // Dari upload: no. polis induk yang belum ada di sistem (tim finance LCH, 23 Desember 2026).
   const unlinkedNo = policy ? unlinkedParentNo(draft) : null
+  /** Nomor itu di polis yang tersimpan, juga setelah polis induknya dipilih di form ini. */
+  const uploadedParentNo = policy ? unlinkedParentNo(policy) : null
   const parentPolicy = draft.parentPolicyId
     ? (policies.find((p) => p.id === draft.parentPolicyId) ?? null)
     : null
@@ -651,14 +653,18 @@ export function PolicyForm({
   function fromParent(parentId: string | null) {
     const parent = parentId ? policies.find((p) => p.id === parentId) : null
     if (!parent) {
-      setParent({ parentPolicyId: null })
+      setParent({
+        parentPolicyId: null,
+        ...(uploadedParentNo ? { previousPolicyNo: uploadedParentNo } : {}),
+      })
       return
     }
     // Polis sebelumnya dari sistem menggantikan nomor yang diketik.
     setParent({ previousPolicyNo: null })
-    // Polis dari slip hanya menautkan polis induk; datanya tetap dari slip. Deklarasi selalu
-    // mengikuti polis MOP-nya, termasuk slip open cover tempat rate-nya.
-    if (draft.placingSlipId && !declaration) {
+    // Polis dari slip hanya menautkan polis induk; datanya tetap dari slip. Begitu juga perubahan
+    // dari upload yang polis induknya baru tercatat belakangan: komisi dan EF-nya dari file. Deklarasi
+    // lain mengikuti polis MOP-nya, termasuk slip open cover tempat rate-nya.
+    if ((draft.placingSlipId && !declaration) || uploadedParentNo) {
       set({ parentPolicyId: parent.id })
       return
     }

@@ -32,7 +32,7 @@ Rekap itu dicoba lebih dulu dengan aturan upload dari `upload-polis-per-polis-20
   - kolom policyno Rekap Produksi menulis no. polis induknya, bukan no. sertifikat;
   - pencarian di Policy Database menemukannya;
   - cetak endorsement menulisnya di "Attaching to and forming part of Policy No.";
-  - form edit menampilkan nomornya dan menawarkan memilih polisnya bila sudah tercatat. Endorsement, pembatalan, dan deklarasi **baru** di form tetap harus memilih polis induk.
+  - form edit menampilkan nomornya dan menawarkan memilih polisnya bila sudah tercatat. Memilihnya hanya menautkan polis induk; premi, komisi, dan EF dari file tidak ditimpa data polis induk. Endorsement, pembatalan, dan deklarasi **baru** di form tetap harus memilih polis induk.
 
 ## File utama
 
