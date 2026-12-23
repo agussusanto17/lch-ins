@@ -2,7 +2,7 @@
 
 - **Tanggal:** 2026-12-23
 - **Branch:** `feat/upload-rekap-finance`
-- **PR:** (isi setelah PR dibuka)
+- **PR:** #376
 - **Dikerjakan oleh:** Agus Susanto dengan Claude Code
 
 ## Latar belakang
