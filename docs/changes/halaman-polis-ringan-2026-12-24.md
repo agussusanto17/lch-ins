@@ -2,7 +2,7 @@
 
 - **Tanggal:** 2026-12-24
 - **Branch:** `fix/halaman-polis-ringan`
-- **PR:** (menyusul)
+- **PR:** #378
 - **Dikerjakan oleh:** Agus Susanto dengan Claude Code
 
 ## Latar belakang
