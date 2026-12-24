@@ -28,15 +28,16 @@ import {
   ACCRUAL_NOTE,
   ACCRUAL_POLICY_COLUMNS,
   ACCRUAL_POLICY_WIDTHS,
+  ACCRUAL_REALIZATION,
   ACCRUAL_RECIPIENT_WIDTHS,
   ACCRUAL_TITLE,
-  accrualAccount,
   accrualAmount,
   accrualDateLabel,
   accrualDigits,
   accrualMoney,
   accrualMonthLabel,
   accrualReference,
+  accrualSource,
   type AccrualForm,
   type AccrualFormMeta,
 } from "@/lib/marketing-accrual"
@@ -99,6 +100,9 @@ const run = (text: string, style: RunStyle = {}) =>
 
 /** Isian dari sistem berwarna biru seperti placeholder template. */
 const value = (text: string, style: RunStyle = {}) => run(text, { color: COLOR.value, ...style })
+
+/** Keterangan kecil di bawah tabel polis. */
+const note = (text: string) => run(text, { size: SIZE.small, color: COLOR.muted })
 
 /** Kotak pilihan seperti template; spasi tak terputus supaya kotak tidak terpisah dari labelnya. */
 const NBSP = "\u00A0"
@@ -254,7 +258,6 @@ function submitterTable(meta: AccrualFormMeta) {
 }
 
 function recipientTable(form: AccrualForm) {
-  const nasabah = accrualAccount(form.account).recipientType === "nasabah"
   const [labelWidth, valueWidth] = RECIPIENT_COLUMNS
   const soft = (text: string) => labelCell(text, labelWidth, COLOR.soft)
   return table(RECIPIENT_COLUMNS, [
@@ -265,7 +268,7 @@ function recipientTable(form: AccrualForm) {
           [
             paragraph([
               run(
-                `${choice(nasabah, "Nasabah / Tertanggung (Cashback)")}     ${choice(!nasabah, "Pihak Ketiga / Referrer (Referral Fee)")}`
+                `${choice(true, "Nasabah / Tertanggung (Cashback)")}     ${choice(false, "Pihak Ketiga / Referrer (Referral Fee)")}`
               ),
             ]),
           ],
@@ -280,7 +283,7 @@ function recipientTable(form: AccrualForm) {
           [
             paragraph([
               run("Nama: "),
-              form.recipientName ? value(form.recipientName, { bold: true }) : run(BLANK),
+              value(form.recipientName, { bold: true }),
               run("   |   NIK/NPWP: "),
               form.recipientIdentity ? value(form.recipientIdentity) : run(BLANK),
             ]),
@@ -297,7 +300,7 @@ function recipientTable(form: AccrualForm) {
             paragraph([
               run(
                 [
-                  choice(nasabah, "Tertanggung langsung"),
+                  choice(true, "Tertanggung langsung"),
                   choice(false, `PKS / Referral Agreement No.: ${BLANK}`),
                   choice(false, "Persetujuan Khusus"),
                 ].join("     ")
@@ -444,7 +447,6 @@ function accountingTable() {
 }
 
 function formSection(form: AccrualForm, meta: AccrualFormMeta): ISectionOptions {
-  const account = accrualAccount(form.account)
   const footerRun = (children: (string | (typeof PageNumber)[keyof typeof PageNumber])[]) =>
     new TextRun({ children, font: FONT, size: 14, color: COLOR.muted })
   return {
@@ -486,11 +488,10 @@ function formSection(form: AccrualForm, meta: AccrualFormMeta): ISectionOptions 
       recipientTable(form),
       heading("BAGIAN C: DATA POLIS & ESTIMASI ACCRUAL"),
       policyTable(form),
-      paragraph([run(`Korespondensi report: ${accrualReference(form)}`, { size: SIZE.small, color: COLOR.muted })], {
-        before: 60,
-      }),
+      paragraph([note(`Sumber angka: ${accrualSource(form)}`)], { before: 60 }),
+      paragraph([note(`Korespondensi report: ${accrualReference(form)}`)]),
       paragraph(
-        [run("Syarat / Rencana Realisasi Pembayaran: ", { bold: true }), value(account.realization)],
+        [run("Syarat / Rencana Realisasi Pembayaran: ", { bold: true }), value(ACCRUAL_REALIZATION)],
         { before: 80, after: 40 }
       ),
       heading("BAGIAN D: DISCLAIMER"),

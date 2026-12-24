@@ -3,21 +3,22 @@ import "server-only"
 import { FX } from "@/lib/calc"
 import { Prisma } from "@/lib/generated/prisma/client"
 import {
+  ACCRUAL_ACCOUNT,
   accrualFormDrafts,
   recipientIdentity,
   type AccrualForm,
   type AccrualFormDraft,
 } from "@/lib/marketing-accrual"
-import { marketingExpenseLines } from "@/lib/production-recap"
+import { additionalDiscountLines } from "@/lib/production-recap"
 import { prisma } from "@/lib/prisma"
 import { listProductionRecap } from "@/lib/server/production-recap"
 import { nextDocumentNumber } from "@/server/services/number-generator"
 
-const formKey = (form: { month: string; account: string; recipientKey: string }) =>
-  `${form.month}|${form.account}|${form.recipientKey}`
+const formKey = (form: { month: string; recipientKey: string }) =>
+  `${form.month}|${form.recipientKey}`
 
 /**
- * Form accrual marketing expense untuk polis yang bulan produksinya di periode (Harry,
+ * Form accrual additional discount untuk polis yang bulan produksinya di periode (Harry dan Agus,
  * 22 Desember 2026). Form yang belum bernomor diberi nomor ACC-CBRF bulan accrualnya saat pertama
  * dibuka; nomor yang sudah ada tetap, walaupun isi form berubah karena data polisnya berubah.
  */
@@ -26,12 +27,12 @@ export async function listMarketingAccrualForms(
   end: string,
   userId: string
 ): Promise<AccrualForm[]> {
-  const drafts = accrualFormDrafts(marketingExpenseLines(await listProductionRecap(start, end), FX))
+  const drafts = accrualFormDrafts(additionalDiscountLines(await listProductionRecap(start, end), FX))
   if (!drafts.length) return []
 
   const stored = await prisma.marketingAccrualForm.findMany({
-    where: { month: { in: [...new Set(drafts.map((d) => d.month))] } },
-    select: { month: true, account: true, recipientKey: true, formNo: true },
+    where: { account: ACCRUAL_ACCOUNT, month: { in: [...new Set(drafts.map((d) => d.month))] } },
+    select: { month: true, recipientKey: true, formNo: true },
   })
   const numbers = new Map(stored.map((f) => [formKey(f), f.formNo]))
 
@@ -75,7 +76,7 @@ async function createForm(draft: AccrualFormDraft, userId: string): Promise<stri
         data: {
           formNo,
           month: draft.month,
-          account: draft.account,
+          account: ACCRUAL_ACCOUNT,
           recipientKey: draft.recipientKey,
           createdById: userId,
         },
@@ -89,7 +90,7 @@ async function createForm(draft: AccrualFormDraft, userId: string): Promise<stri
         where: {
           month_account_recipientKey: {
             month: draft.month,
-            account: draft.account,
+            account: ACCRUAL_ACCOUNT,
             recipientKey: draft.recipientKey,
           },
         },

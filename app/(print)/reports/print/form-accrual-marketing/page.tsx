@@ -36,9 +36,10 @@ export async function generateMetadata({
 }
 
 /**
- * Form Pengajuan Accrual Cashback / Referral Fee untuk setiap beban marketing (Harry, 22 Desember
- * 2026), dibuka dari dialog Report. Pengaju dan tanggal pengajuan diisi user yang membuka dan hari
- * ini; nomor form tersimpan saat form pertama dibuka (lib/server/marketing-accrual.ts).
+ * Form Pengajuan Accrual Cashback / Referral Fee untuk additional discount beban LCH (Harry dan
+ * Agus, 22 Desember 2026), dibuka dari dialog Report. Pengaju dan tanggal pengajuan diisi user yang
+ * membuka dan hari ini; nomor form tersimpan saat form pertama dibuka
+ * (lib/server/marketing-accrual.ts).
  */
 export default async function Page({ searchParams }: { searchParams: SearchParams }) {
   if (!REPORT) notFound()
@@ -80,7 +81,7 @@ export default async function Page({ searchParams }: { searchParams: SearchParam
         <MarketingAccrualForms forms={forms} meta={meta} />
       ) : (
         <p className="py-8 text-center text-sm text-muted-foreground">
-          Tidak ada marketing expense di bulan produksi periode ini.
+          Tidak ada additional discount di bulan produksi periode ini.
         </p>
       )}
     </DocumentShell>

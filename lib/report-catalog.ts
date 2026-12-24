@@ -182,13 +182,13 @@ export const REPORTS: readonly ReportDefinition[] = [
     dateBasis: "bulan produksi (cut off tanggal 5 bulan berikutnya)",
     defaultPeriod: "quarter",
   },
-  // Memo internal per beban marketing, format form ACC-CBRF Team LCH (Harry, 22 Desember 2026).
-  // Pengajunya Marketing, jadi tidak dibatasi ke role Finance & Accounting.
+  // Memo internal additional discount beban LCH, format form ACC-CBRF Team LCH (Harry dan Agus,
+  // 22 Desember 2026). Pengajunya Marketing, jadi tidak dibatasi ke role Finance & Accounting.
   {
     id: "form-accrual-marketing",
     title: "Form Accrual Marketing Expense",
     description:
-      "Form Pengajuan Accrual Cashback / Referral Fee per bulan, per akun beban (additional discount beban LCH, cashback, premi beban LCH, referral fee, beban komisi), dan per penerima. Nilainya sama dengan kolom MARKETING EXP Laporan MOM dan Reserve Basis.",
+      "Form Pengajuan Accrual Cashback / Referral Fee untuk additional discount yang ditanggung LCH, satu form per bulan per klien. Nilainya persen additional discount polis × premi bruto.",
     division: "Marketing",
     access: "/reports",
     dateBasis: "bulan produksi (cut off tanggal 5 bulan berikutnya)",

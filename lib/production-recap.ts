@@ -40,7 +40,7 @@ export interface RecapPolicy {
   endorsementSeq: number | null
   insuredName: string
   clientName: string | null
-  /** Id klien polis: penerima cashback di form accrual marketing expense. */
+  /** Id klien polis: penerima additional discount di form accrual marketing expense. */
   clientId?: string | null
   /** Nama tipe klien dari master: Korporasi atau Perorangan. */
   clientType: string | null
@@ -1061,44 +1061,46 @@ export function recapIncome(
   })
 }
 
-/** Beban marketing satu polis untuk satu asuransinya, dalam IDR. */
-export interface MarketingExpenseLine {
+/** Additional discount beban LCH satu polis untuk satu asuransinya, dalam IDR. */
+export interface AdditionalDiscountLine {
   policy: RecapPolicy
   insurer: string
   /** Bulan produksi "YYYY-MM". */
   month: string
   /** Premi bruto bagian asuransi ini. */
   gross: number
-  /** MARKETING EXP-DISCOUNT: additional discount yang ditanggung LCH. */
-  marketingDiscount: number
-  cashback: number
-  lchPremiumExpense: number
-  referralFee: number
-  /** MARKETING EXP-COMM Reserve Basis: beban komisi dari upload, tanpa sharing LCH Singapore. */
-  commissionExpense: number
+  /** Persen additional discount × premi bruto, sama dengan kolom Additional_Discount Rekap Produksi. */
+  additionalDiscount: number
+  /**
+   * Admin cost dan stamp duty polis yang dibayar penuh LCH. Kolom MARKETING EXP-DISCOUNT di report
+   * memuatnya, form accrual tidak.
+   */
+  lchCharges: number
 }
 
 /**
- * Beban marketing per polis per asuransi untuk form accrual (Harry, 22 Desember 2026), dengan
- * pembulatan `recapIncome`, jadi jumlahnya sama dengan Laporan MOM dan Reserve Basis.
+ * Additional discount per polis per asuransi untuk form accrual, tanpa beban marketing lain (Agus,
+ * 22 Desember 2026). Pembulatannya sama dengan `recapIncome`: additional discount + `lchCharges` =
+ * MARKETING EXP-DISCOUNT Laporan MOM dan Reserve Basis. Polis tanpa additional discount dilewati.
  */
-export function marketingExpenseLines(
+export function additionalDiscountLines(
   policies: RecapPolicy[],
   fx: Record<string, number> = FX
-): MarketingExpenseLine[] {
-  return insurerLines(policies, fx).map((line) => {
+): AdditionalDiscountLine[] {
+  return insurerLines(policies, fx).flatMap((line) => {
     const idr = (raw: number) => roundCents(raw * line.rate)
-    return {
-      policy: line.policy,
-      insurer: line.insurer.insurer,
-      month: recapMonth(line.policy),
-      gross: idr(line.gross),
-      marketingDiscount: idr(line.marketingDiscount),
-      cashback: idr(line.cashback),
-      lchPremiumExpense: idr(line.lchPremiumExpense),
-      referralFee: idr(line.referralFee),
-      commissionExpense: idr(line.commissionExpense),
-    }
+    const additionalDiscount = idr(line.additionalDiscount)
+    if (!additionalDiscount) return []
+    return [
+      {
+        policy: line.policy,
+        insurer: line.insurer.insurer,
+        month: recapMonth(line.policy),
+        gross: idr(line.gross),
+        additionalDiscount,
+        lchCharges: roundCents(idr(line.marketingDiscount) - additionalDiscount),
+      },
+    ]
   })
 }
 
