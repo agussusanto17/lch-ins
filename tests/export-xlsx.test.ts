@@ -3,7 +3,7 @@ import test from "node:test"
 
 import ExcelJS from "exceljs"
 
-import { exportXlsx, type ExportSpec } from "../lib/export"
+import { EXPORT_BATCH, exportXlsx, loadInBatches, type ExportSpec } from "../lib/export"
 
 // Tanggal mundur sehari hanya terjadi di zona waktu positif. Dipasang di sini supaya test tetap
 // menangkap bug walau dijalankan di mesin atau CI yang memakai UTC.
@@ -80,4 +80,25 @@ test("updatedAt berjam jadi tanggal WIB, bukan NaN", async () => {
   assert.equal(serial(ws.getCell("C2").value), 46344) // 18/11/2026
   assert.equal(serial(ws.getCell("C3").value), 46345) // 19/11/2026
   assert.equal(ws.getCell("B2").text, "")
+})
+
+test("baris export ribuan diambil per kelompok, urutannya tetap; satu kelompok gagal membatalkan", async () => {
+  const ids = Array.from({ length: EXPORT_BATCH * 2 + 5 }, (_, i) => `id-${i}`)
+  const sizes: number[] = []
+  const rows = await loadInBatches(ids, async (batch) => {
+    sizes.push(batch.length)
+    return { ok: true, data: batch.map((id) => ({ id })) }
+  })
+  assert.deepEqual(sizes, [EXPORT_BATCH, EXPORT_BATCH, 5])
+  assert.deepEqual(rows.map((r) => r.id), ids)
+  assert.deepEqual(await loadInBatches([], async () => ({ ok: true, data: [] })), [])
+
+  let calls = 0
+  await assert.rejects(
+    loadInBatches(ids, async (batch) =>
+      ++calls === 2 ? { ok: false, error: "Koneksi putus" } : { ok: true, data: batch }
+    ),
+    /Koneksi putus/
+  )
+  assert.equal(calls, 2)
 })

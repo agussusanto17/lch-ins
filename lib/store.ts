@@ -2,7 +2,7 @@
 
 import * as React from "react"
 
-import type { Claim, Client, PlacingSlip, Policy, Sppa } from "@/lib/data"
+import type { Claim, Client, PlacingSlip, Sppa } from "@/lib/data"
 
 /**
  * Store sesi di browser, mulai kosong dan diisi daftar server lewat `hydrate`.
@@ -13,7 +13,6 @@ interface Collections {
   clients: Client[]
   sppa: Sppa[]
   slips: PlacingSlip[]
-  policies: Policy[]
   claims: Claim[]
 }
 type Key = keyof Collections
@@ -25,7 +24,6 @@ let state: Collections = {
   clients: EMPTY,
   sppa: EMPTY,
   slips: EMPTY,
-  policies: EMPTY,
   claims: EMPTY,
 }
 const listeners = new Set<() => void>()

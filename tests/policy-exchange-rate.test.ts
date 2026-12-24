@@ -4,7 +4,15 @@ import test from "node:test"
 import ExcelJS from "exceljs"
 
 import { FX, policyIdr, policyRate } from "../lib/calc"
-import { brokerageIdr, breakdownByCob, feeIdr, premiumIdr } from "../lib/data/analytics"
+import {
+  brokerageIdr,
+  feeIdr,
+  monthlyProduction,
+  premiumIdr,
+  productionBy,
+  productionTotal,
+  type ProductionSum,
+} from "../lib/data/analytics"
 import type { Policy } from "../lib/data/types"
 import type { CobOption } from "../lib/form-options"
 import { lossRatio } from "../lib/loss-ratio"
@@ -177,7 +185,54 @@ test("Dashboard dan Report Operational memakai kurs polis", () => {
   assert.equal(premiumIdr(p), 16_786_000)
   assert.equal(brokerageIdr(p), 2_517_900)
   assert.equal(feeIdr(p), 1_678_600)
-  assert.equal(breakdownByCob([p])[0].sumInsured, 167_860_000)
+
+  // Totalnya dari jumlah per kurs yang dihitung database, memakai kurs yang sama.
+  const sum = (over: Partial<ProductionSum>): ProductionSum => ({
+    month: "2026-02",
+    cob: "Property",
+    insurer: "PT Asuransi A",
+    type: "Baru",
+    currency: "USD",
+    exchangeRate: 16_786,
+    includeVat: false,
+    policies: 3,
+    premium: 1_000,
+    brokerage: 150,
+    sumInsured: 10_000,
+    ...over,
+  })
+  const sums = [
+    sum({}),
+    sum({ exchangeRate: null, premium: 100, brokerage: 10, sumInsured: 0, policies: 1 }),
+    sum({ currency: "IDR", exchangeRate: null, month: "2026-03", cob: "Motor Vehicle", includeVat: true, premium: 50_000_000, brokerage: 5_110_000, sumInsured: 0 }),
+    sum({ currency: "IDR", exchangeRate: null, month: "2025-12", type: "Endorsement", premium: -1_000_000, brokerage: 0, sumInsured: 0 }),
+  ]
+  const total = productionTotal(sums, [{ cob: "Property", insurer: "PT Asuransi A", fee: 25_000, additionalDiscount: 5_000 }])
+  assert.deepEqual(
+    { ...total, brokerage: Math.round(total.brokerage) },
+    {
+      policies: 10,
+      sumInsured: 167_860_000,
+      premium: 16_786_000 + 1_620_000 + 50_000_000 - 1_000_000,
+      // Brokerage incl. VAT dikeluarkan PPN-nya: 5.110.000 ÷ 1,022.
+      brokerage: 2_517_900 + 162_000 + 5_000_000,
+      fee: 25_000,
+      additionalDiscount: 5_000,
+    }
+  )
+  // Premi terbesar dulu; fee ikut COB dan asuransi polisnya.
+  assert.deepEqual(
+    productionBy("cob", sums, [{ cob: "Property", insurer: "PT Asuransi A", fee: 25_000, additionalDiscount: 0 }]).map((c) => [c.name, c.policies, c.premium, c.fee]),
+    [
+      ["Motor Vehicle", 3, 50_000_000, 0],
+      ["Property", 7, 17_406_000, 25_000],
+    ]
+  )
+  // Grafik hanya tahun yang diminta, dalam juta Rupiah.
+  const months = monthlyProduction(sums, 2026)
+  assert.deepEqual(months[1], { month: "Feb", premium: 18.4, brokerage: 2.7, policies: 4 })
+  assert.deepEqual(months[2], { month: "Mar", premium: 50, brokerage: 5, policies: 3 })
+  assert.equal(months[11].policies, 0)
 })
 
 test("kolom rate: IDR 1 atau kosong, kurs salah ketik ditolak", () => {

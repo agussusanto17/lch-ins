@@ -131,17 +131,6 @@ export interface ClaimPolicyChoice extends PolicyFamily {
   insuredName: string
 }
 
-/**
- * Pilihan polis di form klaim: satu baris per polis induk. Klaim lama yang
- * terlanjur tercatat ke endorsement tetap menampilkan pilihannya.
- */
-export function claimPolicyChoices<P extends ClaimPolicyChoice>(
-  policies: readonly P[],
-  selectedId: string | null | undefined
-): P[] {
-  return policies.filter((p) => p.rootId === p.id || p.id === selectedId)
-}
-
 /** "Nomor polis — Tertanggung (1 endorsement, dibatalkan)". */
 export function claimPolicyLabel(p: ClaimPolicyChoice) {
   const base = `${p.policyNo} — ${p.insuredName}`

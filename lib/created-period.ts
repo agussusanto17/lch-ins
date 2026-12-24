@@ -3,6 +3,7 @@
  * dicatat di sistem (WIB), bukan periode polis. Satu pilihan untuk sebulan atau setahun; hanya bulan
  * yang ada datanya yang tampil.
  */
+import { addMonths } from "./date"
 import { MONTH_NAMES_SHORT, monthLabel } from "./format"
 
 export const ALL_CREATED = "all"
@@ -30,8 +31,19 @@ export function createdPeriodItems(
   return items
 }
 
-export function inCreatedPeriod(date: string | null | undefined, period: string) {
-  return period === ALL_CREATED || Boolean(date?.startsWith(period))
+/** Bulan yang polis terakhirnya baru dihapus tidak lagi ada di pilihan: kembali ke semua. */
+export function knownCreatedPeriod(items: readonly CreatedPeriodItem[], period: string) {
+  return items.some((i) => i.value === period) ? period : ALL_CREATED
+}
+
+/** Waktu record dicatat untuk satu bulan atau tahun: dari awal periode sampai sebelum yang berikutnya, WIB. */
+export function createdRange(period: string): { gte: Date; lt: Date } {
+  const yearly = period.length === 4
+  const start = yearly ? `${period}-01-01` : `${period}-01`
+  return {
+    gte: new Date(`${start}T00:00:00+07:00`),
+    lt: new Date(`${addMonths(start, yearly ? 12 : 1)}T00:00:00+07:00`),
+  }
 }
 
 /**

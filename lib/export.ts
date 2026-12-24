@@ -26,6 +26,23 @@ export interface ExportSpec<T> {
   loadRows?: () => Promise<T[]>
 }
 
+/** Baris export yang diambil per permintaan, supaya server tidak menyiapkan semuanya sekaligus. */
+export const EXPORT_BATCH = 1000
+
+/** Ambil baris export per kelompok id; satu kelompok gagal membatalkan export. */
+export async function loadInBatches<T>(
+  ids: string[],
+  load: (ids: string[]) => Promise<{ ok: boolean; data?: T[]; error?: string }>
+): Promise<T[]> {
+  const rows: T[] = []
+  for (let i = 0; i < ids.length; i += EXPORT_BATCH) {
+    const res = await load(ids.slice(i, i + EXPORT_BATCH))
+    if (!res.ok || !res.data) throw new Error(res.error)
+    rows.push(...res.data)
+  }
+  return rows
+}
+
 function stamp() {
   const d = new Date()
   const pad = (n: number) => String(n).padStart(2, "0")

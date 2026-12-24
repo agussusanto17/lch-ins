@@ -9,9 +9,28 @@ import { Prisma } from "@/lib/generated/prisma/client"
 import { participantListSchema } from "@/lib/participant-schema"
 import type { PolicyParticipant } from "@/lib/policy-participants"
 import { DECLARATION_SAVE_BATCH } from "@/lib/declaration-import"
+import { todayIso } from "@/lib/date"
+import { EXPORT_BATCH } from "@/lib/export"
 import { declarationPreset } from "@/lib/open-cover"
+import { parsePolicyFilter } from "@/lib/policy-filter"
 import { POLICY_SAVE_BATCH } from "@/lib/policy-import"
 import { importPolicyDrafts } from "@/lib/server/policy-import"
+import {
+  listPolicyExportRows,
+  listPolicyIds,
+  type PolicyListRow,
+} from "@/lib/server/policy-list"
+import {
+  getPolicyFamily,
+  isPolicyNoTaken,
+  listImportExisting,
+  listPolicyNumbers,
+  searchPolicyOptions,
+  type PolicyFamily,
+  type PolicyImportExisting,
+  type PolicyNumbers,
+  type PolicyOptions,
+} from "@/lib/server/policy-lookup"
 import {
   addPolicyFile,
   createPolicies,
@@ -32,6 +51,8 @@ export interface ActionResponse<T = unknown> {
   ok: boolean
   data?: T
   error?: string
+  /** Isian form yang salah, supaya pesannya tampil di isian itu. */
+  field?: "policyNo"
 }
 
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Format tanggal harus YYYY-MM-DD")
@@ -174,6 +195,19 @@ function parseInput(input: PolicyInput, editing = false) {
   return issue ? { error: issue } : { data: parsed.data }
 }
 
+/** Nomor polis dipakai semua halaman yang membaca polis, jadi cache halaman lain ikut dibuang. */
+function revalidatePolicyPages() {
+  revalidatePath("/policies")
+  revalidatePath("/reports")
+  revalidatePath("/", "layout")
+}
+
+const POLICY_NO_TAKEN: ActionResponse<never> = {
+  ok: false,
+  error: "No. polis sudah terdaftar",
+  field: "policyNo",
+}
+
 export async function createPolicyAction(
   input: PolicyInput
 ): Promise<ActionResponse<PolicyRecord>> {
@@ -181,10 +215,9 @@ export async function createPolicyAction(
     const user = await requireManage("/policies")
     const parsed = parseInput(input)
     if (!parsed.data) return { ok: false, error: parsed.error }
+    if (await isPolicyNoTaken(parsed.data.policyNo, null)) return POLICY_NO_TAKEN
     const data = await createPolicy(parsed.data, user.id)
-    revalidatePath("/policies")
-    revalidatePath("/reports")
-    revalidatePath("/", "layout")
+    revalidatePolicyPages()
     return { ok: true, data }
   } catch (err) {
     return fail(err, "Gagal menyimpan polis")
@@ -219,11 +252,12 @@ const declarationRowsSchema = z
  * Upload deklarasi MOP dari Excel (Agus, 17 November 2026). Isian selain nomor, tanggal, nilai,
  * premi, dan keterangan diambil server dari polis MOP-nya, sama dengan form Tambah deklarasi.
  * Klien mengirim per kelompok; satu kelompok tersimpan dalam satu transaksi, atau tidak sama sekali.
+ * Halaman diperbarui sekali di akhir lewat `refreshPolicyPagesAction`.
  */
 export async function importDeclarationsAction(
   masterId: string,
   rows: z.input<typeof declarationRowsSchema>
-): Promise<ActionResponse<PolicyRecord[]>> {
+): Promise<ActionResponse<{ created: number }>> {
   try {
     const user = await requireManage("/policies")
     const id = policyIdSchema.safeParse(masterId)
@@ -263,11 +297,8 @@ export async function importDeclarationsAction(
       if (!parsed.data) return { ok: false, error: `${row.policyNo}: ${parsed.error}` }
       inputs.push(parsed.data)
     }
-    const data = await createPolicies(inputs, user.id)
-    revalidatePath("/policies")
-    revalidatePath("/reports")
-    revalidatePath("/", "layout")
-    return { ok: true, data }
+    const created = await createPolicies(inputs, user.id)
+    return { ok: true, data: { created: created.length } }
   } catch (err) {
     return fail(err, "Gagal menyimpan deklarasi")
   }
@@ -356,11 +387,12 @@ const importDraftsSchema = z
 /**
  * Upload polis dari Excel format Per Polis (Agus dan Harry, 2 Desember 2026). Klien mengirim per
  * kelompok; satu kelompok tersimpan dalam satu transaksi, atau tidak sama sekali. Nomor yang sudah
- * ada di Policy Database dilewati dan dikembalikan.
+ * ada di Policy Database dilewati dan dikembalikan. Halaman diperbarui sekali di akhir lewat
+ * `refreshPolicyPagesAction`.
  */
 export async function importPoliciesAction(
   drafts: z.input<typeof importDraftsSchema>
-): Promise<ActionResponse<{ created: PolicyRecord[]; skipped: string[]; newGroupings: string[] }>> {
+): Promise<ActionResponse<{ created: number; skipped: string[]; newGroupings: string[] }>> {
   try {
     const user = await requireManage("/policies")
     const parsed = importDraftsSchema.safeParse(drafts)
@@ -369,14 +401,20 @@ export async function importPoliciesAction(
       const at = typeof issue?.path[0] === "number" ? drafts[issue.path[0]]?.policyNo : null
       return { ok: false, error: `${at ? `${at}: ` : ""}${issue?.message ?? "Data polis tidak valid"}` }
     }
-    const data = await importPolicyDrafts(parsed.data, user.id)
-    revalidatePath("/policies")
-    revalidatePath("/reports")
-    revalidatePath("/", "layout")
-    return { ok: true, data }
+    const { created, skipped, newGroupings } = await importPolicyDrafts(parsed.data, user.id)
+    return { ok: true, data: { created: created.length, skipped, newGroupings } }
   } catch (err) {
     return fail(err, "Gagal menyimpan polis")
   }
+}
+
+/**
+ * Perbarui halaman setelah upload selesai atau berhenti di tengah. Sebelumnya tiap kelompok 100 polis
+ * memuat ulang seluruh halaman, jadi upload ribuan baris makin lambat (23 Desember 2026).
+ */
+export async function refreshPolicyPagesAction(): Promise<void> {
+  await requireManage("/policies")
+  revalidatePolicyPages()
 }
 
 export async function updatePolicyAction(
@@ -389,10 +427,9 @@ export async function updatePolicyAction(
     if (!policyId.success) return { ok: false, error: "ID polis tidak valid" }
     const parsed = parseInput(input, true)
     if (!parsed.data) return { ok: false, error: parsed.error }
+    if (await isPolicyNoTaken(parsed.data.policyNo, policyId.data)) return POLICY_NO_TAKEN
     const data = await updatePolicy(policyId.data, parsed.data, user.id)
-    revalidatePath("/policies")
-    revalidatePath("/reports")
-    revalidatePath("/", "layout")
+    revalidatePolicyPages()
     return { ok: true, data }
   } catch (err) {
     return fail(err, "Gagal memperbarui polis")
@@ -405,9 +442,7 @@ export async function deletePolicyAction(id: string): Promise<ActionResponse<voi
     const policyId = policyIdSchema.safeParse(id)
     if (!policyId.success) return { ok: false, error: "ID polis tidak valid" }
     await deletePolicy(policyId.data, user.id)
-    revalidatePath("/policies")
-    revalidatePath("/reports")
-    revalidatePath("/", "layout")
+    revalidatePolicyPages()
     return { ok: true }
   } catch (err) {
     return fail(err, "Gagal menghapus polis")
@@ -459,5 +494,89 @@ export async function listPolicyParticipantsAction(
     return { ok: true, data: await listPolicyParticipants(policyId.data) }
   } catch (err) {
     return fail(err, "Gagal memuat peserta polis")
+  }
+}
+
+const policyOptionSchema = z.object({
+  use: z.enum(["parent", "declaration", "efNote"]),
+  query: z.string().max(200),
+  excludeId: z.uuid().nullable(),
+  keepId: z.uuid().nullable(),
+})
+
+/** Pilihan polis induk dan polis nota EF MAG di form polis, dicari sambil mengetik. */
+export async function searchPolicyOptionsAction(
+  input: z.input<typeof policyOptionSchema>
+): Promise<ActionResponse<PolicyOptions>> {
+  try {
+    await requireManage("/policies")
+    const parsed = policyOptionSchema.safeParse(input)
+    if (!parsed.success) return { ok: false, error: "Pencarian polis tidak valid" }
+    return { ok: true, data: await searchPolicyOptions(parsed.data) }
+  } catch (err) {
+    return fail(err, "Gagal mencari polis")
+  }
+}
+
+/** Polis induk yang dipilih di form polis, beserta polis asal dan endorsement-nya. */
+export async function getPolicyFamilyAction(id: string): Promise<ActionResponse<PolicyFamily>> {
+  try {
+    await requireManage("/policies")
+    const policyId = policyIdSchema.safeParse(id)
+    const data = policyId.success ? await getPolicyFamily(policyId.data) : null
+    if (!data) return { ok: false, error: "Polis induk tidak ditemukan di database." }
+    return { ok: true, data }
+  } catch (err) {
+    return fail(err, "Gagal memuat polis induk")
+  }
+}
+
+/** Polis yang sudah ada, pembanding file di dialog Upload Excel. */
+export async function loadImportExistingAction(): Promise<ActionResponse<PolicyImportExisting>> {
+  try {
+    await requireManage("/policies")
+    return { ok: true, data: await listImportExisting() }
+  } catch (err) {
+    return fail(err, "Gagal memuat polis yang sudah ada")
+  }
+}
+
+/** No. polis yang sudah ada, pembanding file di dialog Upload deklarasi. */
+export async function loadPolicyNumbersAction(
+  masterId: string
+): Promise<ActionResponse<PolicyNumbers>> {
+  try {
+    await requireManage("/policies")
+    const id = policyIdSchema.safeParse(masterId)
+    if (!id.success) return { ok: false, error: "ID polis tidak valid" }
+    return { ok: true, data: await listPolicyNumbers(id.data) }
+  } catch (err) {
+    return fail(err, "Gagal memuat nomor polis yang sudah ada")
+  }
+}
+
+/** Id polis yang cocok dengan filter di URL, urut seperti di tabel. */
+export async function listPolicyIdsAction(query: string): Promise<ActionResponse<string[]>> {
+  try {
+    await requireAccess("/policies")
+    const filter = parsePolicyFilter(Object.fromEntries(new URLSearchParams(query)))
+    return { ok: true, data: await listPolicyIds(filter, todayIso()) }
+  } catch (err) {
+    return fail(err, "Gagal memuat polis untuk export")
+  }
+}
+
+const exportIdsSchema = z.array(z.uuid()).min(1).max(EXPORT_BATCH)
+
+export async function loadPolicyExportRowsAction(
+  ids: string[]
+): Promise<ActionResponse<PolicyListRow[]>> {
+  try {
+    await requireAccess("/policies")
+    const parsed = exportIdsSchema.safeParse(ids)
+    if (!parsed.success) return { ok: false, error: "ID polis tidak valid" }
+    return { ok: true, data: await listPolicyExportRows(parsed.data) }
+  } catch (err) {
+    return fail(err, "Gagal memuat polis untuk export")
   }
 }

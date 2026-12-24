@@ -1,31 +1,9 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 
-import { computeTotals, inForcePolicies } from "../lib/data/analytics"
 import { cancelledPolicies, policyStatus } from "../lib/data/policy-status"
-import type { Policy } from "../lib/data/types"
 
 const TODAY = "2026-11-12"
-
-const policy = (p: Partial<Policy> & Pick<Policy, "id" | "expiryDate">): Policy => ({
-  policyNo: p.id,
-  clientId: null,
-  placingSlipId: null,
-  parentPolicyId: null,
-  insuredName: "PT Contoh",
-  insurer: "PT Asuransi Contoh",
-  insurers: [],
-  cob: "Property",
-  inceptionDate: "2026-01-01",
-  currency: "IDR",
-  sumInsured: 1_000_000,
-  premium: 1_000,
-  brokeragePct: 15,
-  type: "Baru",
-  riskLocation: "Jakarta",
-  files: [],
-  ...p,
-})
 
 test("status dari tanggal berakhir (PRD A-17)", () => {
   assert.equal(policyStatus({ expiryDate: "2027-01-12" }, TODAY), "Active")
@@ -86,25 +64,4 @@ test("tanpa record Cancellation tidak ada polis yang dibatalkan", () => {
     { id: "e", policyNo: "A-END1", type: "Endorsement", parentPolicyId: "a" },
   ])
   assert.equal(cancelled.size, 0)
-})
-
-test("polis yang dibatalkan tidak dihitung sebagai polis aktif di Dashboard", () => {
-  const policies = [
-    policy({ id: "aktif", expiryDate: "2027-06-01", premium: 1_000 }),
-    policy({ id: "segera", expiryDate: "2026-12-01", premium: 500 }),
-    policy({ id: "lewat", expiryDate: "2026-10-01", premium: 700 }),
-    policy({ id: "batal", expiryDate: "2027-06-01", premium: 2_000, cancelled: true }),
-    policy({
-      id: "batal-cs",
-      type: "Cancellation",
-      parentPolicyId: "batal",
-      expiryDate: "2027-06-01",
-      premium: -1_200,
-      cancelled: true,
-    }),
-  ]
-  assert.deepEqual(inForcePolicies(policies, TODAY).map((p) => p.id), ["aktif", "segera"])
-  const totals = computeTotals({ clients: [], policies, claims: [], slips: [] }, TODAY)
-  assert.equal(totals.activePolicies, 2)
-  assert.equal(totals.totalPremium, 1_500)
 })

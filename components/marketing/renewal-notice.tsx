@@ -47,7 +47,6 @@ import {
   renewalCandidates,
   renewalQuery,
 } from "@/lib/renewal"
-import { useCollection } from "@/lib/store"
 import { replaceQuery } from "@/lib/url-query"
 
 const PERIOD_ITEMS = RENEWAL_PERIODS.map((d) => ({
@@ -55,19 +54,17 @@ const PERIOD_ITEMS = RENEWAL_PERIODS.map((d) => ({
   value: d,
 }))
 export function RenewalNotice({
-  initialPolicies,
+  policies,
   initialPeriod = DEFAULT_RENEWAL_PERIOD,
   initialCob = "all",
 }: {
-  initialPolicies?: Policy[]
+  /** Polis sampai periode renewal terpanjang. */
+  policies: Policy[]
   initialPeriod?: string
   initialCob?: string
 }) {
   const cobItems = useCobFilterItems()
   const today = useToday()
-  const sessionPolicies = useCollection("policies")
-  // Store baru berisi data database setelah Policy Database dibuka, jadi data server didahulukan.
-  const policies = initialPolicies ?? sessionPolicies
   const [period, setPeriod] = React.useState(initialPeriod)
   const [cob, setCob] = React.useState(initialCob)
 

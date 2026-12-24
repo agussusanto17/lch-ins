@@ -24,14 +24,15 @@ const TABS = ["clients", "sppa", "renewal"] as const
 interface MarketingTabsProps {
   initialClients?: ClientRecord[]
   initialSppa?: SppaRecord[]
-  initialPolicies?: Policy[]
+  /** Polis untuk Renewal Notice. */
+  policies: Policy[]
   vehicleOptions?: VehicleBrandOption[]
 }
 
 export function MarketingTabs({
   initialClients,
   initialSppa,
-  initialPolicies,
+  policies,
   vehicleOptions,
 }: MarketingTabsProps) {
   // Read from the URL, not server props: going back from a print page restores
@@ -104,7 +105,7 @@ export function MarketingTabs({
         </TabsContent>
         <TabsContent value="renewal">
           <RenewalNotice
-            initialPolicies={initialPolicies}
+            policies={policies}
             initialPeriod={parseRenewalPeriod(
               searchParams.get("days") ?? undefined
             )}

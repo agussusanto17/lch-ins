@@ -22,7 +22,9 @@ import {
   addClaimFollowup,
   deleteClaimFollowup,
   getClaimPolicyInfo,
+  searchClaimPolicies,
   type ClaimPolicyInfo,
+  type ClaimPolicyOption,
   type ClaimInput,
   type ClaimRecord,
   type ClaimDocumentRecord,
@@ -75,6 +77,21 @@ const claimInputSchema = z.object({
   // Tanggal bayar klaim per asuransi polis, kunci id asuransi (Agus, 20 November 2026).
   insurerPaidDates: z.record(z.uuid("Asuransi tidak valid"), isoDate.nullable()).optional(),
 })
+
+/** Pilihan polis untuk klaim baru, dicari sambil mengetik. */
+export async function searchClaimPoliciesAction(
+  query: string
+): Promise<ActionResponse<{ policies: ClaimPolicyOption[]; more: boolean }>> {
+  try {
+    await requireManage("/claims")
+    const text = z.string().max(200).safeParse(query)
+    if (!text.success) return { ok: false, error: "Pencarian polis tidak valid" }
+    return { ok: true, data: await searchClaimPolicies(text.data) }
+  } catch (err) {
+    unstable_rethrow(err)
+    return { ok: false, error: err instanceof Error ? err.message : "Gagal mencari polis" }
+  }
+}
 
 /** Peserta dan limit manfaat polis untuk klaim PA grup. */
 export async function getClaimRosterAction(

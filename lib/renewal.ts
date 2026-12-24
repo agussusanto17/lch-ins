@@ -3,6 +3,8 @@ import { daysBetween } from "@/lib/date"
 
 export const RENEWAL_PERIODS = ["30", "60", "90", "180"] as const
 export const DEFAULT_RENEWAL_PERIOD = "90"
+/** Jendela Renewal Mendatang di Dashboard; "Lihat semua" membuka Renewal Notice dengan periode ini. */
+export const DASHBOARD_RENEWAL_PERIOD = "60"
 export const MAX_RENEWAL_DAYS = Number(RENEWAL_PERIODS.at(-1))
 
 /** Nilai periode dari URL bisa apa saja; yang di luar daftar jatuh ke default. */
@@ -24,7 +26,7 @@ export function renewalQuery(days: string, cob: string) {
   return new URLSearchParams({ days, cob }).toString()
 }
 
-/** Kembali ke tab Renewal Notice dengan filter yang sama seperti saat cetak. */
+/** Tab Renewal Notice dengan filternya, dari halaman cetak dan dari Dashboard. */
 export function renewalBackHref(days: string, cob: string) {
   return `/marketing?tab=renewal&${renewalQuery(days, cob)}`
 }
@@ -43,8 +45,8 @@ export function isRenewable(p: Pick<Policy, "type" | "cancelled">) {
 }
 
 /**
- * Polis yang berakhir dalam `days` hari ke depan, urut dari yang paling dekat.
- * Dipakai Renewal Notice, halaman cetaknya, dan Dashboard supaya isinya sama.
+ * Polis yang berakhir dalam `days` hari ke depan, urut dari yang paling dekat, untuk Renewal Notice
+ * dan halaman cetaknya. Dashboard dan topbar memakai syarat yang sama di database, lihat `renewalWhere`.
  */
 export function renewalCandidates(
   policies: Policy[],

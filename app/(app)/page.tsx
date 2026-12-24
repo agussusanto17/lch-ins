@@ -1,32 +1,24 @@
 import type { Metadata } from "next"
 
 import { DashboardView } from "@/components/dashboard/dashboard-view"
-import { listClaims, seedInitialClaimsIfEmpty } from "@/lib/server/claims"
-import { listClients } from "@/lib/server/clients"
-import { listPlacingSlips } from "@/lib/server/placing-slips"
-import { listPolicies } from "@/lib/server/policies"
+import { canAccess } from "@/lib/access"
+import { todayIso } from "@/lib/date"
+import { seedInitialClaimsIfEmpty } from "@/lib/server/claims"
+import { getDashboardSummary } from "@/lib/server/dashboard"
+import { seedInitialSlipsIfEmpty } from "@/lib/server/placing-slips"
+import { seedInitialPoliciesIfEmpty } from "@/lib/server/policies"
+import { requireAccess } from "@/lib/server/session"
 
 export const metadata: Metadata = { title: "Dashboard — LCH Insurance Brokers" }
 
 export default async function DashboardPage() {
-  // Sumbernya harus sama persis dengan halaman operasional supaya angkanya cocok dengan tabel.
-  // Hanya klaim yang tidak mengisi data awal sendiri saat tabel kosong, jadi di-seed di sini.
+  const user = await requireAccess("/")
+  // Dashboard halaman pertama yang dibuka, jadi data contoh lokal disiapkan di sini.
+  await seedInitialPoliciesIfEmpty()
+  await seedInitialSlipsIfEmpty()
   await seedInitialClaimsIfEmpty()
 
-  const [initialClients, initialPolicies, initialClaims, initialSlips] =
-    await Promise.all([
-      listClients(),
-      listPolicies(),
-      listClaims(),
-      listPlacingSlips(),
-    ])
-
-  return (
-    <DashboardView
-      initialClients={initialClients}
-      initialPolicies={initialPolicies}
-      initialClaims={initialClaims}
-      initialSlips={initialSlips}
-    />
-  )
+  // Tanpa menu Marketing, Renewal Notice tidak bisa dibuka, jadi daftar renewal-nya lengkap di sini.
+  const allRenewals = !canAccess(user.roles, "/marketing")
+  return <DashboardView summary={await getDashboardSummary(todayIso(), { allRenewals })} />
 }

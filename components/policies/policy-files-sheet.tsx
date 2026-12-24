@@ -22,7 +22,6 @@ import {
   policyFileKindsFor,
   policyFilesOfKind,
 } from "@/lib/policy-files"
-import { store } from "@/lib/store"
 import { uploadInParts } from "@/lib/upload-client"
 import {
   MAX_UPLOAD_BYTES,
@@ -38,9 +37,12 @@ import {
 export function PolicyFilesSheet({
   policy,
   onOpenChange,
+  onSaved,
 }: {
   policy: Policy | null
   onOpenChange: (open: boolean) => void
+  /** Polis dengan berkas terbarunya, setelah satu berkas tersimpan. */
+  onSaved: (policy: Policy) => void
 }) {
   const permission = usePermission()
   const canManage = permission.canManage("/policies")
@@ -72,7 +74,7 @@ export function PolicyFilesSheet({
       toast.error(`Gagal mengunggah ${label} ${file.name}`, { description: res.error })
       return
     }
-    store.upsert("policies", res.data)
+    onSaved(res.data)
     const latest = policyFilesOfKind(res.data.files, kind)[0]
     toast.success(`${label} v${latest?.version ?? ""} tersimpan`, {
       description: file.name,

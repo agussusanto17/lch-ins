@@ -20,8 +20,10 @@ import {
   type SppaInput,
   type SppaRecord,
 } from "@/lib/server/sppa"
-import { requireManage } from "@/lib/server/session"
+import { listClientPolicies, type ClientPolicyPage } from "@/lib/server/policy-list"
+import { requireAccess, requireManage } from "@/lib/server/session"
 import { discardOwnedUpload } from "@/lib/server/stored-files"
+import { PAGE_SIZES } from "@/lib/url-query"
 
 export interface ActionResponse<T = unknown> {
   ok: boolean
@@ -319,6 +321,28 @@ export async function deleteSppaAction(
   } catch (err: unknown) {
     const message =
       err instanceof Error ? err.message : "Gagal menghapus data SPPA."
+    return { ok: false, error: message }
+  }
+}
+
+const clientPolicyPageSchema = z.object({
+  clientId: z.uuid(),
+  page: z.number().int().min(1),
+  pageSize: z.number().refine((size) => PAGE_SIZES.includes(size)),
+})
+
+/** Satu halaman tabel Polis di detail klien; satu klien kargo bisa punya ribuan deklarasi. */
+export async function listClientPoliciesAction(
+  input: z.input<typeof clientPolicyPageSchema>
+): Promise<ActionResponse<ClientPolicyPage>> {
+  try {
+    await requireAccess("/marketing")
+    const parsed = clientPolicyPageSchema.safeParse(input)
+    if (!parsed.success) return { ok: false, error: "Halaman polis tidak valid." }
+    const { clientId, ...paging } = parsed.data
+    return { ok: true, data: await listClientPolicies(clientId, paging) }
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : "Gagal memuat polis klien."
     return { ok: false, error: message }
   }
 }

@@ -4,7 +4,11 @@ import * as React from "react"
 import { Download, FileSpreadsheet, Upload } from "lucide-react"
 import { toast } from "sonner"
 
-import { importPoliciesAction } from "@/app/(app)/policies/actions"
+import {
+  importPoliciesAction,
+  loadImportExistingAction,
+  refreshPolicyPagesAction,
+} from "@/app/(app)/policies/actions"
 import { FormDrawer } from "@/components/shared/form-drawer"
 import { UploadSummary } from "@/components/shared/upload-summary"
 import { Button } from "@/components/ui/button"
@@ -20,6 +24,7 @@ import {
 import { dateShort, money, num } from "@/lib/format"
 import {
   draftForSave,
+  existingDeclarations,
   fillPolicyImportTemplate,
   hiddenSheetRows,
   markPolicyImportErrors,
@@ -34,10 +39,14 @@ import {
   type PolicyImportResult,
   type PolicyImportRowError,
 } from "@/lib/policy-import"
-import { store } from "@/lib/store"
 
 /** Baris yang ditampilkan di tabel preview; sisanya tetap disimpan. */
 const PREVIEW_LIMIT = 200
+
+/** Baris sheet beserta polis yang sudah ada saat file dibaca. */
+type LoadedSheet = Awaited<ReturnType<typeof readSheetRows>> & {
+  existing: Pick<PolicyImportContext, "policies" | "mopPolicyNos">
+}
 
 const TYPE_LABEL: Record<PolicyImportDraft["type"], string> = {
   Baru: "Baru",
@@ -105,7 +114,8 @@ export function PolicyUpload({
   open,
   onOpenChange,
 }: {
-  context: PolicyImportContext
+  /** Tanpa polis yang sudah ada: dimuat dari server saat file dipilih. */
+  context: Omit<PolicyImportContext, "policies" | "mopPolicyNos">
   open: boolean
   onOpenChange: (open: boolean) => void
 }) {
@@ -113,7 +123,7 @@ export function PolicyUpload({
   /** Isi file yang dipilih, untuk file error yang diunduh user. */
   const fileBuffer = React.useRef<ArrayBuffer | null>(null)
   /** Baris sheet yang sudah dibaca, untuk dibaca ulang saat pilihan polis induk berubah. */
-  const sheetRef = React.useRef<Awaited<ReturnType<typeof readSheetRows>> | null>(null)
+  const sheetRef = React.useRef<LoadedSheet | null>(null)
   const [fileName, setFileName] = React.useState<string | null>(null)
   const [drafts, setDrafts] = React.useState<PolicyImportDraft[]>([])
   const [skipped, setSkipped] = React.useState<{ rows: number[]; policyNo: string }[]>([])
@@ -154,8 +164,12 @@ export function PolicyUpload({
       .join("; ")}${list.length > 5 ? `; dan ${count(list.length - 5)} lainnya` : ""}`
 
   /** Baca baris sheet dengan pilihan polis induk saat ini, lalu tampilkan hasilnya. */
-  function applySheet(sheet: Awaited<ReturnType<typeof readSheetRows>>, acceptMissingParents: boolean) {
-    const parsed = policiesFromRows(sheet.rows, { ...context, acceptMissingParents }, sheet.hidden)
+  function applySheet(sheet: LoadedSheet, acceptMissingParents: boolean) {
+    const parsed = policiesFromRows(
+      sheet.rows,
+      { ...context, ...sheet.existing, acceptMissingParents },
+      sheet.hidden
+    )
     if (parsed.fileErrors.length) {
       setFileErrors(parsed.fileErrors)
       return
@@ -195,9 +209,27 @@ export function PolicyUpload({
     try {
       const buffer = await file.arrayBuffer()
       fileBuffer.current = buffer
-      const sheet = await readSheetRows(buffer)
-      sheetRef.current = sheet
-      applySheet(sheet, false)
+      // Dimuat tiap file dibaca, jadi polis yang tersimpan dari upload sebelumnya ikut dilewati.
+      const [sheet, existing] = await Promise.all([
+        readSheetRows(buffer),
+        loadImportExistingAction().catch(() => null),
+      ])
+      if (!existing?.ok || !existing.data) {
+        setFileErrors([
+          `${existing?.error ?? "Server tidak menjawab"}. File belum diperiksa karena nomor yang sudah ada di Policy Database belum bisa dimuat.`,
+        ])
+        return
+      }
+      const { policies, declarations, mopPolicyNos } = existing.data
+      sheetRef.current = {
+        ...sheet,
+        existing: {
+          policies: [...policies, ...existingDeclarations(declarations)],
+          // NEW bersertifikat di bawah polis MOP adalah deklarasi; di polis lain, bagian polis.
+          mopPolicyNos,
+        },
+      }
+      applySheet(sheetRef.current, false)
     } catch {
       setFileErrors(["File tidak bisa dibaca. Pakai file Excel (.xlsx) dari template Per Polis."])
     } finally {
@@ -259,7 +291,6 @@ export function PolicyUpload({
           )
           return false
         }
-        for (const record of res.data.created) store.upsert("policies", record)
         alreadySaved += res.data.skipped.length
         newGroupings += res.data.newGroupings.length
         done += batch.length
@@ -267,6 +298,8 @@ export function PolicyUpload({
       }
     } finally {
       setProgress(null)
+      // Sekali di akhir, juga bila berhenti di tengah: kelompok sebelumnya sudah tersimpan.
+      if (done) await refreshPolicyPagesAction().catch(() => undefined)
     }
     const saved = done - alreadySaved
     const skippedNote =

@@ -66,9 +66,9 @@ export interface PolicyFormOptions {
 
 type Tx = Prisma.TransactionClient
 
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
-const policyInclude = {
+export const policyInclude = {
   cob: { select: { name: true } },
   policyType: { select: { code: true, name: true } },
   placingSlip: { select: { slipNo: true } },
@@ -87,7 +87,7 @@ type PolicyRow = Prisma.PolicyGetPayload<{ include: typeof policyInclude }>
 
 const isoDate = (d: Date) => d.toISOString().slice(0, 10)
 
-function toPolicyRecord(
+export function toPolicyRecord(
   row: PolicyRow,
   cancelled: ReadonlyMap<string, string>
 ): PolicyRecord {
@@ -682,40 +682,45 @@ async function readPolicy(tx: Tx, id: string) {
   )
 }
 
-/** Semua polis, atau hanya milik satu klien bila `clientId` (UUID) diisi. */
+/**
+ * Polis menurut syarat pemanggil. Sejak rekap bulanan tim finance diupload isinya ribuan polis per
+ * bulan, jadi selalu disaring atau dibatasi, jangan memuat seluruh tabel.
+ */
 export async function listPolicies(
-  params: { clientId?: string } = {}
+  args: Pick<Prisma.PolicyFindManyArgs, "orderBy" | "skip" | "take"> & {
+    where: Prisma.PolicyWhereInput
+  },
+  /** Dari seluruh tabel: record Cancellation bisa berada di luar syarat di atas. */
+  cancelled?: ReadonlyMap<string, string>
 ): Promise<PolicyRecord[]> {
-  await seedInitialPoliciesIfEmpty()
-  const [rows, cancelled] = await Promise.all([
-    prisma.policy.findMany({
-      where: params.clientId ? { clientId: params.clientId } : undefined,
-      include: policyInclude,
-      orderBy: { expiryDate: "desc" },
-    }),
-    loadCancelledPolicies(),
+  const [rows, cancelledIds] = await Promise.all([
+    prisma.policy.findMany({ ...args, include: policyInclude }),
+    cancelled ?? loadCancelledPolicies(),
   ])
-  return rows.map((row) => toPolicyRecord(row, cancelled))
+  return rows.map((row) => toPolicyRecord(row, cancelledIds))
 }
 
-/** Polis yang berakhir dalam periode renewal terpanjang, supaya Marketing tidak memuat seluruh tabel. */
+/** Polis yang berakhir dalam `days` hari ke depan dan bisa diperpanjang, sama dengan `renewalCandidates`. */
+export function renewalWhere(
+  today: string,
+  days: number,
+  cancelled: ReadonlyMap<string, string>
+): Prisma.PolicyWhereInput {
+  return {
+    id: { notIn: [...cancelled.keys()] },
+    policyType: { code: { in: [POLICY_TYPE_CODES.Baru, POLICY_TYPE_CODES.Renewal] } },
+    expiryDate: { gte: new Date(today), lte: new Date(addDays(today, days)) },
+  }
+}
+
+/** Polis untuk Renewal Notice, sampai periode terpanjangnya. */
 export async function listRenewalPolicies(today: string): Promise<PolicyRecord[]> {
   await seedInitialPoliciesIfEmpty()
-  const [rows, cancelled] = await Promise.all([
-    prisma.policy.findMany({
-      where: {
-        expiryDate: {
-          gte: new Date(today),
-          lte: new Date(addDays(today, MAX_RENEWAL_DAYS)),
-        },
-      },
-      include: policyInclude,
-      orderBy: { expiryDate: "asc" },
-    }),
-    // Dari seluruh tabel: record Cancellation bisa berakhir di luar periode ini.
-    loadCancelledPolicies(),
-  ])
-  return rows.map((row) => toPolicyRecord(row, cancelled))
+  const cancelled = await loadCancelledPolicies()
+  return listPolicies(
+    { where: renewalWhere(today, MAX_RENEWAL_DAYS, cancelled), orderBy: { expiryDate: "asc" } },
+    cancelled
+  )
 }
 
 export async function listPolicyFormOptions(): Promise<PolicyFormOptions> {

@@ -23,6 +23,11 @@ import { effectivePaBenefitLimits, type PaBenefitOption } from "@/lib/pa-benefit
 import { participantActiveOn } from "@/lib/policy-participants"
 import { prisma } from "@/lib/prisma"
 import { rosterPolicyId } from "@/lib/server/policies"
+import {
+  POLICY_OPTION_LIMIT,
+  listPolicyChanges,
+  policyTextWhere,
+} from "@/lib/server/policy-lookup"
 import { getPlacingSlipById } from "@/lib/server/placing-slips"
 import { deductibleGroups, type DeductibleGroupText } from "@/lib/slip-deductibles"
 import type { LossRatioData } from "@/lib/loss-ratio"
@@ -104,23 +109,21 @@ export interface ClaimInput {
   insurerPaidDates?: Record<string, string | null>
 }
 
+/** Polis di form klaim beserta keluarganya. */
+export interface ClaimPolicyOption extends PolicyFamily {
+  id: string
+  policyNo: string
+  insuredName: string
+  insurer: string
+  /** Asuransi polis untuk isian tanggal bayar per asuransi. */
+  insurers: ClaimInsurerShare[]
+  cob: Claim["cob"]
+  currency: string
+}
+
 export interface ClaimFormOptions {
-  /**
-   * Semua polis beserta keluarganya. Form klaim menampilkan polis induk saja;
-   * endorsement dan pembatalan digabung ke polis induknya (13 November 2026).
-   */
-  policies: Array<
-    PolicyFamily & {
-      id: string
-      policyNo: string
-      insuredName: string
-      insurer: string
-      /** Asuransi polis untuk isian tanggal bayar per asuransi. */
-      insurers: ClaimInsurerShare[]
-      cob: Claim["cob"]
-      currency: string
-    }
-  >
+  /** Polis yang sudah berklaim, untuk form edit. Polis lain dicari lewat `searchClaimPolicies`. */
+  policies: ClaimPolicyOption[]
   adjusters: Array<{
     id: string
     name: string
@@ -307,7 +310,6 @@ function toClaimRecord(record: PrismaClaimWithRelations): ClaimRecord {
   }
 }
 
-/** Semua klaim, atau hanya klaim atas polis satu klien bila `clientId` (UUID) diisi. */
 /** Status klaim dari baris lookup, dicocokkan lewat kode seperti toClaimRecord. */
 function claimStatusOf(row: { code: string | null; name: string } | null | undefined) {
   return systemValueFromRow(CLAIM_STATUS_CODES, row, "Outstanding")
@@ -326,25 +328,26 @@ async function assertClaimUnlocked(claimId: string, db: Prisma.TransactionClient
   if (isClaimLocked(claimStatusOf(claim.status))) throw new Error(CLAIM_LOCKED_MESSAGE)
 }
 
+/**
+ * Semua klaim, atau hanya klaim atas polis satu klien (`clientId`, UUID) dan klaim yang tanggal
+ * kejadiannya dalam `lossDate`.
+ */
 export async function listClaims(
-  params: { clientId?: string } = {}
+  params: { clientId?: string; lossDate?: { start: string; end: string } } = {}
 ): Promise<ClaimRecord[]> {
+  const { clientId, lossDate } = params
   const records = await prisma.claim.findMany({
-    where: params.clientId ? { policy: { clientId: params.clientId } } : undefined,
+    where: {
+      ...(clientId ? { policy: { clientId } } : {}),
+      ...(lossDate
+        ? { lossDate: { gte: new Date(lossDate.start), lte: new Date(lossDate.end) } }
+        : {}),
+    },
     include: claimIncludeRelations,
     orderBy: { lossDate: "desc" },
   })
 
   return records.map(toClaimRecord)
-}
-
-/** Jumlah klaim per id polis, untuk menahan tombol hapus polis yang sudah berklaim. */
-export async function countClaimsByPolicy(): Promise<Record<string, number>> {
-  const rows = await prisma.claim.groupBy({
-    by: ["policyId"],
-    _count: { _all: true },
-  })
-  return Object.fromEntries(rows.map((r) => [r.policyId, r._count._all]))
 }
 
 export async function getClaimById(id: string): Promise<ClaimRecord | null> {
@@ -365,22 +368,89 @@ export async function getClaimByNo(claimNo: string): Promise<ClaimRecord | null>
   return record ? toClaimRecord(record) : null
 }
 
+const claimPolicyInclude = {
+  cob: { select: { name: true } },
+  policyType: { select: { code: true, name: true } },
+  insurers: {
+    include: {
+      insurer: { select: { name: true } },
+      position: { select: { code: true } },
+    },
+    orderBy: { sharePct: "desc" },
+  },
+} satisfies Prisma.PolicyInclude
+
+const claimPolicyOrder: Prisma.PolicyOrderByWithRelationInput[] = [
+  { createdAt: "desc" },
+  { policyNo: "asc" },
+]
+
+/** Pilihan polis beserta jumlah endorsement dan status batal polis induknya. */
+async function claimPolicyOptions(
+  rows: Prisma.PolicyGetPayload<{ include: typeof claimPolicyInclude }>[]
+): Promise<ClaimPolicyOption[]> {
+  const rootIds = await Promise.all(
+    rows.map((p) =>
+      p.parentPolicyId && isPolicyChange(systemValueFromRow(POLICY_TYPE_CODES, p.policyType, "Baru"))
+        ? rosterPolicyId(prisma, p.id)
+        : p.id
+    )
+  )
+  const families = policyFamilies([
+    ...[...new Set(rootIds)].map((id) => ({ id, type: "Baru" as const, parentPolicyId: null })),
+    ...(await listPolicyChanges(rootIds)),
+  ])
+  return rows.map((p) => {
+    const leader = p.insurers.find((i) => i.position.code === "leader")?.insurer.name
+    const first = p.insurers[0]?.insurer.name || ""
+    return {
+      id: p.id,
+      policyNo: p.policyNo,
+      insuredName: p.insuredName,
+      insurer: leader || first,
+      insurers: insurerShares(p.insurers),
+      cob: normalizeCob(p.cob.name),
+      currency: p.currencyCode,
+      ...(families.get(p.id) ?? { rootId: p.id, endorsements: 0, cancelled: false }),
+    }
+  })
+}
+
+/**
+ * Polis untuk klaim baru, terbaru dicatat lebih dulu: polis induk saja, karena klaim dicatat ke polis
+ * dan endorsement serta pembatalannya digabung ke sana (Agus, 13 November 2026). Perubahan yang polis
+ * induknya belum ada di sistem berdiri sendiri.
+ */
+export async function searchClaimPolicies(
+  query: string
+): Promise<{ policies: ClaimPolicyOption[]; more: boolean }> {
+  const change = { code: { in: [POLICY_TYPE_CODES.Endorsement, POLICY_TYPE_CODES.Cancellation] } }
+  const rows = await prisma.policy.findMany({
+    where: {
+      AND: [
+        { OR: [{ parentPolicyId: null }, { NOT: { policyType: change } }] },
+        query.trim() ? policyTextWhere(query) : {},
+      ],
+    },
+    include: claimPolicyInclude,
+    orderBy: claimPolicyOrder,
+    take: POLICY_OPTION_LIMIT + 1,
+  })
+  return {
+    policies: await claimPolicyOptions(rows.slice(0, POLICY_OPTION_LIMIT)),
+    more: rows.length > POLICY_OPTION_LIMIT,
+  }
+}
+
 export async function listClaimFormOptions(): Promise<ClaimFormOptions> {
   const [policies, adjusters, paBenefits] = await Promise.all([
-    prisma.policy.findMany({
-      include: {
-        cob: { select: { name: true } },
-        policyType: { select: { code: true, name: true } },
-        insurers: {
-          include: {
-            insurer: { select: { name: true } },
-            position: { select: { code: true } },
-          },
-          orderBy: { sharePct: "desc" },
-        },
-      },
-      orderBy: { createdAt: "desc" },
-    }),
+    prisma.policy
+      .findMany({
+        where: { claims: { some: {} } },
+        include: claimPolicyInclude,
+        orderBy: claimPolicyOrder,
+      })
+      .then(claimPolicyOptions),
     prisma.adjuster.findMany({
       where: { isActive: true },
       select: { id: true, name: true },
@@ -393,31 +463,7 @@ export async function listClaimFormOptions(): Promise<ClaimFormOptions> {
     }),
   ])
 
-  const families = policyFamilies(
-    policies.map((p) => ({
-      id: p.id,
-      type: systemValueFromRow(POLICY_TYPE_CODES, p.policyType, "Baru"),
-      parentPolicyId: p.parentPolicyId,
-    }))
-  )
-  return {
-    policies: policies.map((p) => {
-      const leader = p.insurers.find((i) => i.position.code === "leader")?.insurer.name
-      const first = p.insurers[0]?.insurer.name || ""
-      return {
-        id: p.id,
-        policyNo: p.policyNo,
-        insuredName: p.insuredName,
-        insurer: leader || first,
-        insurers: insurerShares(p.insurers),
-        cob: normalizeCob(p.cob.name),
-        currency: p.currencyCode,
-        ...(families.get(p.id) ?? { rootId: p.id, endorsements: 0, cancelled: false }),
-      }
-    }),
-    adjusters,
-    paBenefits,
-  }
+  return { policies, adjusters, paBenefits }
 }
 
 /**

@@ -1,14 +1,23 @@
 "use server"
 
 import { unstable_rethrow } from "next/navigation"
+import { z } from "zod"
 
 import { canSeeReportClaims } from "@/lib/access"
 import type { ClaimStatisticsData } from "@/lib/claim-statistics"
+import { todayIso } from "@/lib/date"
+import { EXPORT_BATCH } from "@/lib/export"
 import { lossRatioAccounts, type LossRatioReportData } from "@/lib/loss-ratio-report"
 import type { RecapPolicy } from "@/lib/production-recap"
 import { recapDataDenied, REPORTS, type ReportId } from "@/lib/report-catalog"
+import { parseReportFilter, reportRange } from "@/lib/report-range"
 import { listClaimStatistics } from "@/lib/server/claim-statistics"
 import { listLossRatioReport } from "@/lib/server/loss-ratio-report"
+import {
+  listReportPolicyIds,
+  listReportPolicyRows,
+  type ReportPolicyRow,
+} from "@/lib/server/operational-report"
 import { listProductionRecap, listRecapAccounts } from "@/lib/server/production-recap"
 import { requireAccess } from "@/lib/server/session"
 
@@ -122,6 +131,39 @@ export async function lossRatioAccountsAction(): Promise<ActionResponse<string[]
   } catch (err: unknown) {
     unstable_rethrow(err)
     const message = err instanceof Error ? err.message : "Gagal mengambil daftar akun."
+    return { ok: false, error: message }
+  }
+}
+
+/** Id polis Report Operational untuk export, urut seperti di tabel, beserta tanda dobelnya. */
+export async function listReportPolicyIdsAction(
+  query: string
+): Promise<ActionResponse<{ ids: string[]; duplicates: Record<string, string> }>> {
+  try {
+    await requireAccess("/reports")
+    const today = todayIso()
+    const filter = parseReportFilter(Object.fromEntries(new URLSearchParams(query)), today)
+    return { ok: true, data: await listReportPolicyIds(reportRange(filter, today)) }
+  } catch (err: unknown) {
+    unstable_rethrow(err)
+    const message = err instanceof Error ? err.message : "Gagal mengambil polis untuk export."
+    return { ok: false, error: message }
+  }
+}
+
+const exportIdsSchema = z.array(z.uuid()).min(1).max(EXPORT_BATCH)
+
+export async function reportPolicyRowsAction(
+  ids: string[]
+): Promise<ActionResponse<ReportPolicyRow[]>> {
+  try {
+    await requireAccess("/reports")
+    const parsed = exportIdsSchema.safeParse(ids)
+    if (!parsed.success) return { ok: false, error: "ID polis tidak valid." }
+    return { ok: true, data: await listReportPolicyRows(parsed.data, todayIso()) }
+  } catch (err: unknown) {
+    unstable_rethrow(err)
+    const message = err instanceof Error ? err.message : "Gagal mengambil polis untuk export."
     return { ok: false, error: message }
   }
 }

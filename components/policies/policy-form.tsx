@@ -8,6 +8,8 @@ import * as z from "zod"
 import {
   attachPolicyFileAction,
   createPolicyAction,
+  getPolicyFamilyAction,
+  searchPolicyOptionsAction,
   updatePolicyAction,
 } from "@/app/(app)/policies/actions"
 import { usePermission } from "@/components/auth/permission-provider"
@@ -15,6 +17,7 @@ import { useToday } from "@/components/layout/today-provider"
 import { FormDrawer } from "@/components/shared/form-drawer"
 import { useFormOptions } from "@/components/shared/form-options-provider"
 import {
+  AsyncSearchSelect,
   NumberField,
   SearchSelect,
   SelectInput,
@@ -89,7 +92,6 @@ import {
 } from "@/lib/endorsement-premium"
 import {
   declarationMargin,
-  isOpenCoverMaster,
   openCoverPremium,
   openCoverRateText,
   usesOpenCover,
@@ -116,10 +118,16 @@ import {
   latestPolicyFile,
   policyFileKindsFor,
 } from "@/lib/policy-files"
-import { rosterPolicy } from "@/lib/policy-participants"
 import type { ClientOption } from "@/lib/server/clients"
 import type { PolicyFormOptions, PolicyInput } from "@/lib/server/policies"
-import { newId, store } from "@/lib/store"
+import type { PolicyListRow, PolicyRef } from "@/lib/server/policy-list"
+import type {
+  PolicyFamily,
+  PolicyOption,
+  PolicyOptionUse,
+  SlipUse,
+} from "@/lib/server/policy-lookup"
+import { newId } from "@/lib/store"
 import { uploadInParts } from "@/lib/upload-client"
 import {
   MAX_UPLOAD_BYTES,
@@ -170,6 +178,25 @@ function emptyDraft(): Draft {
     premiumPaidDate: null,
     remarks: null,
   }
+}
+
+const parentItem = (p: PolicyOption): Option => ({
+  value: p.id,
+  label: `${p.policyNo} — ${p.insuredName}`,
+})
+const efNoteItem = (p: PolicyOption): Option => ({
+  value: p.id,
+  label: `${p.policyNo} · ${p.insuredName}`,
+})
+
+/** Polis induk beserta polis asal dan endorsement-nya; gagal ditampilkan sebagai toast. */
+async function fetchFamily(parentId: string): Promise<PolicyFamily | null> {
+  const res = await getPolicyFamilyAction(parentId).catch(() => null)
+  if (res?.data) return res.data
+  toast.error("Gagal memuat polis induk", {
+    description: res?.error ?? "Server tidak menjawab. Coba lagi.",
+  })
+  return null
 }
 
 // Keeps a saved value selectable after it is deactivated or renamed in master data.
@@ -308,23 +335,26 @@ export function PolicyForm({
   onOpenChange,
   policy,
   preset,
+  parent,
   clientOptions,
   formOptions,
-  policies,
   slips,
+  slipUses,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   /** Polis yang diedit. Kosong berarti tambah polis baru. */
-  policy?: Policy | null
+  policy?: PolicyListRow | null
   /** Isian awal, misalnya endorsement dari polis induk. */
   preset?: Partial<Draft>
+  /** Polis induk di `preset`, untuk teks pilihannya. */
+  parent?: PolicyRef
   clientOptions: ClientOption[]
   formOptions: PolicyFormOptions
-  /** Daftar polis untuk pilihan polis induk dan cek nomor ganda. */
-  policies: Policy[]
   /** Slip berstatus Quoted atau Closed dari database. */
   slips: PlacingSlip[]
+  /** Polis yang sudah memakai slip itu. */
+  slipUses: SlipUse[]
 }) {
 
   // Parent memberi `key` baru setiap drawer dibuka, jadi state awal cukup
@@ -333,6 +363,34 @@ export function PolicyForm({
     policy ? { ...policy } : { ...emptyDraft(), ...preset }
   )
   const [errors, setErrors] = React.useState<FieldErrors>({})
+  // Polis induk dan polis nota EF MAG dicari di server, jadi teks pilihannya disimpan di sini.
+  const [parentOption, setParentOption] = React.useState<Option | null>(() => {
+    const ref = policy ? policy.parentPolicy : parent
+    return draft.parentPolicyId && ref ? parentItem({ id: draft.parentPolicyId, ...ref }) : null
+  })
+  const [efNoteOption, setEfNoteOption] = React.useState<Option | null>(() =>
+    policy?.efNotePolicyId && policy.efNotePolicy
+      ? efNoteItem({ id: policy.efNotePolicyId, ...policy.efNotePolicy })
+      : null
+  )
+  // Polis induk yang pernah dipilih di form ini beserta keluarganya, per id polis.
+  const [families, setFamilies] = React.useState<Record<string, PolicyFamily>>({})
+  const [openedParentId] = React.useState(draft.parentPolicyId)
+  React.useEffect(() => {
+    if (!openedParentId) return
+    let active = true
+    void fetchFamily(openedParentId).then((loaded) => {
+      if (active && loaded) setFamilies((all) => ({ ...all, [openedParentId]: loaded }))
+    })
+    return () => {
+      active = false
+    }
+  }, [openedParentId])
+  async function loadFamily(parentId: string) {
+    const loaded = await fetchFamily(parentId)
+    if (loaded) setFamilies((all) => ({ ...all, [parentId]: loaded }))
+    return loaded
+  }
   // Berkas yang dipilih per jenis: Polis, Premium Note, Commission Note.
   const [pickedFiles, setPickedFiles] = React.useState<
     Partial<Record<PolicyFileKind, File>>
@@ -371,21 +429,19 @@ export function PolicyForm({
     if (current && current !== (clientOptionFor(draft.clientId)?.groupingInsured ?? "")) return {}
     return { groupingInsured: clientOptionFor(clientId)?.groupingInsured ?? "" }
   }
-  // Polis yang sudah dibatalkan tidak bisa dipilih lagi, kecuali induk yang
-  // tersimpan pada record ini, misalnya saat mengedit pembatalannya sendiri.
-  const slipById = (id: string) => slips.find((s) => s.id === id)
   // Deklarasi hanya di bawah polis MOP; deklarasi sendiri tidak menjadi induk polis lain.
   const declaration = draft.type === "Deklarasi"
-  const parentItems = policies
-    .filter(
-      (p) =>
-        p.id !== draft.id &&
-        p.type !== "Cancellation" &&
-        p.type !== "Deklarasi" &&
-        (!declaration || isOpenCoverMaster(p, slipById)) &&
-        (!p.cancelled || p.id === policy?.parentPolicyId)
-    )
-    .map((p) => ({ label: `${p.policyNo} — ${p.insuredName}`, value: p.id }))
+  const searchPolicies = async (
+    use: PolicyOptionUse,
+    query: string,
+    /** Pilihan tersimpan pada record ini, misalnya induk yang sudah dibatalkan. */
+    keepId: string | null,
+    toItem: (p: PolicyOption) => Option
+  ) => {
+    const res = await searchPolicyOptionsAction({ use, query, excludeId: draft.id, keepId })
+    if (!res.ok || !res.data) throw new Error(res.error)
+    return { items: res.data.options.map(toItem), more: res.data.more }
+  }
   // Slip yang sudah jadi polis tidak muncul lagi; slip PAR + EQVET dan Marine Hull 12 + 12 months
   // muncul sampai semua bagiannya berpolis (polis lama tanpa bagian = seluruh slip). Kosong berarti
   // habis; [null] berarti utuh.
@@ -393,9 +449,7 @@ export function PolicyForm({
     // Slip open cover: polis induk MOP tercatat dari Closing Instruction dan deklarasinya dari
     // menu Tambah deklarasi di polis itu, jadi slip-nya tidak dipilih di sini (Agus, 16 November 2026).
     if (usesOpenCover(slip)) return []
-    const used = policies.filter(
-      (p) => p.placingSlipId === slip.id && p.id !== draft.id
-    )
+    const used = slipUses.filter((p) => p.placingSlipId === slip.id && p.id !== draft.id)
     const parts = policyParts(slip)
     if (!parts.length) return used.length ? [] : [null]
     if (used.some((p) => !p.slipPart)) return []
@@ -416,11 +470,10 @@ export function PolicyForm({
   const unlinkedNo = policy ? unlinkedParentNo(draft) : null
   /** Nomor itu di polis yang tersimpan, juga setelah polis induknya dipilih di form ini. */
   const uploadedParentNo = policy ? unlinkedParentNo(policy) : null
-  const parentPolicy = draft.parentPolicyId
-    ? (policies.find((p) => p.id === draft.parentPolicyId) ?? null)
-    : null
+  // Kosong selama polis induknya masih dimuat.
+  const family = draft.parentPolicyId ? families[draft.parentPolicyId] : undefined
   // Daftar peserta dan rate milik polis asal, walau induknya endorsement lain.
-  const rosterOwner = parentPolicy ? rosterPolicy(parentPolicy, policies) : null
+  const rosterOwner = family?.roster ?? null
   const participantChangesOn =
     !policy && draft.type === "Endorsement" && rosterOwner?.cob === "General Accident"
   // Endorsement dan pembatalan: tanggal mulai adalah tanggal efektif perubahan.
@@ -431,17 +484,11 @@ export function PolicyForm({
   const prorataOn = isEndorsement && Boolean(draft.rate)
   // Usulan pengembalian premi prorata untuk pembatalan, dari polis asal beserta
   // endorsement-nya, seperti dokumen pembatalan asuransi dari Harry (10 November 2026).
-  const cancelledPolicy = draft.type === "Cancellation" ? (rosterOwner ?? parentPolicy) : null
   const cancellation =
-    cancelledPolicy && /^\d{4}-\d{2}-\d{2}$/.test(draft.inceptionDate)
+    draft.type === "Cancellation" && family && /^\d{4}-\d{2}-\d{2}$/.test(draft.inceptionDate)
       ? cancellationSuggestion({
-          policy: cancelledPolicy,
-          endorsements: policies.filter(
-            (p) =>
-              p.type === "Endorsement" &&
-              p.id !== draft.id &&
-              rosterPolicy(p, policies)?.id === cancelledPolicy.id
-          ),
+          policy: family.roster,
+          endorsements: family.endorsements.filter((e) => e.id !== draft.id),
           effectiveDate: draft.inceptionDate,
         })
       : null
@@ -502,21 +549,6 @@ export function PolicyForm({
   // EF MAG bisa dibayar sebagai komisi lewat nota manual atas nama polis lain (Rekap Produksi
   // versi 2, Harry dan Agus, 4 Desember 2026). Pilihan: polis Baru/Renewal lain yang memakai MAG.
   const efMag = feeRows.some((r) => r.feeSubAccountCode === MAG_FEE_SUB_ACCOUNT && (r.additionalFeePct ?? 0) > 0)
-  const efNoteItems = React.useMemo(
-    () =>
-      policies
-        .filter(
-          (p) =>
-            p.id === draft.efNotePolicyId ||
-            (p.id !== policy?.id &&
-              (p.type === "Baru" || p.type === "Renewal") &&
-              withFeeSubAccounts(p.insurers, masterOptions.insurers).some(
-                (r) => r.feeSubAccountCode === MAG_FEE_SUB_ACCOUNT
-              ))
-        )
-        .map((p) => ({ label: `${p.policyNo} · ${p.insuredName}`, value: p.id })),
-    [policies, policy?.id, draft.efNotePolicyId, masterOptions.insurers]
-  )
   const feeNominal = additionalFeeFor(draft.premium, feeRows)
   const feeVat = additionalFeeVatFor(draft.premium, feeRows)
   // Excl. VAT: PPN 2,2% ditambahkan di atas brokerage dan fee (Agus, 20 November 2026).
@@ -651,29 +683,13 @@ export function PolicyForm({
     set(slipPatch(slip, freeSlipParts(slip)[0] ?? null))
   }
 
-  function fromParent(parentId: string | null) {
-    const parent = parentId ? policies.find((p) => p.id === parentId) : null
-    if (!parent) {
-      setParent({
-        parentPolicyId: null,
-        ...(uploadedParentNo ? { previousPolicyNo: uploadedParentNo } : {}),
-      })
-      return
-    }
-    // Polis sebelumnya dari sistem menggantikan nomor yang diketik.
-    setParent({ previousPolicyNo: null })
-    // Polis dari slip hanya menautkan polis induk; datanya tetap dari slip. Begitu juga perubahan
-    // dari upload yang polis induknya baru tercatat belakangan: komisi dan EF-nya dari file. Deklarasi
-    // lain mengikuti polis MOP-nya, termasuk slip open cover tempat rate-nya.
-    if ((draft.placingSlipId && !declaration) || uploadedParentNo) {
-      set({ parentPolicyId: parent.id })
-      return
-    }
-    const renewal = draft.type === "Renewal"
-    set({
+  /** Isian yang ikut polis induk. */
+  function parentFields(d: Draft, parent: Policy): Partial<Draft> {
+    const renewal = d.type === "Renewal"
+    return {
       // Deklarasi ikut slip open cover, additional discount, dan referral fee persen serta penerimanya
       // dari polis MOP-nya (4 Desember 2026).
-      ...(declaration
+      ...(d.type === "Deklarasi"
         ? {
             placingSlipId: parent.placingSlipId,
             additionalDiscountPct: parent.additionalDiscountPct ?? 0,
@@ -682,7 +698,6 @@ export function PolicyForm({
             referralFeeRecipient: parent.referralFeeRecipient ?? null,
           }
         : {}),
-      parentPolicyId: parent.id,
       clientId: parent.clientId,
       insuredName: parent.insuredName,
       insurer: parent.insurer,
@@ -700,13 +715,47 @@ export function PolicyForm({
       sourceId: parent.sourceId ?? null,
       paymentModelId: parent.paymentModelId ?? null,
       groupingInsured: parent.groupingInsured,
-      sumInsured: renewal ? parent.sumInsured : draft.sumInsured,
+      sumInsured: renewal ? parent.sumInsured : d.sumInsured,
       // Renewal melanjutkan periode; endorsement dan pembatalan ikut sisa periode induk.
-      inceptionDate: renewal ? parent.expiryDate : draft.inceptionDate,
+      inceptionDate: renewal ? parent.expiryDate : d.inceptionDate,
       expiryDate: renewal
         ? addMonths(parent.expiryDate, 12)
         : parent.expiryDate,
-    })
+    }
+  }
+
+  async function fromParent(option: Option | null) {
+    setParentOption(option)
+    if (!option) {
+      setParent({
+        parentPolicyId: null,
+        ...(uploadedParentNo ? { previousPolicyNo: uploadedParentNo } : {}),
+      })
+      return
+    }
+    // Polis sebelumnya dari sistem menggantikan nomor yang diketik.
+    const typedNo = draft.previousPolicyNo
+    setParent({ parentPolicyId: option.value, previousPolicyNo: null })
+    const loaded = await loadFamily(option.value)
+    // Pilihan bisa sudah diganti selama polis induknya dimuat, jadi dicocokkan dengan isian terbaru.
+    if (!loaded) {
+      setParentOption((current) => (current?.value === option.value ? null : current))
+      setDraft((d) =>
+        d.parentPolicyId === option.value
+          ? { ...d, parentPolicyId: null, previousPolicyNo: typedNo }
+          : d
+      )
+      return
+    }
+    // Polis dari slip hanya menautkan polis induk; datanya tetap dari slip. Begitu juga perubahan
+    // dari upload yang polis induknya baru tercatat belakangan: komisi dan EF-nya dari file. Deklarasi
+    // lain mengikuti polis MOP-nya, termasuk slip open cover tempat rate-nya.
+    if (uploadedParentNo) return
+    setDraft((d) =>
+      d.parentPolicyId !== option.value || (d.placingSlipId && d.type !== "Deklarasi")
+        ? d
+        : withProrataPremium({ ...d, ...parentFields(d, loaded.parent) })
+    )
   }
 
   async function submit() {
@@ -716,14 +765,16 @@ export function PolicyForm({
     if (openCoverSlip && (draft.type === "Baru" || draft.type === "Renewal")) {
       delete errs.premium
     }
-    const duplicate = policies.find(
-      (p) =>
-        p.id !== draft.id &&
-        p.policyNo.trim().toLowerCase() === draft.policyNo.trim().toLowerCase()
-    )
-    if (duplicate) errs.policyNo = "No. polis sudah terdaftar"
     setErrors(errs)
     if (Object.keys(errs).length > 0) return false
+    // Isian peserta endorsement PA grup baru tampil setelah polis induknya dimuat.
+    if (!policy && draft.type === "Endorsement" && draft.parentPolicyId && !family) {
+      void loadFamily(draft.parentPolicyId)
+      toast.error("Polis induk belum selesai dimuat", {
+        description: "Tunggu sebentar, periksa isiannya, lalu simpan lagi.",
+      })
+      return false
+    }
     const installmentIssue =
       draft.type === "Baru" || draft.type === "Renewal"
         ? installmentsError(draft.premiumInstallments)
@@ -778,7 +829,9 @@ export function PolicyForm({
     }
     const res = id ? await updatePolicyAction(id, input) : await createPolicyAction(input)
     if (!res.ok || !res.data) {
-      toast.error("Gagal menyimpan polis", { description: res.error })
+      // Nomor yang sudah terdaftar diperiksa server; pesannya tampil di isiannya.
+      if (res.field) setErrors({ [res.field]: res.error ?? "Isian ini belum benar" })
+      else toast.error("Gagal menyimpan polis", { description: res.error })
       return false
     }
 
@@ -810,7 +863,6 @@ export function PolicyForm({
         })
       }
     }
-    store.upsert("policies", record)
     toast.success(id ? (productionLocked ? "Isian administrasi polis diperbarui" : "Polis diperbarui") : "Polis tersimpan", {
       description: `${record.policyNo} · ${record.insuredName}`,
     })
@@ -932,14 +984,23 @@ export function PolicyForm({
             }
           />
           {needsParent ? (
-            <SearchSelect
+            <AsyncSearchSelect
+              // Pilihan deklarasi berbeda dari tipe lain, jadi daftarnya dimuat ulang.
+              key={declaration ? "declaration" : "parent"}
               className="sm:col-span-2"
               label={parentPolicyLabel(draft.type)}
               // Renewal boleh diganti nomor polis sebelumnya di bawah.
               required={draft.type !== "Renewal" && !unlinkedNo}
-              items={parentItems}
-              value={draft.parentPolicyId}
-              onValueChange={fromParent}
+              search={(query) =>
+                searchPolicies(
+                  declaration ? "declaration" : "parent",
+                  query,
+                  policy?.parentPolicyId ?? null,
+                  parentItem
+                )
+              }
+              value={parentOption}
+              onValueChange={(option) => void fromParent(option)}
               placeholder="Cari no. polis atau tertanggung"
               error={errors.parentPolicyId}
               description={
@@ -1711,12 +1772,17 @@ export function PolicyForm({
             />
           ) : null}
           {efMag || draft.efNotePolicyId ? (
-            <SearchSelect
+            <AsyncSearchSelect
               className="sm:col-span-2"
               label="Polis Nota EF MAG"
-              items={efNoteItems}
-              value={draft.efNotePolicyId ?? ""}
-              onValueChange={(v) => set({ efNotePolicyId: v || null })}
+              search={(query) =>
+                searchPolicies("efNote", query, policy?.efNotePolicyId ?? null, efNoteItem)
+              }
+              value={efNoteOption}
+              onValueChange={(option) => {
+                setEfNoteOption(option)
+                set({ efNotePolicyId: option?.value ?? null })
+              }}
               placeholder="Cari no. polis atau tertanggung"
               emptyMessage="Polis tidak ada. Pilihan: polis Baru atau Renewal lain dengan asuransi MAG."
               description={
