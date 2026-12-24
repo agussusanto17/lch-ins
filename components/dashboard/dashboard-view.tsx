@@ -20,19 +20,11 @@ import { StatCard } from "@/components/shared/stat-card"
 import { ToneBadge } from "@/components/shared/status-badge"
 import { useToday } from "@/components/layout/today-provider"
 import { Button } from "@/components/ui/button"
-import {
-  computeTotals,
-  monthlyProduction,
-  premiumByCob,
-  premiumIdr,
-} from "@/lib/data"
+import { monthlyProduction } from "@/lib/data"
 import { daysBetween, yearMonth } from "@/lib/date"
-import { compactMoney, dateShort, monthLabel, rupiah } from "@/lib/format"
-import { renewalCandidates } from "@/lib/renewal"
-import type { ClaimRecord } from "@/lib/server/claims"
-import type { ClientRecord } from "@/lib/server/clients"
-import type { PlacingSlipRecord } from "@/lib/server/placing-slips"
-import type { PolicyRecord } from "@/lib/server/policies"
+import { compactMoney, dateShort, monthLabel, num, rupiah } from "@/lib/format"
+import { DASHBOARD_RENEWAL_PERIOD, renewalBackHref } from "@/lib/renewal"
+import type { DashboardSummary } from "@/lib/server/dashboard"
 
 const QUICK_LINKS = [
   {
@@ -67,44 +59,30 @@ const QUICK_LINKS = [
   },
 ]
 
-export interface DashboardViewProps {
-  initialClients: ClientRecord[]
-  initialPolicies: PolicyRecord[]
-  initialClaims: ClaimRecord[]
-  initialSlips: PlacingSlipRecord[]
+const EMPTY_SUMMARY: DashboardSummary = {
+  clients: 0,
+  activeClients: 0,
+  newClients: 0,
+  draftSlips: 0,
+  openClaims: 0,
+  claimOutstanding: 0,
+  activePolicies: 0,
+  newPoliciesYtd: 0,
+  premium: 0,
+  brokerage: 0,
+  monthly: monthlyProduction([], 0),
+  cob: [],
+  renewals: [],
+  renewalCount: 0,
 }
 
-export function DashboardView({
-  initialClients,
-  initialPolicies,
-  initialClaims,
-  initialSlips,
-}: DashboardViewProps) {
-  /*
-   * Dihitung dari data server, bukan store sesi: store berisi data contoh sampai hidrasi jalan.
-   * Dashboard tidak butuh store karena Next mengambil ulang datanya setiap dibuka.
-   */
+export function DashboardView({ summary }: { summary: DashboardSummary | null }) {
   const today = useToday()
   const { canAccess } = usePermission()
   // Akses Cepat hanya menampilkan menu yang boleh dibuka role pengguna.
   const quickLinks = QUICK_LINKS.filter((q) => canAccess(q.href))
-  const clients = initialClients
-  const policies = initialPolicies
-  const claims = initialClaims
-  const slips = initialSlips
-
-  const totals = computeTotals({ clients, policies, claims, slips }, today)
-  // Sama dengan Renewal Notice ("Lihat semua"), hanya jendelanya 60 hari.
-  const renewals = renewalCandidates(policies, today, 60, "all")
-  const cob = premiumByCob(policies, today)
+  const s = summary ?? EMPTY_SUMMARY
   const { year, month } = yearMonth(today)
-  const monthPrefix = today.slice(0, 7)
-  const newClients = clients.filter((c) =>
-    c.createdAt.startsWith(monthPrefix)
-  ).length
-  const newPoliciesYtd = policies.filter(
-    (p) => p.type === "Baru" && p.inceptionDate.startsWith(String(year))
-  ).length
 
   return (
     <PageShell>
@@ -125,37 +103,37 @@ export function DashboardView({
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
           label="Total Klien"
-          value={totals.clients}
-          sub={`${totals.activeClients} aktif`}
+          value={num(s.clients)}
+          sub={`${num(s.activeClients)} aktif`}
           icon={Users}
           trend={
-            newClients
-              ? { value: `+${newClients} bulan ini`, direction: "up" }
+            s.newClients
+              ? { value: `+${num(s.newClients)} bulan ini`, direction: "up" }
               : undefined
           }
         />
         <StatCard
           label="Polis Aktif"
-          value={totals.activePolicies}
-          sub={`${totals.draftSlips} slip masih draft`}
+          value={num(s.activePolicies)}
+          sub={`${num(s.draftSlips)} slip masih draft`}
           icon={ShieldCheck}
           trend={
-            newPoliciesYtd
-              ? { value: `+${newPoliciesYtd} polis baru YTD`, direction: "up" }
+            s.newPoliciesYtd
+              ? { value: `+${num(s.newPoliciesYtd)} polis baru YTD`, direction: "up" }
               : undefined
           }
         />
         <StatCard
           label="Klaim Terbuka"
-          value={totals.openClaims}
-          sub={`Outstanding Rp ${compactMoney(totals.claimOutstanding)}`}
+          value={num(s.openClaims)}
+          sub={`Outstanding Rp ${compactMoney(s.claimOutstanding)}`}
           icon={TriangleAlert}
         />
         {/* Brokerage jadi angka utama, premium keterangannya (MoM review Phase 1, 17 November 2026). */}
         <StatCard
           label="Total Brokerage"
-          value={`Rp ${compactMoney(totals.totalBrokerage)}`}
-          sub={`Gross Premium Rp ${compactMoney(totals.totalPremium)}`}
+          value={`Rp ${compactMoney(s.brokerage)}`}
+          sub={`Gross Premium Rp ${compactMoney(s.premium)}`}
           icon={TrendingUp}
         />
       </div>
@@ -166,7 +144,7 @@ export function DashboardView({
           description="Premium & brokerage dalam juta IDR, menurut bulan mulai polis"
           contentClassName="px-2"
         >
-          <ProductionChart data={monthlyProduction(policies, year)} />
+          <ProductionChart data={s.monthly} />
           <div className="mt-2 flex justify-center gap-6 text-xs text-muted-foreground">
             <span className="flex items-center gap-1.5">
               <span className="size-2.5 rounded-[3px] bg-[var(--chart-1)]" />{" "}
@@ -183,9 +161,7 @@ export function DashboardView({
           title="Class of Business"
           description="Porsi premium portofolio aktif"
         >
-          <CobChart
-            data={cob.map((c) => ({ cob: c.cob, premium: c.premium }))}
-          />
+          <CobChart data={s.cob} />
         </SectionCard>
       </div>
 
@@ -194,28 +170,30 @@ export function DashboardView({
           title={
             <span className="flex items-center gap-2">
               <CalendarClock className="size-4 text-primary" />
-              Renewal Mendatang (60 Hari)
+              Renewal Mendatang ({DASHBOARD_RENEWAL_PERIOD} Hari)
             </span>
           }
           action={
-            <Button
-              variant="ghost"
-              size="sm"
-              render={<Link href="/marketing" />}
-              nativeButton={false}
-            >
-              Lihat semua
-              <ArrowRight data-icon="inline-end" />
-            </Button>
+            canAccess("/marketing") ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                render={<Link href={renewalBackHref(DASHBOARD_RENEWAL_PERIOD, "all")} />}
+                nativeButton={false}
+              >
+                Lihat semua
+                <ArrowRight data-icon="inline-end" />
+              </Button>
+            ) : null
           }
           contentClassName="flex flex-col gap-1"
         >
-          {renewals.length === 0 ? (
+          {s.renewals.length === 0 ? (
             <p className="py-8 text-center text-sm text-muted-foreground">
               Tidak ada renewal mendatang
             </p>
           ) : (
-            renewals.map((p) => {
+            s.renewals.map((p) => {
               const days = daysBetween(today, p.expiryDate)
               return (
                 <div
@@ -232,7 +210,7 @@ export function DashboardView({
                   </div>
                   <div className="text-right">
                     <p className="tabular text-sm font-medium">
-                      {rupiah(premiumIdr(p))}
+                      {rupiah(p.premium)}
                     </p>
                     <p className="text-xs text-muted-foreground">
                       {dateShort(p.expiryDate)}
@@ -248,6 +226,11 @@ export function DashboardView({
               )
             })
           )}
+          {s.renewalCount > s.renewals.length ? (
+            <p className="pt-2 text-xs text-muted-foreground">
+              {`${s.renewals.length} terdekat dari ${num(s.renewalCount)} polis.`}
+            </p>
+          ) : null}
         </SectionCard>
 
         <SectionCard title="Akses Cepat" contentClassName="flex flex-col gap-1">

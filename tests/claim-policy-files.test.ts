@@ -2,7 +2,6 @@ import assert from "node:assert/strict"
 import test from "node:test"
 
 import {
-  claimPolicyChoices,
   claimPolicyLabel,
   deductiblesOn,
   policyFamilies,
@@ -72,7 +71,7 @@ test("keluarga polis: endorsement dan pembatalan naik ke polis induk", () => {
   assert.deepEqual(families.get("q"), { rootId: "q", endorsements: 0, cancelled: false })
 })
 
-test("pilihan polis klaim: satu baris per polis, klaim lama di endorsement tetap tampil", () => {
+test("label polis klaim: catatan endorsement dan pembatalan hanya di polis induk", () => {
   const families = policyFamilies(links)
   const choices = links.map((l) => ({
     id: l.id,
@@ -80,8 +79,6 @@ test("pilihan polis klaim: satu baris per polis, klaim lama di endorsement tetap
     insuredName: "PT Margamas",
     ...families.get(l.id)!,
   }))
-  assert.deepEqual(claimPolicyChoices(choices, null).map((c) => c.id), ["p", "r", "q", "x"])
-  assert.deepEqual(claimPolicyChoices(choices, "e1").map((c) => c.id), ["p", "e1", "r", "q", "x"])
   assert.equal(claimPolicyLabel(choices[0]), "P — PT Margamas (2 endorsement, dibatalkan)")
   assert.equal(claimPolicyLabel(choices[1]), "E1 — PT Margamas")
   assert.equal(claimPolicyLabel(choices[5]), "Q — PT Margamas")

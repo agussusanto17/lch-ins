@@ -184,6 +184,38 @@ export type ExistingPolicy = Pick<
   | "placingSlipId"
 >
 
+/**
+ * Deklarasi yang sudah ada, per polis induk. Cukup nomornya: jumlahnya ribuan per bulan, dan aturan
+ * dobel membedakan deklarasi dari no. sertifikatnya, bukan dari isi lainnya.
+ */
+export interface ExistingDeclarations {
+  parentPolicyId: string | null
+  /** No. polis induk dari upload yang belum ada di sistem. */
+  previousPolicyNo: string | null
+  policyNos: string[]
+}
+
+/** Deklarasi per polis induk menjadi pembanding file seperti polis lain. */
+export function existingDeclarations(groups: readonly ExistingDeclarations[]): ExistingPolicy[] {
+  return groups.flatMap(({ policyNos, ...parent }) =>
+    policyNos.map((policyNo) => ({
+      ...parent,
+      policyNo,
+      type: "Deklarasi" as const,
+      id: "",
+      insuredName: "",
+      cob: "",
+      insurer: "",
+      inceptionDate: "",
+      expiryDate: "",
+      currency: "",
+      premium: 0,
+      slipPart: null,
+      placingSlipId: null,
+    }))
+  )
+}
+
 export interface PolicyImportContext {
   cobs: readonly CobOption[]
   /** Nama asuransi di Master Data. */

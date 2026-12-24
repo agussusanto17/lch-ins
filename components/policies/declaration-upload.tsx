@@ -4,7 +4,11 @@ import * as React from "react"
 import { FileSpreadsheet, Upload } from "lucide-react"
 import { toast } from "sonner"
 
-import { importDeclarationsAction } from "@/app/(app)/policies/actions"
+import {
+  importDeclarationsAction,
+  loadPolicyNumbersAction,
+  refreshPolicyPagesAction,
+} from "@/app/(app)/policies/actions"
 import { FormDrawer } from "@/components/shared/form-drawer"
 import { UploadSummary } from "@/components/shared/upload-summary"
 import { Button } from "@/components/ui/button"
@@ -27,7 +31,6 @@ import {
 } from "@/lib/declaration-import"
 import { dateShort, money, num } from "@/lib/format"
 import { declarationMargin, openCoverRateText } from "@/lib/open-cover"
-import { store } from "@/lib/store"
 
 /** Isi sheet Deklarasi, atau sheet pertama bila namanya diganti, sebagai larik baris. */
 async function readSheetRows(file: File) {
@@ -75,18 +78,12 @@ async function downloadTemplate(master: Policy, slip: PlacingSlip | null) {
 export function DeclarationUpload({
   master,
   slip,
-  existingNos,
-  savedNos,
   open,
   onOpenChange,
 }: {
   master: Policy
   /** Slip open cover polis MOP, sumber rate per kategori. */
   slip: PlacingSlip | null
-  /** No. polis yang sudah ada di Policy Database, huruf kecil. */
-  existingNos: ReadonlySet<string>
-  /** No. deklarasi yang sudah tercatat di polis MOP ini, huruf kecil; barisnya dilewati. */
-  savedNos: ReadonlySet<string>
   open: boolean
   onOpenChange: (open: boolean) => void
 }) {
@@ -139,13 +136,26 @@ export function DeclarationUpload({
     setFailed(0)
     setResult(null)
     try {
-      const result = declarationsFromRows(await readSheetRows(file), {
+      // Dimuat tiap file dibaca, jadi deklarasi yang tersimpan dari upload sebelumnya ikut dilewati.
+      const [sheet, numbers] = await Promise.all([
+        readSheetRows(file),
+        loadPolicyNumbersAction(master.id).catch(() => null),
+      ])
+      if (!numbers?.ok || !numbers.data) {
+        setFileErrors([
+          `${numbers?.error ?? "Server tidak menjawab"}. File belum diperiksa karena nomor yang sudah ada di Policy Database belum bisa dimuat.`,
+        ])
+        return
+      }
+      const lower = (list: string[]) => new Set(list.map((no) => no.toLowerCase()))
+      const result = declarationsFromRows(sheet, {
         rates: slip?.openCoverRates ?? [],
         period: { start: master.inceptionDate, end: master.expiryDate },
         currency: master.currency,
         masterPolicyNo: master.policyNo,
-        existingNos,
-        savedNos,
+        existingNos: lower(numbers.data.all),
+        // Sudah tercatat di polis MOP ini: barisnya dilewati.
+        savedNos: lower(numbers.data.declarations),
       })
       setSkipped(result.skipped)
       setSwappedDates(result.swappedDates)
@@ -224,12 +234,13 @@ export function DeclarationUpload({
           )
           return false
         }
-        for (const record of res.data) store.upsert("policies", record)
         done += batch.length
         setProgress({ done, total })
       }
     } finally {
       setProgress(null)
+      // Sekali di akhir, juga bila berhenti di tengah: kelompok sebelumnya sudah tersimpan.
+      if (done) await refreshPolicyPagesAction().catch(() => undefined)
     }
     const skippedNote = skipped.length
       ? `${count(skipped.length)} baris sudah tercatat dan dilewati. `

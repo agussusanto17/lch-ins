@@ -1,9 +1,10 @@
 "use client"
 
 import * as React from "react"
+import { useRouter } from "next/navigation"
 import { Banknote, FileText, ShieldCheck, TriangleAlert } from "lucide-react"
 
-
+import { listReportPolicyIdsAction, reportPolicyRowsAction } from "@/app/(app)/reports/actions"
 import { useToday } from "@/components/layout/today-provider"
 import { CobBar } from "@/components/reports/cob-bar"
 import { ProductionTrend } from "@/components/reports/production-trend"
@@ -33,96 +34,38 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { grossPremium, policyIdr, toIdr } from "@/lib/calc"
-import {
-  breakdownByCob,
-  breakdownByInsurer,
-  additionalDiscountIdr,
-  brokerageIdr,
-  feeIdr,
-  monthlyProduction,
-  policyStatus,
-  premiumIdr,
-  type Claim,
-  type Policy,
-} from "@/lib/data"
-import { yearMonth } from "@/lib/date"
-import type { ExportColumn } from "@/lib/export"
-import { unlinkedParentNo } from "@/lib/policy-parent"
-import { duplicateFlags } from "@/lib/production-duplicates"
-import { customRange, rangeDays } from "@/lib/report-range"
+import { toIdr } from "@/lib/calc"
+import type { Claim, Production } from "@/lib/data"
+import { loadInBatches, type ExportColumn } from "@/lib/export"
 import {
   compactMoney,
   dateShort,
   money,
-  MONTH_NAMES_ID,
+  num,
   rupiah,
 } from "@/lib/format"
-import { store, useCollection } from "@/lib/store"
+import {
+  monthOptions,
+  periodSlug,
+  rangeDays,
+  REPORT_PERIODS,
+  reportFilterQuery,
+  reportRange,
+  type ReportFilter,
+  type ReportPeriod,
+  type ReportRange,
+} from "@/lib/report-range"
+import type { OperationalReport } from "@/lib/server/operational-report"
+import { cn } from "@/lib/utils"
 
-type Period = "monthly" | "quarterly" | "yearly" | "custom"
+/** Jeda mengetik tanggal: mengetik tahun menghasilkan tanggal sementara seperti 0002-01-01. */
+const DATE_DELAY_MS = 500
 
-const PERIOD_ITEMS: { label: string; value: Period }[] = [
-  { label: "Bulanan", value: "monthly" },
-  { label: "Kuartalan", value: "quarterly" },
-  { label: "Tahunan", value: "yearly" },
-  // Tanggal awal dan akhir bebas (Agus, 13 November 2026).
-  { label: "Rentang tanggal", value: "custom" },
-]
+type BreakdownRow = Production & { name: string }
 
-/** 12 bulan terakhir sampai bulan berjalan, sebagai titik acuan periode. */
-function monthOptions(today: string) {
-  const { year, month } = yearMonth(today)
-  return Array.from({ length: 12 }, (_, i) => {
-    const d = new Date(Date.UTC(year, month - 1 - i, 1))
-    const y = d.getUTCFullYear()
-    const m = d.getUTCMonth()
-    return {
-      label: `${MONTH_NAMES_ID[m]} ${y}`,
-      value: `${y}-${String(m + 1).padStart(2, "0")}`,
-    }
-  })
-}
-
-/** Rentang tanggal [awal, akhir] untuk periode bulanan, kuartalan, atau tahunan. */
-function periodRange(period: Exclude<Period, "custom">, anchor: string) {
-  const [y, m] = anchor.split("-").map(Number)
-  const pad = (n: number) => String(n).padStart(2, "0")
-  const lastDay = (yy: number, mm: number) =>
-    new Date(Date.UTC(yy, mm, 0)).getUTCDate()
-  if (period === "yearly") {
-    return { start: `${y}-01-01`, end: `${y}-12-31`, label: `Tahun ${y}` }
-  }
-  if (period === "quarterly") {
-    const q = Math.ceil(m / 3)
-    const first = (q - 1) * 3 + 1
-    return {
-      start: `${y}-${pad(first)}-01`,
-      end: `${y}-${pad(first + 2)}-${lastDay(y, first + 2)}`,
-      label: `Kuartal ${q} ${y}`,
-    }
-  }
-  return {
-    start: `${y}-${pad(m)}-01`,
-    end: `${y}-${pad(m)}-${lastDay(y, m)}`,
-    label: `${MONTH_NAMES_ID[m - 1]} ${y}`,
-  }
-}
-
-type BreakdownRow = {
-  policies: number
-  sumInsured: number
-  premium: number
-  brokerage: number
-  fee: number
-  additionalDiscount: number
-}
-
-function breakdownColumns<T extends BreakdownRow>(
-  first: ExportColumn<T>
-): ExportColumn<T>[] {
+function breakdownColumns(label: string, width?: number): ExportColumn<BreakdownRow>[] {
   return [
-    first,
+    { header: label, value: (r) => r.name, width },
     { header: "Polis", value: (r) => r.policies, type: "number" },
     {
       header: "Total Sum Insured (IDR)",
@@ -141,15 +84,7 @@ function breakdownColumns<T extends BreakdownRow>(
   ]
 }
 
-function BreakdownTable<T extends BreakdownRow>({
-  rows,
-  label,
-  keyOf,
-}: {
-  rows: T[]
-  label: string
-  keyOf: (row: T) => string
-}) {
+function BreakdownTable({ rows, label }: { rows: BreakdownRow[]; label: string }) {
   return (
     <Table>
       <TableHeader>
@@ -171,11 +106,11 @@ function BreakdownTable<T extends BreakdownRow>({
           />
         ) : (
           rows.map((r) => (
-            <TableRow key={keyOf(r)}>
+            <TableRow key={r.name}>
               <TableCell className="max-w-70 truncate pl-5 font-medium">
-                {keyOf(r)}
+                {r.name}
               </TableCell>
-              <TableCell className="tabular text-right">{r.policies}</TableCell>
+              <TableCell className="tabular text-right">{num(r.policies)}</TableCell>
               <TableCell className="tabular text-right">
                 {rupiah(r.sumInsured)}
               </TableCell>
@@ -199,77 +134,65 @@ function BreakdownTable<T extends BreakdownRow>({
   )
 }
 
+/** Semua polis periode di URL, diambil per kelompok. */
+async function loadExportRows(query: string) {
+  const res = await listReportPolicyIdsAction(query)
+  if (!res.ok || !res.data) throw new Error(res.error)
+  const { ids, duplicates } = res.data
+  const rows = await loadInBatches(ids, reportPolicyRowsAction)
+  return rows.map((r) => ({ ...r, duplicate: duplicates[r.id] ?? "" }))
+}
+
 export function ReportView({
-  policies: initialPolicies,
-  claims: initialClaims,
-  showClaims = true,
+  report,
+  claims,
+  filter,
+  range,
 }: {
-  policies?: Policy[]
-  claims?: Claim[]
-  showClaims?: boolean
-} = {}) {
+  /** Produksi periode ini: polis yang mulai berlaku di `range`. */
+  report: OperationalReport
+  /** Klaim yang tanggal kejadiannya di `range`; null bila role ini tidak boleh melihatnya. */
+  claims: Claim[] | null
+  /** Periode dan halaman tabel Polis dari URL. */
+  filter: ReportFilter
+  range: ReportRange
+}) {
+  const router = useRouter()
   const today = useToday()
-  const allPolicies = useCollection("policies", initialPolicies)
-  const allClaims = useCollection("claims", initialClaims)
-
-  React.useEffect(() => {
-    if (initialPolicies) store.hydrate("policies", initialPolicies)
-  }, [initialPolicies])
-
-  React.useEffect(() => {
-    if (initialClaims) store.hydrate("claims", initialClaims)
-  }, [initialClaims])
   const months = React.useMemo(() => monthOptions(today), [today])
 
-  const [period, setPeriod] = React.useState<Period>("yearly")
-  const [anchor, setAnchor] = React.useState(months[0].value)
-  // Isian rentang tanggal mulai dari periode yang sedang dilihat.
-  const [from, setFrom] = React.useState(() => periodRange("yearly", months[0].value).start)
-  const [to, setTo] = React.useState(() => periodRange("yearly", months[0].value).end)
+  // Periode dihitung server. Pilihannya langsung tampil; angkanya menyusul begitu server menjawab.
+  const [loading, startLoading] = React.useTransition()
+  const [shown, setShown] = React.useOptimistic(filter)
+  const [dates, setDates] = React.useState({ from: filter.from, to: filter.to })
+  const dateTimer = React.useRef<ReturnType<typeof setTimeout>>(undefined)
+  React.useEffect(() => () => clearTimeout(dateTimer.current), [])
 
-  const range =
-    period === "custom" ? customRange(from, to, today) : periodRange(period, anchor)
-  const inRange = (date: string) => date >= range.start && date <= range.end
-
-  function changePeriod(next: Period) {
-    if (next === "custom" && period !== "custom") {
-      setFrom(range.start)
-      setTo(range.end)
-    }
-    setPeriod(next)
+  function show(patch: Partial<ReportFilter>) {
+    clearTimeout(dateTimer.current)
+    // Periode baru selalu mulai dari halaman pertama.
+    const next = { ...shown, page: 1, ...patch }
+    const query = reportFilterQuery(next, today)
+    startLoading(() => {
+      setShown(next)
+      router.replace(query ? `/reports?${query}` : "/reports", { scroll: false })
+    })
   }
 
-  // Produksi = polis yang mulai berlaku di periode; klaim = tanggal kejadian.
-  const policies = allPolicies.filter((p) => inRange(p.inceptionDate))
-  // Polis yang kemungkinan tercatat dua kali diberi tanda; datanya tetap tampil dan dihitung
-  // (Agus, 22 November 2026).
-  const flags = duplicateFlags(
-    policies.map((p) => ({
-      policyNo: p.policyNo,
-      type: p.type,
-      insuredName: p.insuredName,
-      cob: p.cob,
-      inceptionDate: p.inceptionDate,
-      expiryDate: p.expiryDate,
-      currency: p.currency,
-      premium: p.premium,
-      insurer: p.insurer,
-      slipPart: p.slipPart,
-      parent: p.parentPolicyId ?? unlinkedParentNo(p),
-    }))
-  )
-  const duplicateOf = new Map(policies.map((p, i) => [p.id, flags[i]]))
-  const duplicateCount = flags.filter(Boolean).length
-  const claims = allClaims.filter((c) => inRange(c.lossDate))
+  function changePeriod(period: ReportPeriod) {
+    if (period !== "custom" || shown.period === "custom") return show({ period })
+    // Isian rentang tanggal mulai dari periode yang sedang dilihat.
+    const current = { from: range.start, to: range.end }
+    setDates(current)
+    show({ period, ...current })
+  }
 
-  const {
-    page: policyPage,
-    pageSize: policyPageSize,
-    totalItems: totalPolicyItems,
-    paginatedItems: paginatedPolicies,
-    setPage: setPolicyPage,
-    setPageSize: setPolicyPageSize,
-  } = usePagination(policies, 10)
+  function changeDates(patch: Partial<typeof dates>) {
+    const next = { ...dates, ...patch }
+    setDates(next)
+    clearTimeout(dateTimer.current)
+    dateTimer.current = setTimeout(() => show(next), DATE_DELAY_MS)
+  }
 
   const {
     page: claimPage,
@@ -278,68 +201,56 @@ export function ReportView({
     paginatedItems: paginatedClaims,
     setPage: setClaimPage,
     setPageSize: setClaimPageSize,
-  } = usePagination(claims, 10)
+  } = usePagination(claims ?? [], 10)
 
-  const cob = breakdownByCob(policies)
-  const insurers = breakdownByInsurer(policies)
-  const totalPremium = policies.reduce((a, p) => a + premiumIdr(p), 0)
-  const totalBrokerage = policies.reduce((a, p) => a + brokerageIdr(p), 0)
-  const totalFee = policies.reduce((a, p) => a + feeIdr(p), 0)
-  const totalAdditionalDiscount = policies.reduce((a, p) => a + additionalDiscountIdr(p), 0)
-  const totalSumInsured = policies.reduce(
-    (a, p) => a + policyIdr(p.sumInsured, p),
-    0
-  )
-  const claimValue = claims.reduce(
+  const { total, typeCounts, cob, insurers, rows: policies } = report
+  const claimValue = (claims ?? []).reduce(
     (a, c) => a + toIdr(c.claimedAmount || c.estimatedLoss, c.currency),
     0
   )
-  const countType = (type: Policy["type"]) =>
-    policies.filter((p) => p.type === type).length
 
   const summary: [string, string][] = [
-    ["Polis diproduksi", String(policies.length)],
-    ["Total Gross Premium", rupiah(totalPremium)],
-    ["Total Brokerage", rupiah(totalBrokerage)],
-    ["Total Additional Fee", rupiah(totalFee)],
-    ["Pendapatan (Brokerage + Fee)", rupiah(totalBrokerage + totalFee)],
-    ["Total Additional Discount (beban LCH)", rupiah(totalAdditionalDiscount)],
-    ["Total Sum Insured", rupiah(totalSumInsured)],
-    ...(showClaims
+    ["Polis diproduksi", num(total.policies)],
+    ["Total Gross Premium", rupiah(total.premium)],
+    ["Total Brokerage", rupiah(total.brokerage)],
+    ["Total Additional Fee", rupiah(total.fee)],
+    ["Pendapatan (Brokerage + Fee)", rupiah(total.brokerage + total.fee)],
+    ["Total Additional Discount (beban LCH)", rupiah(total.additionalDiscount)],
+    ["Total Sum Insured", rupiah(total.sumInsured)],
+    ...(claims
       ? [
-          ["Klaim dilaporkan", String(claims.length)] as [string, string],
+          ["Klaim dilaporkan", num(claims.length)] as [string, string],
           ["Nilai Klaim", rupiah(claimValue)] as [string, string],
         ]
       : []),
-    ["Polis Baru", String(countType("Baru"))],
-    ["Polis Renewal", String(countType("Renewal"))],
-    [
-      "Endorsement & Pembatalan",
-      String(countType("Endorsement") + countType("Cancellation")),
-    ],
-    ["Deklarasi MOP", String(countType("Deklarasi"))],
+    ["Polis Baru", num(typeCounts.Baru)],
+    ["Polis Renewal", num(typeCounts.Renewal)],
+    ["Endorsement & Pembatalan", num(typeCounts.Endorsement + typeCounts.Cancellation)],
+    ["Deklarasi MOP", num(typeCounts.Deklarasi)],
   ]
 
-  const periodSlug =
-    period === "custom" ? `${range.start}-sd-${range.end}` : `${period}-${anchor}`
-  const trendYear = Number(range.end.slice(0, 4))
+  // Keterangan di samping pilihan mengikuti pilihannya, tidak menunggu angka dari server.
+  const picked = reportRange(shown, today)
+  const slug = periodSlug(filter, range)
+  // Angka periode sebelumnya diredupkan selama server menghitung.
+  const dim = cn("transition-opacity", loading && "opacity-60")
 
   return (
-    <div className="flex flex-col gap-5">
+    <div className="flex flex-col gap-5" aria-busy={loading}>
       <div className="no-print flex flex-wrap items-end gap-3">
         <Field className="w-41">
           <FieldLabel>Periode</FieldLabel>
           <Select
-            items={PERIOD_ITEMS}
-            value={period}
-            onValueChange={(v) => changePeriod(v as Period)}
+            items={REPORT_PERIODS}
+            value={shown.period}
+            onValueChange={(v) => changePeriod(v as ReportPeriod)}
           >
             <SelectTrigger size="sm">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
               <SelectGroup>
-                {PERIOD_ITEMS.map((i) => (
+                {REPORT_PERIODS.map((i) => (
                   <SelectItem key={i.value} value={i.value}>
                     {i.label}
                   </SelectItem>
@@ -348,16 +259,16 @@ export function ReportView({
             </SelectContent>
           </Select>
         </Field>
-        {period === "custom" ? (
+        {shown.period === "custom" ? (
           <>
             <Field className="w-41">
               <FieldLabel htmlFor="report-from">Dari tanggal</FieldLabel>
               <Input
                 id="report-from"
                 type="date"
-                max={to || undefined}
-                value={from}
-                onChange={(e) => setFrom(e.target.value)}
+                max={dates.to || undefined}
+                value={dates.from}
+                onChange={(e) => changeDates({ from: e.target.value })}
               />
             </Field>
             <Field className="w-41">
@@ -365,13 +276,13 @@ export function ReportView({
               <Input
                 id="report-to"
                 type="date"
-                min={from || undefined}
-                value={to}
-                onChange={(e) => setTo(e.target.value)}
+                min={dates.from || undefined}
+                value={dates.to}
+                onChange={(e) => changeDates({ to: e.target.value })}
               />
             </Field>
             {/* Tanggalnya sudah terlihat di isian dan kartu Polis Diproduksi. */}
-            <p className="pb-2 text-sm text-muted-foreground">{rangeDays(range)} hari</p>
+            <p className="pb-2 text-sm text-muted-foreground">{num(rangeDays(picked))} hari</p>
           </>
         ) : (
           <>
@@ -379,8 +290,8 @@ export function ReportView({
               <FieldLabel>Bulan acuan</FieldLabel>
               <Select
                 items={months}
-                value={anchor}
-                onValueChange={(v) => setAnchor(v as string)}
+                value={shown.month}
+                onValueChange={(v) => show({ month: v as string })}
               >
                 <SelectTrigger size="sm">
                   <SelectValue />
@@ -397,52 +308,54 @@ export function ReportView({
               </Select>
             </Field>
             <p className="pb-2 text-sm text-muted-foreground">
-              {range.label} · {dateShort(range.start)} s/d {dateShort(range.end)}
+              {picked.label} · {dateShort(picked.start)} s/d {dateShort(picked.end)}
             </p>
           </>
         )}
       </div>
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div className={cn("grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4", dim)}>
         <StatCard
           label="Polis Diproduksi"
-          value={policies.length}
+          value={num(total.policies)}
           sub={range.label}
           icon={ShieldCheck}
         />
         <StatCard
           label="Total Gross Premium"
-          value={`Rp ${compactMoney(totalPremium)}`}
+          value={`Rp ${compactMoney(total.premium)}`}
           icon={Banknote}
         />
         <StatCard
           label="Brokerage Income"
-          value={`Rp ${compactMoney(totalBrokerage)}`}
+          value={`Rp ${compactMoney(total.brokerage)}`}
           sub={
-            totalFee
-              ? `+ Additional Fee Rp ${compactMoney(totalFee)}`
+            total.fee
+              ? `+ Additional Fee Rp ${compactMoney(total.fee)}`
               : undefined
           }
           icon={FileText}
         />
-        {showClaims ? (
+        {claims ? (
           <StatCard
             label="Klaim Dilaporkan"
-            value={claims.length}
+            value={num(claims.length)}
             sub={`Rp ${compactMoney(claimValue)}`}
             icon={TriangleAlert}
           />
         ) : null}
       </div>
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
+      <div
+        className={cn("grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]", dim)}
+      >
         <SectionCard
           title="Premium per Class of Business"
           contentClassName="px-2"
         >
           {cob.length ? (
             <CobBar
-              data={cob.map((c) => ({ cob: c.cob, premium: c.premium }))}
+              data={cob.map((c) => ({ cob: c.name, premium: c.premium }))}
             />
           ) : (
             <p className="py-16 text-center text-sm text-muted-foreground">
@@ -464,24 +377,22 @@ export function ReportView({
         </SectionCard>
       </div>
 
-      <Tabs defaultValue="production" className="flex flex-col gap-4">
+      <Tabs defaultValue="production" className={cn("flex flex-col gap-4", dim)}>
         <TabsList className="no-print">
           <TabsTrigger value="production">Produksi Polis</TabsTrigger>
-          <TabsTrigger value="policies">Polis ({policies.length})</TabsTrigger>
-          {showClaims ? (
-            <TabsTrigger value="claims">Klaim ({claims.length})</TabsTrigger>
+          <TabsTrigger value="policies">Polis ({num(total.policies)})</TabsTrigger>
+          {claims ? (
+            <TabsTrigger value="claims">Klaim ({num(claims.length)})</TabsTrigger>
           ) : null}
         </TabsList>
 
         <TabsContent value="production" className="flex flex-col gap-4">
           <SectionCard
-            title={`Trend Produksi ${trendYear}`}
+            title={`Trend Produksi ${range.end.slice(0, 4)}`}
             description="Premium & brokerage per bulan mulai polis (juta IDR)"
             contentClassName="px-2"
           >
-            <ProductionTrend
-              data={monthlyProduction(allPolicies, trendYear)}
-            />
+            <ProductionTrend data={report.trend} />
           </SectionCard>
 
           <SectionCard
@@ -489,23 +400,16 @@ export function ReportView({
             action={
               <ExportButtons
                 spec={{
-                  filename: `produksi-cob-${periodSlug}`,
+                  filename: `produksi-cob-${slug}`,
                   sheet: "Per COB",
                   rows: cob,
-                  columns: breakdownColumns<(typeof cob)[number]>({
-                    header: "Class of Business",
-                    value: (r) => r.cob,
-                  }),
+                  columns: breakdownColumns("Class of Business"),
                 }}
               />
             }
             contentClassName="px-0"
           >
-            <BreakdownTable
-              rows={cob}
-              label="Class of Business"
-              keyOf={(r) => r.cob}
-            />
+            <BreakdownTable rows={cob} label="Class of Business" />
           </SectionCard>
 
           <SectionCard
@@ -513,24 +417,16 @@ export function ReportView({
             action={
               <ExportButtons
                 spec={{
-                  filename: `produksi-insurer-${periodSlug}`,
+                  filename: `produksi-insurer-${slug}`,
                   sheet: "Per Insurer",
                   rows: insurers,
-                  columns: breakdownColumns<(typeof insurers)[number]>({
-                    header: "Insurer",
-                    value: (r) => r.insurer,
-                    width: 40,
-                  }),
+                  columns: breakdownColumns("Insurer", 40),
                 }}
               />
             }
             contentClassName="px-0"
           >
-            <BreakdownTable
-              rows={insurers}
-              label="Insurer"
-              keyOf={(r) => r.insurer}
-            />
+            <BreakdownTable rows={insurers} label="Insurer" />
           </SectionCard>
         </TabsContent>
 
@@ -538,9 +434,10 @@ export function ReportView({
           <ExportButtons
             className="justify-end"
             spec={{
-              filename: `polis-${periodSlug}`,
+              filename: `polis-${slug}`,
               sheet: "Polis",
               rows: policies,
+              loadRows: () => loadExportRows(reportFilterQuery(filter, today)),
               columns: [
                 { header: "No. Polis", value: (p) => p.policyNo },
                 {
@@ -561,18 +458,10 @@ export function ReportView({
                   type: "date",
                 },
                 { header: "Mata Uang", value: (p) => p.currency },
-                { header: "Gross Premium", value: (p) => grossPremium(p), type: "money" },
-                { header: "Diskon", value: (p) => p.discountAmount ?? 0, type: "money" },
-                {
-                  header: "Brokerage (IDR)",
-                  value: (p) => brokerageIdr(p),
-                  type: "money",
-                },
-                {
-                  header: "Additional Fee (IDR)",
-                  value: (p) => feeIdr(p),
-                  type: "money",
-                },
+                { header: "Gross Premium", value: (p) => p.grossPremium, type: "money" },
+                { header: "Diskon", value: (p) => p.discount, type: "money" },
+                { header: "Brokerage (IDR)", value: (p) => p.brokerage, type: "money" },
+                { header: "Additional Fee (IDR)", value: (p) => p.fee, type: "money" },
                 // Additional discount Quotation, beban LCH (Agus, 25 November 2026).
                 {
                   header: "Additional Discount (%)",
@@ -582,24 +471,17 @@ export function ReportView({
                 },
                 {
                   header: "Additional Discount (IDR)",
-                  value: (p) => additionalDiscountIdr(p),
+                  value: (p) => p.additionalDiscount,
                   type: "money",
                 },
-                {
-                  header: "Status",
-                  value: (p) => policyStatus(p, today),
-                },
-                {
-                  header: "Cek Dobel",
-                  value: (p) => duplicateOf.get(p.id) ?? "",
-                  width: 50,
-                },
+                { header: "Status", value: (p) => p.status },
+                { header: "Cek Dobel", value: (p) => p.duplicate, width: 50 },
               ],
             }}
           />
-          {duplicateCount ? (
+          {report.duplicateCount ? (
             <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-900 dark:text-amber-200">
-              {`${duplicateCount} polis kemungkinan tercatat dobel, ditandai "Dobel?". Datanya tetap tampil dan ikut dihitung; cek di Policy Database lalu hapus atau perbaiki yang dobel.`}
+              {`${num(report.duplicateCount)} polis kemungkinan tercatat dobel, ditandai "Dobel?". Datanya tetap tampil dan ikut dihitung; cek di Policy Database lalu hapus atau perbaiki yang dobel.`}
             </p>
           ) : null}
           <Card className="overflow-hidden py-0">
@@ -624,13 +506,13 @@ export function ReportView({
                     message="Tidak ada polis pada periode ini"
                   />
                 ) : (
-                  paginatedPolicies.map((p) => (
+                  policies.map((p) => (
                     <TableRow key={p.id}>
                       <TableCell className="tabular font-medium">
                         {p.policyNo}
-                        {duplicateOf.get(p.id) ? (
+                        {p.duplicate ? (
                           <span
-                            title={duplicateOf.get(p.id)}
+                            title={p.duplicate}
                             className="ml-1.5 rounded-full bg-amber-500/15 px-1.5 py-0.5 text-xs font-medium text-amber-800 dark:text-amber-300"
                           >
                             Dobel?
@@ -647,19 +529,19 @@ export function ReportView({
                         {dateShort(p.expiryDate)}
                       </TableCell>
                       <TableCell className="tabular text-right whitespace-nowrap">
-                        {money(grossPremium(p), p.currency)}
+                        {money(p.grossPremium, p.currency)}
                       </TableCell>
                       <TableCell className="tabular text-right whitespace-nowrap">
-                        {rupiah(brokerageIdr(p))}
+                        {rupiah(p.brokerage)}
                       </TableCell>
                       <TableCell className="tabular text-right whitespace-nowrap">
-                        {rupiah(feeIdr(p))}
+                        {rupiah(p.fee)}
                       </TableCell>
                       <TableCell className="tabular text-right whitespace-nowrap">
-                        {p.additionalDiscountPct ? rupiah(additionalDiscountIdr(p)) : "—"}
+                        {p.additionalDiscountPct ? rupiah(p.additionalDiscount) : "—"}
                       </TableCell>
                       <TableCell>
-                        <StatusBadge status={policyStatus(p, today)} />
+                        <StatusBadge status={p.status} />
                       </TableCell>
                     </TableRow>
                   ))
@@ -668,21 +550,21 @@ export function ReportView({
             </Table>
           </Card>
           <TablePagination
-            page={policyPage}
-            pageSize={policyPageSize}
-            totalItems={totalPolicyItems}
-            onPageChange={setPolicyPage}
-            onPageSizeChange={setPolicyPageSize}
+            page={loading ? shown.page : report.page}
+            pageSize={shown.pageSize}
+            totalItems={total.policies}
+            onPageChange={(page) => show({ page })}
+            onPageSizeChange={(pageSize) => show({ pageSize })}
             itemName="polis"
           />
         </TabsContent>
 
-        {showClaims ? (
+        {claims ? (
           <TabsContent value="claims" className="flex flex-col gap-3">
             <ExportButtons
               className="justify-end"
               spec={{
-                filename: `klaim-${periodSlug}`,
+                filename: `klaim-${slug}`,
                 sheet: "Klaim",
                 rows: claims,
                 columns: [

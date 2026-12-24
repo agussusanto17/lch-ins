@@ -5,7 +5,8 @@ import {
   ALL_CREATED,
   createdPeriodItems,
   createdPeriodText,
-  inCreatedPeriod,
+  createdRange,
+  knownCreatedPeriod,
 } from "../lib/created-period"
 import { wibDate } from "../lib/date"
 
@@ -27,14 +28,20 @@ test("pilihan hanya bulan yang ada datanya, terbaru dulu, dengan pilihan setahun
   assert.deepEqual(createdPeriodItems([]), [{ label: "Semua bulan dibuat", value: ALL_CREATED }])
 })
 
-test("saring per bulan, per tahun, atau semua; data tanpa tanggal hanya ikut Semua", () => {
-  assert.equal(inCreatedPeriod("2026-12-02", "2026-12"), true)
-  assert.equal(inCreatedPeriod("2026-12-02", "2026-11"), false)
-  assert.equal(inCreatedPeriod("2026-12-02", "2026"), true)
-  // Desember tahun lain tidak ikut.
-  assert.equal(inCreatedPeriod("2025-12-30", "2026-12"), false)
-  assert.equal(inCreatedPeriod(undefined, ALL_CREATED), true)
-  assert.equal(inCreatedPeriod(undefined, "2026"), false)
+test("saring per bulan atau per tahun, batas harinya WIB", () => {
+  const range = (period: string) => Object.values(createdRange(period)).map((d) => d.toISOString())
+  // 1 Desember 2026 00.00 WIB sampai sebelum 1 Januari 2027 00.00 WIB.
+  assert.deepEqual(range("2026-12"), ["2026-11-30T17:00:00.000Z", "2026-12-31T17:00:00.000Z"])
+  assert.deepEqual(range("2026-02"), ["2026-01-31T17:00:00.000Z", "2026-02-28T17:00:00.000Z"])
+  assert.deepEqual(range("2026"), ["2025-12-31T17:00:00.000Z", "2026-12-31T17:00:00.000Z"])
+})
+
+test("bulan di URL yang tidak ada polisnya kembali ke Semua", () => {
+  const items = createdPeriodItems(["2026-12-02"])
+  assert.equal(knownCreatedPeriod(items, "2026-12"), "2026-12")
+  assert.equal(knownCreatedPeriod(items, "2026"), "2026")
+  assert.equal(knownCreatedPeriod(items, "2026-11"), ALL_CREATED)
+  assert.equal(knownCreatedPeriod(items, "2025"), ALL_CREATED)
 })
 
 test("tombol filter menulis Dibuat, supaya tidak terbaca periode polis", () => {

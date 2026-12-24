@@ -7,10 +7,11 @@ import { ClientDetail } from "@/components/marketing/client-detail"
 import { listClaims } from "@/lib/server/claims"
 import { getClientById } from "@/lib/server/clients"
 import { listPlacingSlips } from "@/lib/server/placing-slips"
-import { listPolicies } from "@/lib/server/policies"
+import { listClientPolicies } from "@/lib/server/policy-list"
 import { listSppa } from "@/lib/server/sppa"
 import { listVehicleOptions } from "@/lib/server/vehicles"
 import { requireAccess } from "@/lib/server/session"
+import { parsePaging } from "@/lib/url-query"
 
 export async function generateMetadata({
   params,
@@ -45,7 +46,7 @@ export default async function ClientDetailPage({
     await Promise.all([
       client ? listSppa({ clientId: client.id }) : [],
       client ? listPlacingSlips({ clientId: client.id }) : [],
-      client ? listPolicies({ clientId: client.id }) : [],
+      client ? listClientPolicies(client.id, parsePaging({})) : null,
       client ? listClaims({ clientId: client.id }) : [],
       listVehicleOptions(),
     ])

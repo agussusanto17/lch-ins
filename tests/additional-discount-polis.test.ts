@@ -4,8 +4,7 @@ import test from "node:test"
 import ExcelJS from "exceljs"
 
 import { policyAdditionalDiscount } from "../lib/calc"
-import { additionalDiscountIdr, breakdownByCob } from "../lib/data/analytics"
-import type { Policy } from "../lib/data/types"
+import { additionalDiscountIdr, productionBy, type ProductionSum } from "../lib/data/analytics"
 import { fillMomReport, momReport } from "../lib/mom-report"
 import {
   MARKETING_DISCOUNT,
@@ -173,22 +172,33 @@ test("Report Operational: Additional Discount (IDR) per polis dan per COB", () =
   // USD 10.000 × 5% = USD 500 × kurs report 16.200.
   assert.equal(additionalDiscountIdr({ premium: 10_000, currency: "USD", additionalDiscountPct: 5 }), 8_100_000)
   assert.equal(additionalDiscountIdr({ premium: 10_000, currency: "USD" }), 0)
-  const policy = (over: Partial<Policy>) =>
-    ({
-      cob: "Property",
-      insurer: "PT Asuransi Multi Artha Guna Tbk",
-      insurers: [],
-      currency: "IDR",
-      sumInsured: 1_000_000_000,
-      premium: 100_000_000,
-      brokeragePct: 15,
-      additionalFee: 0,
-      ...over,
-    }) as Policy
-  const [property] = breakdownByCob([
-    policy({ additionalDiscountPct: 5 }),
-    policy({ premium: 50_000_000 }),
-  ])
+  const mag = { cob: "Property", insurer: "PT Asuransi Multi Artha Guna Tbk" }
+  const sum: ProductionSum = {
+    ...mag,
+    month: "2026-08",
+    type: "Baru",
+    currency: "IDR",
+    includeVat: false,
+    policies: 2,
+    premium: 150_000_000,
+    brokerage: 22_500_000,
+    sumInsured: 2_000_000_000,
+  }
+  const [property] = productionBy(
+    "cob",
+    [sum],
+    [
+      {
+        ...mag,
+        fee: 0,
+        additionalDiscount: additionalDiscountIdr({
+          premium: 100_000_000,
+          additionalDiscountPct: 5,
+          currency: "IDR",
+        }),
+      },
+    ]
+  )
   assert.equal(property.additionalDiscount, 5_000_000)
   assert.equal(property.premium, 150_000_000)
 })

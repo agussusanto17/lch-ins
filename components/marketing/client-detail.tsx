@@ -11,7 +11,9 @@ import {
   Pencil,
   TriangleAlert,
 } from "lucide-react"
+import { toast } from "sonner"
 
+import { listClientPoliciesAction } from "@/app/(app)/marketing/actions"
 import { PageHeader } from "@/components/layout/page-header"
 import { useToday } from "@/components/layout/today-provider"
 import { ClientForm } from "@/components/marketing/client-form"
@@ -36,13 +38,15 @@ import {
   type Claim,
   type Client,
   type PlacingSlip,
-  type Policy,
   type VehicleBrandOption,
 } from "@/lib/data"
-import { dateShort, money } from "@/lib/format"
+import { dateShort, money, num } from "@/lib/format"
 import { CLAIM_STATUS_CODES, CLIENT_BRANCH_CODES, fixedLookupLabel } from "@/lib/form-options"
+import type { ClientPolicyPage } from "@/lib/server/policy-list"
 import type { SppaRecord } from "@/lib/server/sppa"
 import { store } from "@/lib/store"
+import { PAGE_SIZES } from "@/lib/url-query"
+import { cn } from "@/lib/utils"
 
 function Item({ label, value }: { label: string; value?: React.ReactNode }) {
   return (
@@ -56,10 +60,11 @@ function Item({ label, value }: { label: string; value?: React.ReactNode }) {
 interface ClientDetailProps {
   initialClient?: Client | null
   initialSppa?: SppaRecord[]
-  /** Slip, polis, dan klaim milik klien ini, sudah disaring di server dari database. */
+  /** Slip dan klaim milik klien ini, sudah disaring di server dari database. */
   slips: PlacingSlip[]
-  policies: Policy[]
   claims: Claim[]
+  /** Halaman pertama tabel Polis; halaman lain dimuat saat dibuka. */
+  policies: ClientPolicyPage | null
   vehicleOptions?: VehicleBrandOption[]
 }
 
@@ -67,7 +72,7 @@ export function ClientDetail({
   initialClient,
   initialSppa,
   slips: clientSlips,
-  policies: clientPolicies,
+  policies: firstPolicies,
   claims: clientClaims,
   vehicleOptions,
 }: ClientDetailProps) {
@@ -97,7 +102,10 @@ export function ClientDetail({
   const [editKey, setEditKey] = React.useState<number | null>(null)
   const clientList = React.useMemo(() => (client ? [client] : []), [client])
   const slipPaging = usePagination(clientSlips, 10)
-  const policyPaging = usePagination(clientPolicies, 10)
+  const [policyPage, setPolicyPage] = React.useState<
+    (ClientPolicyPage & { page: number; pageSize: number }) | null
+  >(null)
+  const [loadingPolicies, startPolicies] = React.useTransition()
   const claimPaging = usePagination(clientClaims, 10)
 
   if (!client) {
@@ -113,6 +121,21 @@ export function ClientDetail({
         </Button>
       </div>
     )
+  }
+
+  const clientId = client.id
+  const policies = policyPage ?? {
+    rows: firstPolicies?.rows ?? [],
+    total: firstPolicies?.total ?? 0,
+    page: 1,
+    pageSize: PAGE_SIZES[0],
+  }
+  function showPolicies(page: number, pageSize: number) {
+    startPolicies(async () => {
+      const res = await listClientPoliciesAction({ clientId, page, pageSize })
+      if (res.ok && res.data) setPolicyPage({ ...res.data, page, pageSize })
+      else toast.error("Gagal memuat polis klien", { description: res.error })
+    })
   }
 
   const missing = kycMissing(client)
@@ -376,8 +399,8 @@ export function ClientDetail({
         </SectionCard>
 
         <SectionCard
-          title={`Polis (${clientPolicies.length})`}
-          contentClassName="px-0"
+          title={`Polis (${num(policies.total)})`}
+          contentClassName={cn("px-0 transition-opacity", loadingPolicies && "opacity-60")}
         >
           <Table>
             <TableHeader>
@@ -389,7 +412,7 @@ export function ClientDetail({
               </TableRow>
             </TableHeader>
             <TableBody>
-              {clientPolicies.length === 0 ? (
+              {policies.rows.length === 0 ? (
                 <TableRow className="hover:bg-transparent">
                   <TableCell
                     colSpan={4}
@@ -399,7 +422,7 @@ export function ClientDetail({
                   </TableCell>
                 </TableRow>
               ) : (
-                policyPaging.paginatedItems.map((p) => (
+                policies.rows.map((p) => (
                   <TableRow key={p.id}>
                     <TableCell className="tabular pl-5 font-medium">
                       {canOpenPolicies ? (
@@ -432,11 +455,11 @@ export function ClientDetail({
           </Table>
           <TablePagination
             className="px-4 pt-3"
-            page={policyPaging.page}
-            pageSize={policyPaging.pageSize}
-            totalItems={policyPaging.totalItems}
-            onPageChange={policyPaging.setPage}
-            onPageSizeChange={policyPaging.setPageSize}
+            page={policies.page}
+            pageSize={policies.pageSize}
+            totalItems={policies.total}
+            onPageChange={(page) => showPolicies(page, policies.pageSize)}
+            onPageSizeChange={(pageSize) => showPolicies(1, pageSize)}
             itemName="polis"
           />
         </SectionCard>

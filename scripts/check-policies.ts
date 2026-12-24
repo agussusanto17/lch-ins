@@ -10,6 +10,7 @@ import {
   deletePolicy,
   listPolicies,
   listPolicyFormOptions,
+  seedInitialPoliciesIfEmpty,
   updatePolicy,
   type PolicyInput,
 } from "@/lib/server/policies"
@@ -32,7 +33,8 @@ async function expectError(name: string, run: () => Promise<unknown>, pattern: R
 
 async function main() {
   const admin = await prisma.user.findFirstOrThrow({ where: { email: "admin@lch.example" } })
-  const policies = await listPolicies()
+  await seedInitialPoliciesIfEmpty()
+  const policies = await listPolicies({ where: {} })
   // Surety Bond has no class of business in the SEOJK master list.
   const seedable = MOCK_POLICIES.filter((p) => p.cob !== "Surety Bond")
   check("seed loads every mappable mock policy", policies.length >= seedable.length, policies.length)

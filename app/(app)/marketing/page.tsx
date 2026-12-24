@@ -14,7 +14,7 @@ export const metadata: Metadata = { title: "Marketing — LCH Insurance Brokers"
 
 export default async function MarketingPage() {
   await requireAccess("/marketing")
-  const [initialClients, initialSppa, initialPolicies, vehicleOptions] =
+  const [initialClients, initialSppa, policies, vehicleOptions] =
     await Promise.all([
       listClients(),
       listSppa(),
@@ -28,7 +28,7 @@ export default async function MarketingPage() {
         <MarketingTabs
           initialClients={initialClients}
           initialSppa={initialSppa}
-          initialPolicies={initialPolicies}
+          policies={policies}
           vehicleOptions={vehicleOptions}
         />
       </FormOptionsBoundary>

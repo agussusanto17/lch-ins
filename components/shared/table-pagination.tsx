@@ -17,6 +17,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
+import { num } from "@/lib/format"
+import { PAGE_SIZES } from "@/lib/url-query"
 import { cn } from "@/lib/utils"
 
 export interface TablePaginationProps {
@@ -65,7 +67,7 @@ export function TablePagination({
   totalItems,
   onPageChange,
   onPageSizeChange,
-  pageSizeOptions = [10, 25, 50, 100],
+  pageSizeOptions = PAGE_SIZES,
   className,
   itemName = "data",
 }: TablePaginationProps) {
@@ -96,9 +98,9 @@ export function TablePagination({
             `Tidak ada ${itemName}`
           ) : (
             <>
-              Menampilkan <strong className="text-foreground">{startItem}</strong>–
-              <strong className="text-foreground">{endItem}</strong> dari{" "}
-              <strong className="text-foreground">{totalItems}</strong> {itemName}
+              Menampilkan <strong className="text-foreground">{num(startItem)}</strong>–
+              <strong className="text-foreground">{num(endItem)}</strong> dari{" "}
+              <strong className="text-foreground">{num(totalItems)}</strong> {itemName}
             </>
           )}
         </span>
@@ -159,7 +161,7 @@ export function TablePagination({
         </Button>
 
         <span className="px-2 font-medium whitespace-nowrap text-foreground">
-          Hal. {safePage} dari {totalPages}
+          Hal. {num(safePage)} dari {num(totalPages)}
         </span>
 
         <Button

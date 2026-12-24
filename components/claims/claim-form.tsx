@@ -8,6 +8,7 @@ import * as z from "zod"
 import {
   createClaimAction,
   getClaimRosterAction,
+  searchClaimPoliciesAction,
   updateClaimAction,
 } from "@/app/(app)/claims/actions"
 import {
@@ -17,10 +18,12 @@ import {
 import { LossRatioPanel } from "@/components/claims/loss-ratio-panel"
 import { FormDrawer } from "@/components/shared/form-drawer"
 import {
+  AsyncSearchSelect,
   NumberField,
   SearchSelect,
   SelectInput,
   TextField,
+  type Option,
 } from "@/components/shared/form-fields"
 import { FieldGroup, FieldSeparator } from "@/components/ui/field"
 import {
@@ -30,7 +33,7 @@ import {
   paymentSpeed,
   paymentSpeedText,
 } from "@/lib/claim-detail"
-import { claimPolicyChoices, claimPolicyLabel } from "@/lib/claim-policy-files"
+import { claimPolicyLabel } from "@/lib/claim-policy-files"
 import {
   CLAIM_STAGES,
   type Claim,
@@ -50,6 +53,7 @@ import {
 import type {
   ClaimFormOptions,
   ClaimInput,
+  ClaimPolicyOption,
   ClaimRecord,
 } from "@/lib/server/claims"
 import { useFormOptions } from "@/components/shared/form-options-provider"
@@ -114,6 +118,22 @@ const EMPTY: Draft = {
 function participantLabel(p: PolicyParticipant) {
   const details = [p.idNumber, p.level, p.workLocation].filter(Boolean)
   return details.length ? `${p.name} — ${details.join(" · ")}` : p.name
+}
+
+interface PolicyItem extends Option {
+  policy: ClaimPolicyOption
+}
+
+const policyItem = (policy: ClaimPolicyOption): PolicyItem => ({
+  value: policy.id,
+  label: claimPolicyLabel(policy),
+  policy,
+})
+
+async function searchPolicies(query: string) {
+  const res = await searchClaimPoliciesAction(query)
+  if (!res.ok || !res.data) throw new Error(res.error)
+  return { items: res.data.policies.map(policyItem), more: res.data.more }
 }
 
 const dateOrEmpty = z.string().nullable()
@@ -196,20 +216,15 @@ export function ClaimForm({
 
   // Status dan tahapan klaim dari Master Data.
   const masterOptions = useFormOptions()
-  const policies = formOptions.policies
-  const policy = policies.find((p) => p.id === draft.policyId) ?? null
+  const [policy, setPolicy] = React.useState<ClaimPolicyOption | null>(
+    () => formOptions.policies.find((p) => p.id === claim?.policyId) ?? null
+  )
   // Asuransi polis untuk tanggal bayar per asuransi (Agus, 20 November 2026).
   const payers = payingInsurers(policy?.insurers).filter((i) => i.insurerId)
   // Status premi dan deductible polis yang dipilih (meeting LCH, 10 November 2026).
   const { info: policyInfo, loading: policyInfoLoading } = useClaimPolicyInfo(
     policy?.id
   )
-  // Satu baris per polis: endorsement dan pembatalan digabung ke polis
-  // induknya, karena klaim dicatat ke polis (Agus, 13 November 2026).
-  const policyItems = claimPolicyChoices(policies, draft.policyId).map((p) => ({
-    label: claimPolicyLabel(p),
-    value: p.id,
-  }))
 
   // Peserta PA grup: dimuat per polis karena satu polis bisa ribuan peserta.
   const usesRoster = policy?.cob === "General Accident"
@@ -292,8 +307,8 @@ export function ClaimForm({
       ? [draft.adjuster, ...adjusterOptions]
       : adjusterOptions
 
-  function pickPolicy(id: string | null) {
-    const p = policies.find((x) => x.id === id)
+  function pickPolicy(p: ClaimPolicyOption | null) {
+    setPolicy(p)
     set(
       p
         ? {
@@ -446,12 +461,12 @@ export function ClaimForm({
             error={errors.claimNo}
             readOnly={!!draft.id}
           />
-          <SearchSelect
+          <AsyncSearchSelect
             label="Polis Asuransi"
-            value={draft.policyId}
-            onValueChange={pickPolicy}
-            items={policyItems}
-            placeholder="Pilih nomor polis..."
+            value={policy ? policyItem(policy) : null}
+            onValueChange={(item) => pickPolicy(item?.policy ?? null)}
+            search={searchPolicies}
+            placeholder="Cari no. polis atau tertanggung"
             error={errors.policyId}
             required
             disabled={!!draft.id}

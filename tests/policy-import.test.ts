@@ -9,6 +9,7 @@ import {
   changePolicyNo,
   clientFinder,
   draftForSave,
+  existingDeclarations,
   fillPolicyImportTemplate,
   hiddenSheetRows,
   markPolicyImportErrors,
@@ -1194,22 +1195,20 @@ test("sertifikat deklarasi yang dipakai polis MOP lain memakai no. polis MOP", (
     existing({ id: "d-3", policyNo: "45031125000896/005564", type: "Deklarasi", parentPolicyId: "a" }),
   ]
   const cargo = { ...base, cob: "03 - MARINE CARGO", toc: "", policyno: "45031125000896", "Tanggal Berlaku": "02/10/2026", Premium_Gross_OC: 500_000 }
-  const result = policiesFromRows(
-    [
-      HEADERS,
-      row({ ...cargo, CERTIFICATENO: "005560" }),
-      row({ ...cargo, policyno: "45031118000037", CERTIFICATENO: "005560" }),
-      row({ ...cargo, CERTIFICATENO: "005561" }),
-      // Nomor sudah dipakai deklarasi polis MOP lain.
-      row({ ...cargo, CERTIFICATENO: "005562" }),
-      // Sudah tercatat di polis MOP ini, dengan atau tanpa no. polis MOP: dilewati.
-      row({ ...cargo, CERTIFICATENO: "005563" }),
-      row({ ...cargo, CERTIFICATENO: "005564" }),
-      // CERTIFICATENO 0 = tanpa sertifikat: polis kargo biasa, bukan deklarasi bernomor "0".
-      row({ ...cargo, policyno: "CARGO/2026/001", CERTIFICATENO: "0", "Tanggal Berlaku": null }),
-    ],
-    context(policies)
-  )
+  const lines = [
+    HEADERS,
+    row({ ...cargo, CERTIFICATENO: "005560" }),
+    row({ ...cargo, policyno: "45031118000037", CERTIFICATENO: "005560" }),
+    row({ ...cargo, CERTIFICATENO: "005561" }),
+    // Nomor sudah dipakai deklarasi polis MOP lain.
+    row({ ...cargo, CERTIFICATENO: "005562" }),
+    // Sudah tercatat di polis MOP ini, dengan atau tanpa no. polis MOP: dilewati.
+    row({ ...cargo, CERTIFICATENO: "005563" }),
+    row({ ...cargo, CERTIFICATENO: "005564" }),
+    // CERTIFICATENO 0 = tanpa sertifikat: polis kargo biasa, bukan deklarasi bernomor "0".
+    row({ ...cargo, policyno: "CARGO/2026/001", CERTIFICATENO: "0", "Tanggal Berlaku": null }),
+  ]
+  const result = policiesFromRows(lines, context(policies))
   assert.deepEqual(result.errors, [])
   assert.deepEqual(result.skipped, [
     { rows: [6], policyNo: "005563" },
@@ -1225,6 +1224,16 @@ test("sertifikat deklarasi yang dipakai polis MOP lain memakai no. polis MOP", (
       ["Deklarasi", "45031125000896/005562", "45031125000896"],
     ]
   )
+
+  // Di dialog upload, deklarasi yang sudah ada hanya dikirim nomornya per polis MOP: hasilnya sama.
+  const compact = [
+    ...policies.slice(0, 2),
+    ...existingDeclarations([
+      { parentPolicyId: "b", previousPolicyNo: null, policyNos: ["005562"] },
+      { parentPolicyId: "a", previousPolicyNo: null, policyNos: ["005563", "45031125000896/005564"] },
+    ]),
+  ]
+  assert.deepEqual(policiesFromRows(lines, context(compact)), result)
 })
 
 test("tanggal 0 dari Rekap LCH dibaca kosong, bukan 30 Desember 1899", () => {

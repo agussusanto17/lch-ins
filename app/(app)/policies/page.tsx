@@ -1,30 +1,46 @@
 import { PageShell } from "@/components/layout/page-header"
 import { FormOptionsBoundary } from "@/components/shared/form-options-boundary"
 import { PolicyDatabase } from "@/components/policies/policy-database"
-import { countClaimsByPolicy } from "@/lib/server/claims"
+import { todayIso } from "@/lib/date"
+import { EMPTY_POLICY_FILTER, parsePolicyFilter } from "@/lib/policy-filter"
 import { listClientOptions } from "@/lib/server/clients"
 import { listPlacingSlips } from "@/lib/server/placing-slips"
-import { listPolicies, listPolicyFormOptions } from "@/lib/server/policies"
+import { listPolicyFormOptions, seedInitialPoliciesIfEmpty } from "@/lib/server/policies"
+import { getPolicyListRow, listPolicyPage } from "@/lib/server/policy-list"
+import { listSlipUses } from "@/lib/server/policy-lookup"
 import { requireAccess } from "@/lib/server/session"
 
 export const metadata = { title: "Policy Database — LCH Insurance Brokers" }
 
-export default async function PoliciesPage() {
+export default async function PoliciesPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>
+}) {
   await requireAccess("/policies")
-  // listPolicies runs first: it and listClientOptions both seed clients on an empty database.
-  const policies = await listPolicies()
-  const [clientOptions, formOptions, slips, claimCounts] = await Promise.all([
+  const sp = await searchParams
+  // Lebih dulu dari yang lain: ini dan listClientOptions sama-sama mengisi klien di database kosong.
+  await seedInitialPoliciesIfEmpty()
+
+  const linked = typeof sp.policy === "string" ? await getPolicyListRow(sp.policy) : null
+  const filter = linked
+    ? { ...EMPTY_POLICY_FILTER, search: linked.policyNo }
+    : parsePolicyFilter(sp)
+  const [list, clientOptions, formOptions, slips, slipUses] = await Promise.all([
+    listPolicyPage(filter, todayIso()),
     listClientOptions(),
     listPolicyFormOptions(),
     listPlacingSlips(),
-    countClaimsByPolicy(),
+    listSlipUses(),
   ])
 
   return (
     <PageShell>
       <FormOptionsBoundary>
         <PolicyDatabase
-          initialPolicies={policies}
+          list={list}
+          filter={filter}
+          linked={linked}
           clientOptions={clientOptions}
           formOptions={formOptions}
           // Polis baru hanya dari placing slip; endorsement dan cancellation slip
@@ -34,7 +50,7 @@ export default async function PoliciesPage() {
               (s.status === "Quoted" || s.status === "Closed") &&
               (!s.kind || s.kind === "Placing")
           )}
-          claimCounts={claimCounts}
+          slipUses={slipUses}
         />
       </FormOptionsBoundary>
     </PageShell>

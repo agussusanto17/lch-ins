@@ -20,12 +20,5 @@ export default async function ChangePasswordPage() {
 
   // Dashboard di sini cuma latar dialog ganti kata sandi wajib, jadi datanya sengaja kosong:
   // yang belum selesai login tidak perlu melihat angka produksi.
-  return (
-    <DashboardView
-      initialClients={[]}
-      initialPolicies={[]}
-      initialClaims={[]}
-      initialSlips={[]}
-    />
-  )
+  return <DashboardView summary={null} />
 }
